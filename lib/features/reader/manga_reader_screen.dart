@@ -530,9 +530,15 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   Future<List<PageImage>> _fetchPages() async {
     for (var attempt = 1; attempt <= _loadAttempts; attempt++) {
       try {
-        final pages = await sl<SourceRepository>()
-            .pages(_chapter.url, sourceId: widget.sourceId)
-            .timeout(const Duration(seconds: 35));
+        final request = sl<SourceRepository>().pages(
+          _chapter.url,
+          sourceId: widget.sourceId,
+        );
+        // Windows: a desktop extension that never answers fails the attempt
+        // instead of leaving the reader loading. Phone waits as before.
+        final pages = _desktopReader
+            ? await request.timeout(const Duration(seconds: 35))
+            : await request;
         if (pages.isNotEmpty || attempt == _loadAttempts) return pages;
         // An empty list from a chapter that plainly has pages is the same
         // transient failure wearing a different hat — worth one more go.
@@ -1653,7 +1659,9 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     if (MediaQuery.orientationOf(context) != Orientation.landscape) return null;
     final rtl = dir == 'rtl';
     // Phones keep the old pairing exactly.
-    if (!_desktopReader) return pairPages(pages.length, rtl: rtl);
+    if (!_desktopReader) {
+      return pairPages(pages.length, rtl: rtl, wide: const {});
+    }
     // Windows (reader-8): a page measured wider than tall is already a full
     // spread, so it stands alone instead of being squeezed beside a
     // neighbour. Shapes come from the sizes the reader already measures.
@@ -3788,9 +3796,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                       : SizedBox.expand(
                           child: ColoredBox(color: AppColors.surface2),
                         ),
-                  // Local/native pages (incl. Windows extension pages) keep
-                  // our retry/verify affordance; network pages keep the icon.
-                  errorBuilder: (_, error, _) => _drawnLocally(page)
+                  // Windows: local/native pages (incl. extension pages) keep
+                  // our retry/verify affordance; phone and network pages keep
+                  // the icon.
+                  errorBuilder: (_, error, _) =>
+                      _desktopReader && _drawnLocally(page)
                       ? _failedPage(page, index, width, error)
                       : const Icon(
                           Icons.broken_image_outlined,
@@ -4001,9 +4011,9 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
       onLoaded: () => _loaded.add(index),
       placeholderBuilder: (context, progress) =>
           _pagePlaceholder(context, index, stripWidth, progress),
-      // Local/native pages (incl. Windows extension pages) keep our retry and
-      // verification affordance; plain network pages keep upstream's icon.
-      errorBuilder: (_, error, _) => _drawnLocally(page)
+      // Windows: local/native pages (incl. extension pages) keep our retry
+      // and verification affordance; phone and network pages keep the icon.
+      errorBuilder: (_, error, _) => _desktopReader && _drawnLocally(page)
           ? _failedPage(page, index, width, error)
           : const SizedBox(
               height: 200,
@@ -5371,8 +5381,9 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                             trailing: Switch(
                               value: prefs.customColorFilter,
                               activeThumbColor: AppColors.accent,
-                              onChanged: (v) =>
-                                  apply(() => prefs.setCustomColorFilter(v)),
+                              onChanged: (v) => apply(
+                                () => prefs.setCustomColorFilter(v),
+                              ),
                             ),
                           ),
                           if (prefs.customColorFilter) ...[
@@ -5381,7 +5392,10 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                                 icon: Icons.circle,
                                 label: _channelLabel(ch),
                                 trailing: _channelPill(
-                                  _channelValue(prefs.customFilterColor, ch),
+                                  _channelValue(
+                                    prefs.customFilterColor,
+                                    ch,
+                                  ),
                                 ),
                                 child: Slider(
                                   value: _channelValue(
@@ -5416,8 +5430,9 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                                   (value: 'lighten', label: 'Lighten'),
                                 ],
                                 selected: prefs.customFilterBlend,
-                                onSelect: (v) =>
-                                    apply(() => prefs.setCustomFilterBlend(v)),
+                                onSelect: (v) => apply(
+                                  () => prefs.setCustomFilterBlend(v),
+                                ),
                               ),
                             ),
                           ],
@@ -5545,9 +5560,10 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                               _openAutoScrollSheet();
                             },
                           ),
-                          // Hardware rocker interception is an Android-only
-                          // channel; PC readers use the keyboard page bindings.
-                          if (Platform.isAndroid)
+                          // Hidden on Windows only: PC readers use the
+                          // keyboard page bindings. Phone and TV keep the
+                          // upstream row.
+                          if (!_desktopReader)
                             readerSheetRow(
                               icon: Icons.volume_up_rounded,
                               label: context.l10n.volumeKeysTurnPages,
@@ -5563,7 +5579,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                           // Only worth showing once the keys actually do
                           // something — a lone "invert" switch above a feature
                           // that's off reads as broken.
-                          if (Platform.isAndroid && prefs.volumeKeyPaging)
+                          if (!_desktopReader && prefs.volumeKeyPaging)
                             readerSheetRow(
                               icon: Icons.swap_vert_rounded,
                               label: context.l10n.invertVolumeKeys,

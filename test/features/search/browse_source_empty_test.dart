@@ -154,5 +154,8 @@ void main() {
     await t.pumpAndSettle();
     expect(solves, 1);
     expect(repo.homeCalls, before + 1);
-  });
+  },
+      // Windows-only: retrying straight after verification is the desktop
+      // flow; phone keeps upstream's solve, where the user presses Retry.
+      variant: TargetPlatformVariant.only(TargetPlatform.windows));
 }

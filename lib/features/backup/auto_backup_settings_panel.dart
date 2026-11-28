@@ -49,9 +49,7 @@ class _AutoBackupSettingsPanelState extends State<AutoBackupSettingsPanel> {
     final ok = await revealInExplorer(folder);
     if (!ok && mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.folderNoLongerExists),
-        ),
+        SnackBar(content: Text(context.l10n.folderNoLongerExists)),
       );
     }
   }

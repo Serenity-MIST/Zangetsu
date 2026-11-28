@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/models/episode.dart';
 import 'package:watch_app/core/models/provider_info.dart';
@@ -126,14 +127,22 @@ void main() {
     ));
   });
   test(
-    'vertical manga near-end completion matches local ReadStore semantics',
+    'Windows: vertical manga near-end completion matches local ReadStore semantics',
     () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       expect(
         readingHistoryTarget(chapters, entry: history(pos: 95, total: 100)),
         (index: 2, hasResume: true),
       );
     },
   );
+  test('phone keeps the exact last-page finished rule', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    expect(history(pos: 95, total: 100).finished, isFalse);
+    expect(history(pos: 99, total: 100).finished, isTrue);
+  });
   test('empty list is safe with synced progress', () {
     expect(readingHistoryTarget([], entry: history()), (
       index: 0,

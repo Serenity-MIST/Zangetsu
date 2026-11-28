@@ -105,10 +105,28 @@ class MediaCache {
     return Directory(p.join(dirs.first, DefaultCacheManager.key));
   }
 
-  /// Windows: bytes used by the poster/artwork disk cache (0 when unknown).
+  /// Windows: bytes used by the poster/artwork disk caches (0 when unknown).
+  /// This counts both the shared cache folder and the larger desktop artwork
+  /// cache used by the Windows cards.
   static Future<int> imageCacheBytes() async {
-    final dir = windowsImageCacheDir;
-    return dir == null ? 0 : _dirSize(dir);
+    var total = 0;
+    for (final dir in _windowsImageCacheDirs) {
+      total += await _dirSize(dir);
+    }
+    return total;
+  }
+
+  /// Windows: the shared artwork folder plus the desktop artwork folder
+  /// (`<temp>\zangetsuDesktopImageCache`), or empty when the folder is unknown.
+  static List<Directory> get _windowsImageCacheDirs {
+    final shared = windowsImageCacheDir;
+    if (shared == null) return const [];
+    return [
+      shared,
+      Directory(
+        p.join(shared.parent.path, AppImageCache.desktopArtworkCacheKey),
+      ),
+    ];
   }
 
   /// Clears only the poster/artwork caches (disk + memory). On Windows the
@@ -121,8 +139,11 @@ class MediaCache {
       await AppImageCache.manager.emptyCache();
     } catch (_) {}
     if (_isWindows) {
-      final dir = windowsImageCacheDir;
-      if (dir != null) await clearDirectories([dir]);
+      // The Windows cards keep their own larger artwork cache; empty it too.
+      try {
+        await AppImageCache.desktopArtworkManager.emptyCache();
+      } catch (_) {}
+      await clearDirectories(_windowsImageCacheDirs);
     }
   }
 

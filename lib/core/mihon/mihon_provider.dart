@@ -279,7 +279,9 @@ class MihonProvider implements BaseProvider, ReadingProvider {
     final raw = await _safeInvoke('getPages', {
       'sourceId': info.id,
       'url': chapterUrl,
-    }, surfaceCloudflare: true);
+      // Windows surfaces the challenge so the desktop reader can offer a
+      // solve; phone and TV keep upstream's ProviderException path.
+    }, surfaceCloudflare: Platform.isWindows);
     // null means the CALL failed — _safeInvoke swallows network errors, source
     // errors and Cloudflare challenges alike. Returning [] for that made a
     // failure indistinguishable from a chapter that genuinely has no pages,
@@ -376,8 +378,12 @@ class MihonProvider implements BaseProvider, ReadingProvider {
     } on PlatformException catch (e) {
       if (surfaceCloudflare && e.code == 'CLOUDFLARE') {
         throw CloudflareRequiredException(
+          // The Windows runtime sends the URL in details; Android's
+          // MihonBridge sends it in message.
           e.details is String && '${e.details}'.startsWith('http')
               ? '${e.details}'
+              : (e.message?.isNotEmpty ?? false)
+              ? e.message!
               : info.baseUrl,
         );
       }

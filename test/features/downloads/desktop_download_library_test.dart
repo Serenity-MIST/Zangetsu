@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/download/chapter_download.dart';
 import 'package:watch_app/core/download/download_record.dart';
 import 'package:watch_app/core/mode/content_mode.dart';
+import 'package:watch_app/core/ui/progressive_artwork.dart';
 import 'package:watch_app/features/downloads/desktop_download_library.dart';
 
 /// Isolated presentation records; never read or mutate the user's downloads.
@@ -61,16 +62,97 @@ void main() {
     expect(groups.map((c) => c.key).toSet(), hasLength(5));
     expect(groups.fold(0, (int n, c) => n + c.total), 5);
   });
-  test('saved, failed, waiting and recovered entries remain searchable', () {
+  test('saved, waiting and recovered entries remain, failed ones are left out', () {
     final recovered = DownloadRecord.fromMap({...video('disk').toMap(),
       'recoveredFromDisk': true, 'sourceId': 'local-files'});
     final groups = desktopDownloadCollections(videos: [video('ok'),
       video('failed', status: DownloadStatus.failed, episode: 'Episode 56'),
+      video('unsupported', status: DownloadStatus.unsupported, episode: 'Episode 57'),
       video('waiting', status: DownloadStatus.queued), recovered], chapters: []);
     final group = groups.firstWhere((c) => c.key.sourceId == 'source');
-    expect(group.total, 4); expect(group.saved, 2); expect(group.failed, 1);
-    expect(group.pending, 1); expect(group.matches('episode 56'), isTrue);
+    // 2 saved + 1 waiting; the two that failed are not there at all.
+    expect(group.total, 3); expect(group.saved, 2); expect(group.pending, 1);
+    expect(group.videos.map((r) => r.id), isNot(contains('failed')));
+    expect(group.matches('episode 56'), isFalse);
+    expect(group.matches('episode 57'), isFalse);
+    // Kept aside so deleting the show clears them too.
+    expect(group.failedVideos.map((r) => r.id).toSet(), {'failed', 'unsupported'});
     expect(groups, hasLength(1));
+  });
+
+  test('a newer file found on disk never takes over the real cover', () {
+    // The broken Frieren episode 9: same source and show, newer, and its cover
+    // is a saved picture file instead of the web poster.
+    final real = DownloadRecord.fromMap({...video('real').toMap(),
+      'cover': 'https://example.test/poster.jpg', 'createdAt': 1});
+    final found = DownloadRecord.fromMap({...video('manifest:a').toMap(),
+      'recoveredFromDisk': true, 'cover': 'file:///C:/x/.zangetsu/art/poster.png',
+      'createdAt': 99});
+    final group = desktopDownloadCollections(videos: [found, real], chapters: []).single;
+    expect(group.cover, 'https://example.test/poster.jpg');
+    // Only files on disk: the saved picture is all there is.
+    final alone = desktopDownloadCollections(videos: [found], chapters: []).single;
+    expect(alone.cover, 'file:///C:/x/.zangetsu/art/poster.png');
+  });
+
+  testWidgets('a saved poster file is opened as a file, not from the web',
+      (tester) async {
+    final found = DownloadRecord.fromMap({...video('manifest:a').toMap(),
+      'recoveredFromDisk': true, 'cover': 'file:///C:/x/.zangetsu/art/poster.png'});
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DesktopDownloadLibrary(
+      collections: desktopDownloadCollections(videos: [found], chapters: []),
+      onOpen: (_) {}))));
+    final art = tester.widget<ProgressiveArtwork>(find.byType(ProgressiveArtwork));
+    expect((art.preview as ResizeImage).imageProvider, isA<FileImage>());
+    expect(art.full, isNull);
+  });
+
+  test('a show with only failed downloads is not in the library', () {
+    expect(desktopDownloadCollections(videos: [
+      video('a', status: DownloadStatus.failed),
+      video('b', status: DownloadStatus.unsupported),
+    ], chapters: [chapter('m', ContentMode.manga)
+        .copyWith(status: ChapterDownloadStatus.failed)]), isEmpty);
+  });
+
+  test('a finished download whose file is away stays in the library', () {
+    final away = DownloadRecord.fromMap({...video('away').toMap(),
+      'status': 'failed', 'error': missingSavedDownloadMessage});
+    final group = desktopDownloadCollections(videos: [away], chapters: []).single;
+    expect(group.total, 1); expect(group.saved, 0);
+    expect(group.failedVideos, isEmpty);
+  });
+
+  test('failed chapters are left out of their title', () {
+    final group = desktopDownloadCollections(videos: [], chapters: [
+      chapter('ok', ContentMode.manga),
+      ChapterDownload(id: 'bad', sourceId: 'source', showId: 'show',
+          showTitle: 'Reading series', chapterId: 'bad', chapterUrl: '/bad',
+          chapterTitle: 'Chapter 7', mode: ContentMode.manga,
+          status: ChapterDownloadStatus.failed),
+    ]).single;
+    expect(group.total, 1); expect(group.saved, 1);
+    expect(group.matches('chapter 7'), isFalse);
+    expect(group.failedChapters.single.id, 'bad');
+  });
+
+  test('files on disk keep the show page of a failed provider download', () {
+    final local = DownloadRecord.fromMap({...video('disk').toMap(),
+      'sourceId': 'local-files', 'showUrl': '', 'recoveredFromDisk': true});
+    final group = desktopDownloadCollections(videos: [local,
+      video('bad', status: DownloadStatus.failed)], chapters: []).single;
+    expect(group.key.sourceId, 'source');
+    expect(group.showUrl, '/show');
+    expect(group.total, 1);
+  });
+
+  testWidgets('a card never says how many failed', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: DesktopDownloadLibrary(
+      collections: desktopDownloadCollections(videos: [video('ok'),
+        video('bad', status: DownloadStatus.unsupported)], chapters: []),
+      onOpen: (_) {}))));
+    expect(find.textContaining('failed'), findsNothing);
+    expect(find.textContaining('1 of 1'), findsOneWidget);
   });
 
   test('recovered saved episode does not inflate missing or failed counters', () {
@@ -80,8 +162,8 @@ void main() {
     final failed=DownloadRecord.fromMap({...video('failed',status:DownloadStatus.failed).toMap(),
       'episodeNumber':27,'season':1,'category':'dub'});
     final group=desktopDownloadCollections(videos:[failed,local],chapters:[]).single;
-    expect(group.total,1); expect(group.saved,1); expect(group.failed,0);
-    expect(group.videos,hasLength(2));
+    expect(group.total,1); expect(group.saved,1);
+    expect(group.videos.single.id,'disk');
     expect(failed.status,DownloadStatus.failed); expect(local.category,'unknown');
     final active=DownloadRecord.fromMap({...failed.toMap(),'status':'queued'});
     final downloading=desktopDownloadCollections(videos:[active,local],chapters:[]).single;
@@ -129,10 +211,27 @@ void main() {
     testWidgets('responsive posters avoid overflow at $scenario', (tester) async {
       await open(tester, scenario.$1, scenario.$2, (_) {});
       expect(tester.takeException(), isNull);
-      expect(find.byType(GridView), findsOneWidget);
+      expect(find.byType(SliverGrid), findsOneWidget);
       expect(find.text('Saved series'), findsOneWidget);
     });
   }
+  // Windows posters use a true 2:3 art box (card width x 1.5) so they are
+  // never cropped; other platforms keep the older 1.25 box. At 1200 px wide
+  // there are 6 columns of 180 px, plus 100 px for the text under the art.
+  double tileExtent(WidgetTester tester) => (tester.widget<SliverGrid>(
+      find.byType(SliverGrid)).gridDelegate
+      as SliverGridDelegateWithFixedCrossAxisCount).mainAxisExtent!;
+  testWidgets('Windows posters get a 2:3 art box', variant:
+      TargetPlatformVariant.only(TargetPlatform.windows), (tester) async {
+    await open(tester, const Size(1200, 800), 1, (_) {});
+    expect(tileExtent(tester), closeTo(180 * 1.5 + 100, .01));
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('Android posters keep the older art box', variant:
+      TargetPlatformVariant.only(TargetPlatform.android), (tester) async {
+    await open(tester, const Size(1200, 800), 1, (_) {});
+    expect(tileExtent(tester), closeTo(180 * 1.25 + 100, .01));
+  });
   testWidgets('filter, search and title activation dispatch exact collection', (tester) async {
     DesktopDownloadCollection? opened;
     await open(tester, const Size(1200, 800), 1, (c) => opened = c);

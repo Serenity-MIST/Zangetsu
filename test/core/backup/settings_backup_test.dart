@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/backup/settings_backup.dart';
@@ -15,6 +16,7 @@ void main() {
     await Hive.openBox<Map>('title_prefs');
   });
   tearDown(() async {
+    debugDefaultTargetPlatformOverride = null;
     await Hive.deleteFromDisk();
     if (dir.existsSync()) await dir.delete(recursive: true);
   });
@@ -81,6 +83,7 @@ void main() {
 
   // zmode_source_order is a Box<List>; the old type tries missed it entirely.
   test('backs up a Box<List> box (source priority order)', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final order = await Hive.openBox<List>('zmode_source_order');
     await order.put('video', ['a', 'b']);
     final data = SettingsBackup().build();
@@ -92,8 +95,32 @@ void main() {
     expect(order.get('video'), ['a', 'b']);
   });
 
+  // Phone/TV keep the upstream bundle: no Box<List>, no Windows-only language
+  // boxes, and the match box is neither saved nor restored.
+  test('phone and TV build and restore the upstream bundle', () async {
+    final order = await Hive.openBox<List>('zmode_source_order');
+    await order.put('video', ['a', 'b']);
+    final lang = await Hive.openBox('manga_lang_prefs');
+    await lang.put('langs', ['en']);
+    final matches = await Hive.openBox<Map>(SettingsBackup.matchesBox);
+    await matches.put('anime:1@srcA', {'sourceId': 'srcA', 'pinned': true});
+
+    final data = SettingsBackup().build();
+    expect(data.containsKey('zmode_source_order'), isFalse);
+    expect(data.containsKey('manga_lang_prefs'), isFalse);
+    expect(data.containsKey(SettingsBackup.matchesBox), isFalse);
+
+    await SettingsBackup().merge({
+      SettingsBackup.matchesBox: {
+        'anime:2@srcB': {'sourceId': 'srcB', 'pinned': true},
+      },
+    });
+    expect(matches.containsKey('anime:2@srcB'), isFalse);
+  });
+
   // ar-8: hand-made matches survive a restore; automatic guesses are not saved.
   test('backs up only pinned matches and their title names', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final matches = await Hive.openBox<Map>(SettingsBackup.matchesBox);
     Map<String, dynamic> m(String src, {required bool pinned}) => {
       'sourceId': src,
@@ -167,6 +194,7 @@ void _driftGuard() {
       'list_status': 'library backup',
       'list_categories': 'library backup',
       'tracker_bindings': 'library backup',
+      'my_list_series_groups': 'library backup',
       'reader_overrides': 'per-title, library-shaped',
       'chapter_downloads': 'downloads, not settings',
       'downloads': 'downloads, not settings',
@@ -188,11 +216,16 @@ void _driftGuard() {
       'search_history': 'transient',
       'content_mode': 'restored per device',
       'home_cache': 'cache',
+      'stremio_home_cache': 'cache',
+      'tmdb_posters': 'poster lookup cache',
       // Windows "Schedule and lists" tiles and airing rows, refetched online.
       'lists_hub_cache': 'cache',
       // Windows window/close/folder choices: device-specific (an automatic
       // backup folder path means nothing on another PC).
       'desktop_prefs': 'device-specific Windows settings',
+      'desktop_connect':
+          'the sharing switch of this PC and last-used times; pairings are secrets '
+          'in the secure store',
       // New-episode alerts already shown on this device.
       'new_episode_inbox': 'transient',
       // Pending tracker pushes, retried online; not a setting.

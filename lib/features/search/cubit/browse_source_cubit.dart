@@ -296,7 +296,9 @@ class BrowseSourceCubit extends Cubit<BrowseSourceState> {
   /// first one again, which would otherwise scroll forever.
   Future<void> loadMore() async {
     if (!checkSourceAvailability() || state.loadingMore || state.searching ||
-        state.atEnd || state.searchResults == null) return;
+        state.atEnd || state.searchResults == null) {
+      return;
+    }
     final version = _requestVersion;
     final current = state.searchResults ?? const [];
     emit(_copy(loadingMore: true));

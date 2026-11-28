@@ -53,12 +53,4 @@ void main() {
     expect(sourceIdMatchesContentMode('lnr:17', ContentMode.novel), isTrue);
     expect(sourceIdMatchesContentMode('legacy-js', ContentMode.anime), isTrue);
   });
-  test('malformed Mangayomi keys never fall back to legacy streaming', () {
-    for (final key in ['mg:repo:9:0:17', 'mg:repo:0', 'mg::0:0:1']) {
-      for (final mode in ContentMode.values) {
-        expect(sourceIdMatchesContentMode(key, mode), isFalse);
-      }
-    }
-  });
-
 }

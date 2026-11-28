@@ -72,6 +72,22 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
 
+  // Draw with Flutter's Skia renderer. Measured on an Intel UHD 620 laptop
+  // (same build, same Home scroll): about 5 ms per frame and 300 MB of memory,
+  // against 25 ms and 900 MB with the newer Impeller renderer, which made
+  // every page feel laggy. Starting the app with ZANGETSU_RENDERER=impeller
+  // brings Impeller back, so a later Flutter can be compared again. Flutter
+  // may remove this switch in a later version.
+  wchar_t renderer[16] = {};
+  const DWORD renderer_length = ::GetEnvironmentVariableW(
+      L"ZANGETSU_RENDERER", renderer, ARRAYSIZE(renderer));
+  const bool use_impeller = renderer_length > 0 &&
+                            renderer_length < ARRAYSIZE(renderer) &&
+                            ::_wcsicmp(renderer, L"impeller") == 0;
+  if (!use_impeller) {
+    project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
+  }
+
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 

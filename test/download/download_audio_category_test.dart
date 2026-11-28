@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/download/download_manager.dart';
 import 'package:watch_app/core/models/video_source.dart';
@@ -43,9 +44,47 @@ void main() {
     );
   });
 
-  test('rejects sub-only results when dub is requested', () {
+  test('leaves a single-cut source list unchanged', () {
     final sources = [_source('sub', kind: AudioKind.sub)];
 
-    expect(DownloadManager.sourcesForDownloadCategory(sources, 'dub'), isEmpty);
+    expect(
+      DownloadManager.sourcesForDownloadCategory(sources, 'dub'),
+      same(sources),
+    );
+  });
+
+  group('on Windows', () {
+    setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.windows);
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    test('rejects sub-only results when dub is requested', () {
+      final sources = [_source('sub', kind: AudioKind.sub)];
+
+      expect(
+        DownloadManager.sourcesForDownloadCategory(sources, 'dub'),
+        isEmpty,
+      );
+    });
+
+    test('drops unlabelled links once any link has a known cut', () {
+      final sources = [
+        _source('sub', kind: AudioKind.sub),
+        _source('unknown'),
+      ];
+
+      expect(
+        DownloadManager.sourcesForDownloadCategory(sources, 'dub'),
+        isEmpty,
+      );
+    });
+
+    test('still preserves fully unlabelled lists', () {
+      final sources = [_source('hindi', audioLang: 'hi')];
+
+      expect(
+        DownloadManager.sourcesForDownloadCategory(sources, 'dub'),
+        same(sources),
+      );
+    });
   });
 }

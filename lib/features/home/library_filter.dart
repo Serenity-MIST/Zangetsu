@@ -1,12 +1,12 @@
 import 'dart:math';
-import '../../core/mode/content_mode.dart';
-import '../../core/models/provider_info.dart';
-import '../../core/zmode/zmode_prefs.dart';
 
+import '../../core/models/provider_info.dart';
 import '../../core/models/watch_status.dart';
+import '../../core/mode/content_mode.dart';
 import '../../core/playback/category_store.dart';
 import '../../core/tracker/tracker.dart';
 import '../../core/tracker/tracker_hub.dart';
+import '../../core/zmode/zmode_prefs.dart';
 import 'cubit/my_list_cubit.dart';
 
 List<ContentMode> libraryKindsForTracker(Tracker? tracker) => [
@@ -78,6 +78,7 @@ List<MyListEntry> libraryEntriesForDock(
                       : ProviderType.anime)),
     )
     .toList();
+
 /// Reuses category counts across layout changes without retaining another
 /// profile's assignments or stale list/category data.
 class LibraryCategoryCounts {

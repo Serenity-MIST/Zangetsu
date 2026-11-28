@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/anilist/anilist_network_policy.dart';
 import 'package:watch_app/core/zmode/anilist_catalogue.dart';
@@ -90,6 +91,8 @@ void main() {
     // Windows fork divergence from upstream (which returned null here): an
     // error envelope with no data is AniList failing, and only a throw lets
     // MetadataRepository fall back to MAL instead of showing an empty search.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final dio = _dioThatAnswers(200, '{"errors":[{"message":"nope"}]}');
     await expectLater(
       AniListCatalogue.dioGql(dio)('query{ x }', const {}),
@@ -101,6 +104,22 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('off Windows an answered error envelope still reads as no data',
+      () async {
+    // Phone and TV keep the upstream rule: the server answered, so null.
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final dio = _dioThatAnswers(200, '{"errors":[{"message":"nope"}]}');
+    expect(await AniListCatalogue.dioGql(dio)('query{ x }', const {}), isNull);
+  });
+
+  test('off Windows an answered 4xx still reads as no data', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final dio = _dioThatAnswers(404, '{"errors":[{"message":"gone"}]}');
+    expect(await AniListCatalogue.dioGql(dio)('query{ x }', const {}), isNull);
   });
 
   test('a good response still parses', () async {

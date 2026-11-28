@@ -132,43 +132,42 @@ List<TrackerListItem> parseAniListCollection(Object? data, MediaKind kind) {
       }
       // AniList reports updatedAt in unix SECONDS; 0 means never set.
       final updatedSec = (e['updatedAt'] as num?)?.toInt();
-      out.add(
-        TrackerListItem(
-          customLists: lists,
-          isPrivate: e['private'] == true,
-          updatedAt: (updatedSec == null || updatedSec <= 0)
-              ? null
-              : DateTime.fromMillisecondsSinceEpoch(updatedSec * 1000),
-          item: MediaItem(
-            id: kind == MediaKind.manga
-                ? 'tracker:anilist:manga:$key'
-                : 'tracker:anilist:$key',
-            title: title,
-            // The variant the display isn't, so a tracker entry can still be
-            // matched to a source that indexes by the other one.
-            englishTitle: altTitle,
-            cover: cover,
-            url: '',
-            type: aniListProviderType(kind, media['format'] as String?),
-            sourceId: '',
-            malId: malId,
-            anilistId: anilistId,
-          ),
-          status: status,
-          // Chapters read for a reading kind, episodes watched for anime —
-          // AniList uses the one `progress` field for both.
-          progress: (e['progress'] as num?)?.toInt(),
-          score: score,
-          // Totals ride along on the same list read (no extra requests); manga
-          // reports chapters, anime episodes. nextAiringEpisode nests one level.
-          totalEpisodes:
-              (media['episodes'] as num? ?? media['chapters'] as num?)?.toInt(),
-          nextAiringEpisode:
-              ((media['nextAiringEpisode'] as Map?)?['episode'] as num?)
-                  ?.toInt(),
-          latestReleaseAt: aniListLatestReleaseAt(media),
+      out.add(TrackerListItem(
+        customLists: lists,
+        isPrivate: e['private'] == true,
+        updatedAt: (updatedSec == null || updatedSec <= 0)
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(updatedSec * 1000),
+        item: MediaItem(
+          id: kind == MediaKind.manga
+              ? 'tracker:anilist:manga:$key'
+              : 'tracker:anilist:$key',
+          title: title,
+          // The variant the display isn't, so a tracker entry can still be
+          // matched to a source that indexes by the other one.
+          englishTitle: altTitle,
+          cover: cover,
+          url: '',
+          type: aniListProviderType(kind, media['format'] as String?),
+          sourceId: '',
+          malId: malId,
+          anilistId: anilistId,
         ),
-      );
+        status: status,
+        // Chapters read for a reading kind, episodes watched for anime —
+        // AniList uses the one `progress` field for both.
+        progress: (e['progress'] as num?)?.toInt(),
+        score: score,
+        // Totals ride along on the same list read (no extra requests); manga
+        // reports chapters, anime episodes. nextAiringEpisode nests one level.
+        totalEpisodes: (media['episodes'] as num? ?? media['chapters'] as num?)
+            ?.toInt(),
+        nextAiringEpisode: ((media['nextAiringEpisode'] as Map?)?['episode']
+                as num?)
+            ?.toInt(),
+        isUnreleased: media['status'] == 'NOT_YET_RELEASED',
+        latestReleaseAt: aniListLatestReleaseAt(media),
+      ));
       idx++;
     }
   }
@@ -808,8 +807,7 @@ class AniListService extends ChangeNotifier implements Tracker {
       trackerName: displayName,
       onList: entry is Map,
       isPrivate: entry is Map && entry['private'] == true,
-      url:
-          'https://anilist.co/'
+      url: 'https://anilist.co/'
           '${kind == MediaKind.manga ? 'manga' : 'anime'}/$mediaId',
       title: aniListTitle(t, titleLanguagePref),
       status: (entry is Map)

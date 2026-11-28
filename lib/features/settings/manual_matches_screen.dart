@@ -17,6 +17,7 @@ import '../../core/ui/settings_widgets.dart';
 import '../../core/zmode/match_store.dart';
 import '../../core/zmode/zmode_ids.dart';
 import '../../l10n/l10n.dart';
+import 'desktop_settings_workspace.dart' show DesktopSettingsColumn;
 
 /// One hand-made match as the page shows it.
 @visibleForTesting
@@ -101,10 +102,14 @@ class ManualMatchesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Opened from settings pages that may sit outside the Windows settings
-    // workspace: add the desktop scope so shared rows use the graphite look.
+    // workspace: add the desktop scope so shared rows use the graphite look,
+    // with the column centred since no Settings sidebar stands beside it.
     if (defaultTargetPlatform == TargetPlatform.windows &&
         !DesktopSettingsScope.contains(context)) {
-      return const DesktopSettingsScope(child: _ManualMatchesPage());
+      return const DesktopSettingsScope(
+        standalone: true,
+        child: _ManualMatchesPage(),
+      );
     }
     return const _ManualMatchesPage();
   }
@@ -242,9 +247,7 @@ class _ManualMatchesPageState extends State<_ManualMatchesPage> {
       ScaffoldMessenger.maybeOf(context)
         ?..clearSnackBars()
         ..showSnackBar(
-          SnackBar(
-            content: Text(context.l10n.couldntOpenSourcePage),
-          ),
+          SnackBar(content: Text(context.l10n.couldntOpenSourcePage)),
         );
     }
   }
@@ -292,88 +295,97 @@ class _ManualMatchesPageState extends State<_ManualMatchesPage> {
     return Scaffold(
       backgroundColor: settingsPageBackground(context),
       appBar: settingsAppBar(context.l10n.manualMatches),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
-          child: DesktopSelectionShortcuts<String>(
-            selection: _selection,
-            orderedKeys: _orderedKeys,
-            onDelete: () => _resetToAuto(_targets()),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 8, 22, 4),
-                  child: Text(
-                    context.l10n.manualMatchesIntro,
-                    style: AppText.caption.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
+      // Laid out like the Reader page: the intro, search box and rows stand
+      // in the shared settings column from the left edge (centred only when
+      // the page fills the window on its own), not in a narrow centred one.
+      body: DesktopSelectionShortcuts<String>(
+        selection: _selection,
+        orderedKeys: _orderedKeys,
+        onDelete: () => _resetToAuto(_targets()),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Starts where the section titles of the other pages do.
+            _column(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(2, 16, 2, 4),
+                child: Text(
+                  context.l10n.manualMatchesIntro,
+                  style: AppText.caption.copyWith(
+                    color: AppColors.textSecondary,
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 8, 22, 8),
-                  child: TextField(
-                    key: const ValueKey('manual-matches-search'),
-                    controller: _search,
-                    style: AppText.body.copyWith(color: AppColors.textPrimary),
-                    cursorColor: AppColors.accent,
-                    decoration: InputDecoration(
-                      hintText: context.l10n.searchManualMatches,
-                      hintStyle: AppText.body,
-                      isDense: true,
-                      filled: true,
-                      fillColor: DesktopChrome.field,
-                      prefixIcon: const Icon(
-                        Icons.search_rounded,
-                        size: 20,
-                        color: AppColors.textTertiary,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                  ),
-                ),
-                // Selection bar: what is selected and what can be done to it.
-                if (selected > 0)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            context.l10n.countSelected(selected),
-                            style: AppText.button.copyWith(
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                        ),
-                        TextButton.icon(
-                          key: const ValueKey('manual-matches-reset'),
-                          onPressed: () => _resetToAuto(_targets()),
-                          icon: const Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 18,
-                          ),
-                          label: Text(context.l10n.resetToAuto),
-                        ),
-                        TextButton(
-                          onPressed: _selection.clear,
-                          child: Text(context.l10n.clearSelection),
-                        ),
-                      ],
-                    ),
-                  ),
-                Expanded(child: _list()),
-              ],
+              ),
             ),
-          ),
+            _column(
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: TextField(
+                  key: const ValueKey('manual-matches-search'),
+                  controller: _search,
+                  style: AppText.body.copyWith(color: AppColors.textPrimary),
+                  cursorColor: AppColors.accent,
+                  decoration: InputDecoration(
+                    hintText: context.l10n.searchManualMatches,
+                    hintStyle: AppText.body,
+                    isDense: true,
+                    filled: true,
+                    fillColor: DesktopChrome.field,
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      size: 20,
+                      color: AppColors.textTertiary,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // Selection bar: what is selected and what can be done to it.
+            if (selected > 0)
+              _column(
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          context.l10n.countSelected(selected),
+                          style: AppText.button.copyWith(
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey('manual-matches-reset'),
+                        onPressed: () => _resetToAuto(_targets()),
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                        label: Text(context.l10n.resetToAuto),
+                      ),
+                      TextButton(
+                        onPressed: _selection.clear,
+                        child: Text(context.l10n.clearSelection),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            Expanded(child: _list()),
+          ],
         ),
       ),
     );
   }
+
+  /// Puts [child] in the shared settings column: left edge and width of the
+  /// settings cards, centred with the rest on a page standing on its own.
+  Widget _column(Widget child) => Padding(
+    padding: DesktopSettingsScope.listPadding(context),
+    child: DesktopSettingsColumn(child: child),
+  );
 
   Widget _list() {
     if (_rows.isEmpty) {
@@ -391,19 +403,22 @@ class _ManualMatchesPageState extends State<_ManualMatchesPage> {
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(22, 0, 22, 28),
+      padding: DesktopSettingsScope.listPadding(context, bottom: 28),
       itemCount: _rows.length,
       itemBuilder: (context, i) {
         final row = _rows[i];
-        return _MatchTile(
-          key: ValueKey('manual-match-${row.key}'),
-          row: row,
-          selected: _selection.isSelected(row.key),
-          selecting: _selection.isActive,
-          onTap: () => _onRowTap(row),
-          onCheck: (_) => _selection.toggle(row.key),
-          menuItems: () => _menuItems(row),
-          onReset: () => _resetToAuto([row]),
+        // Each row in the settings cards' column.
+        return DesktopSettingsColumn(
+          child: _MatchTile(
+            key: ValueKey('manual-match-${row.key}'),
+            row: row,
+            selected: _selection.isSelected(row.key),
+            selecting: _selection.isActive,
+            onTap: () => _onRowTap(row),
+            onCheck: (_) => _selection.toggle(row.key),
+            menuItems: () => _menuItems(row),
+            onReset: () => _resetToAuto([row]),
+          ),
         );
       },
     );

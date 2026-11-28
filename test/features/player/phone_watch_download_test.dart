@@ -103,8 +103,7 @@ class _Downloads extends DownloadManager {
     String showId,
     String episodeId, {
     String? category,
-  }) =>
-      record;
+  }) => record;
   @override
   Future<void> enqueueSource({
     required String sourceId,

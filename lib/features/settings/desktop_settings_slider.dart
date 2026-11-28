@@ -4,6 +4,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/desktop_settings_row_target.dart';
 import '../../core/ui/desktop_settings_surface.dart';
+import '../../l10n/l10n.dart';
 
 /// Builds the live "how big is this" sample for a slider value.
 typedef DesktopSliderPreviewBuilder =
@@ -97,6 +98,24 @@ class _DesktopSettingsSliderState extends State<DesktopSettingsSlider> {
   bool _focused = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Keyboard vs mouse decides the focus tint and ring, so repaint when the
+    // user switches between them while the slider keeps its focus.
+    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
+    super.dispose();
+  }
+
+  void _onHighlightMode(FocusHighlightMode _) {
+    if (_focused && mounted) setState(() {});
+  }
+
+  @override
   void didUpdateWidget(DesktopSettingsSlider oldWidget) {
     super.didUpdateWidget(oldWidget);
     // A new stored value (saved, reset, or a controlled caller) wins, but
@@ -145,80 +164,95 @@ class _DesktopSettingsSliderState extends State<DesktopSettingsSlider> {
       child: MouseRegion(
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
-        child: AnimatedContainer(
+        // The same slight lift as GraphiteSettingsControl rows, so slider
+        // and switch rows react alike to hover and keyboard focus.
+        child: AnimatedScale(
+          scale: (_hovered || _dragging || _keyboardFocused) && !reduced
+              ? 1.008
+              : 1,
           duration: duration,
-          margin: const EdgeInsets.all(4),
-          // Same hover tint and focus ring as GraphiteSettingsControl rows.
-          decoration: BoxDecoration(
-            color: _hovered || _focused
-                ? GraphiteSettingsColors.rowHover
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: _keyboardFocused ? AppColors.accent : Colors.transparent,
-            ),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              LayoutBuilder(
-                builder: (context, constraints) => Row(
-                  children: [
-                    Icon(
-                      widget.icon,
-                      color: widget.enabled
-                          ? AppColors.textSecondary
-                          : AppColors.textTertiary,
-                      size: 23,
-                    ),
-                    const SizedBox(width: 18),
-                    Expanded(child: _labels()),
-                    const SizedBox(width: 14),
-                    SizedBox(
-                      width: widget.sliderWidth.clamp(
-                        0.0,
-                        constraints.maxWidth * 0.38,
-                      ),
-                      child: _slider(context),
-                    ),
-                  ],
-                ),
+          curve: Curves.easeOutCubic,
+          child: AnimatedContainer(
+            duration: duration,
+            margin: const EdgeInsets.all(4),
+            // Same hover tint and focus ring as GraphiteSettingsControl rows.
+            // A mouse drag leaves the Slider focused; tinting on that focus
+            // kept the last-used row as a highlighted card after the release,
+            // so only hover, a drag in progress or keyboard focus tint it.
+            decoration: BoxDecoration(
+              color: _hovered || _dragging || _keyboardFocused
+                  ? GraphiteSettingsColors.rowHover
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: _keyboardFocused ? AppColors.accent : Colors.transparent,
               ),
-              // The explanation spans the row's full width (under the title
-              // and the slider), so a narrow dialog does not stack it into a
-              // tall column beside the slider.
-              if (widget.description != null)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 41, top: 6),
-                  child: Text(
-                    widget.description!,
-                    style: AppText.caption.copyWith(
-                      color: AppColors.textSecondary,
-                      height: 1.45,
-                    ),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LayoutBuilder(
+                  builder: (context, constraints) => Row(
+                    children: [
+                      Icon(
+                        widget.icon,
+                        color: widget.enabled
+                            ? AppColors.textSecondary
+                            : AppColors.textTertiary,
+                        size: 23,
+                      ),
+                      const SizedBox(width: 18),
+                      Expanded(child: _labels()),
+                      const SizedBox(width: 14),
+                      SizedBox(
+                        width: widget.sliderWidth.clamp(
+                          0.0,
+                          constraints.maxWidth * 0.38,
+                        ),
+                        child: _slider(context),
+                      ),
+                    ],
                   ),
                 ),
-              // The live sample slides open under the row while adjusting.
-              AnimatedSize(
-                duration: duration,
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                child: showPreview
-                    ? Padding(
-                        key: const ValueKey('desktop-slider-preview'),
-                        padding: const EdgeInsetsDirectional.only(
-                          start: 41,
-                          top: 12,
-                        ),
-                        child: _PreviewFrame(
-                          child: widget.preview!(context, _value),
-                        ),
-                      )
-                    : const SizedBox(width: double.infinity),
-              ),
-            ],
+                // The explanation spans the row's full width (under the title
+                // and the slider), so a narrow dialog does not stack it into a
+                // tall column beside the slider.
+                if (widget.description != null)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      start: 41,
+                      top: 6,
+                    ),
+                    child: Text(
+                      widget.description!,
+                      style: AppText.caption.copyWith(
+                        color: AppColors.textSecondary,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                // The live sample slides open under the row while adjusting.
+                AnimatedSize(
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: showPreview
+                      ? Padding(
+                          key: const ValueKey('desktop-slider-preview'),
+                          padding: const EdgeInsetsDirectional.only(
+                            start: 41,
+                            top: 12,
+                          ),
+                          child: _PreviewFrame(
+                            child: widget.preview!(context, _value),
+                          ),
+                        )
+                      : const SizedBox(width: double.infinity),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -264,7 +298,7 @@ class _DesktopSettingsSliderState extends State<DesktopSettingsSlider> {
             if (unit != null && unit.isNotEmpty) Text(' $unit', style: caption),
             if (def != null)
               Text(
-                '  ·  Default: ${_withUnit(_snap(def))}',
+                '  ·  ${context.l10n.desktopSliderDefaultValue(_withUnit(_snap(def)))}',
                 style: caption.copyWith(color: AppColors.textTertiary),
               ),
           ],

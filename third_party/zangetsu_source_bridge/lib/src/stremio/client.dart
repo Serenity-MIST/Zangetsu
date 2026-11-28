@@ -154,7 +154,18 @@ class StremioClient {
       runtime: _str(raw['runtime']),
       genres: _strings(raw['genres']),
       videos: videos,
-      defaultVideoId: _str(raw['defaultVideoId']),
+      // behaviorHints.defaultVideoId is the protocol-standard seat; keep
+      // the legacy top-level key as first choice.
+      defaultVideoId:
+          _str(raw['defaultVideoId']) ??
+          _str(
+            raw['behaviorHints'] is Map
+                ? (raw['behaviorHints'] as Map)['defaultVideoId']
+                : null,
+          ),
+      hasScheduledVideos:
+          raw['behaviorHints'] is Map &&
+          (raw['behaviorHints'] as Map)['hasScheduledVideos'] == true,
       externalIds: _externalIds(raw, metaId),
     );
   }

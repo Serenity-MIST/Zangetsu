@@ -65,6 +65,12 @@ abstract final class DesktopBackgroundWork {
     return total;
   }
 
+  /// Running items of the source called [id] alone (0 when unknown).
+  static int activeCountOf(String id) {
+    final source = _sources[id];
+    return source == null ? 0 : _safeCount(source);
+  }
+
   /// Labels of the sources that currently have running items.
   static List<String> get activeLabels => [
     for (final source in _sources.values)

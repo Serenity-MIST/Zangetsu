@@ -12,12 +12,15 @@ import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/desktop/desktop_context_menu.dart';
+import '../../core/desktop/desktop_shortcuts.dart';
 import '../../core/desktop/desktop_text_prompt.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../l10n/l10n.dart';
 import '../detail/episode_filter.dart';
+import 'desktop_buffering_gate.dart';
 import 'desktop_player_hud.dart';
+import 'desktop_skip_pill.dart';
 import 'desktop_video_click.dart';
 import 'player_watch_page.dart';
 import 'watch_page_info.dart';
@@ -33,6 +36,15 @@ Widget _lucide(
   height: size,
   colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
 );
+
+/// Windows: a player button tooltip with its key, "Theatre mode · T". Reads
+/// the user's remaps; just the label when the action has no key.
+String desktopPlayerTip(String label, String shortcutId) {
+  final keys = DesktopShortcuts.activatorsFor(shortcutId);
+  return keys.isEmpty
+      ? label
+      : '$label · ${DesktopShortcuts.describe(keys.first)}';
+}
 
 /// Side panel tabs. Comments is a placeholder until the feature ships.
 enum _PanelTab { episodes, comments }
@@ -71,6 +83,10 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
   /// A mouse button is held on the transport (dragging the seek bar or the
   /// volume slider): keep the bar up even if the mouse stops moving.
   bool _transportHeld = false;
+
+  /// Laid-out height of the transport bar over the video, so the skip
+  /// pill can sit just above it instead of under it.
+  final ValueNotifier<double> _transportHeight = ValueNotifier(0);
 
   bool _descExpanded = false;
   _PanelTab _tab = _PanelTab.episodes;
@@ -126,6 +142,7 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
     _frameSub?.cancel();
     _ambientSub?.cancel();
     _list.dispose();
+    _transportHeight.dispose();
     super.dispose();
   }
 
@@ -297,8 +314,7 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
     );
   }
 
-  /// Top bar: Back (leaves the player), the one-click show page button and
-  /// the switch back to the full player.
+  /// Top bar: Back (leaves the player) and the one-click show page button.
   Widget _header(BuildContext context) {
     final l10n = context.l10n;
     final show = (widget.showTitle ?? '').trim();
@@ -349,13 +365,9 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
               )
             else
               const Spacer(),
+            // No full player button up here any more: theatre mode, full
+            // screen and the mini player sit in the video's own bar.
             if (widget.onShowPage != null) const Spacer(),
-            _IconBtn(
-              key: const ValueKey('watch-full-player'),
-              icon: 'maximize',
-              tooltip: context.l10n.fullPlayer,
-              onTap: widget.onFullscreen,
-            ),
           ],
         ),
       ),
@@ -415,15 +427,24 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
       borderRadius: BorderRadius.circular(14),
       child: ColoredBox(
         color: Colors.black,
-        child: StreamBuilder<bool>(
-          stream: widget.bufferingStream,
-          initialData: widget.initialBuffering,
-          builder: (context, snap) {
+        // The buffering flag only counts while the picture is not moving, so
+        // the spinner can never stay stuck over a playing video.
+        child: DesktopBufferingGate(
+          bufferingStream: widget.bufferingStream,
+          initialBuffering: widget.initialBuffering,
+          positionStream: widget.positionStream,
+          initialPosition: widget.initialPosition,
+          // Playing with a picture up lets a long-held flag count as stuck.
+          playingStream: widget.playingStream,
+          initialPlaying: widget.initialPlaying,
+          frameStream: widget.firstFrameStream,
+          initialFrameUp: _frameUp,
+          builder: (context, buffering) {
             // Controls are locked only while a source is found or the first
             // frame loads. A later mid-episode stall keeps the spinner but
             // still lets the viewer pause or seek past the stuck part.
             final blocked = widget.loading || !_frameUp;
-            final busy = blocked || snap.data == true;
+            final busy = blocked || buffering;
             final chrome =
                 busy || !_playing || _pointerActive || _transportHeld;
             return MouseRegion(
@@ -435,13 +456,14 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
                 children: [
                   widget.video,
                   // Click toggles play at once; a quick second click undoes
-                  // it and opens the full player (no 300ms double-click
-                  // wait). Right-click opens the player menu at the pointer.
+                  // it and goes full screen, as in the theatre player (no
+                  // 300ms double-click wait). Right-click opens the player
+                  // menu at the pointer.
                   Positioned.fill(
                     child: DesktopVideoPointer(
                       key: const ValueKey('watch-video-click'),
                       onToggle: widget.onTogglePlay,
-                      onDoubleClick: widget.onFullscreen,
+                      onDoubleClick: widget.onFullScreen ?? widget.onFullscreen,
                       canToggle: () => !blocked,
                       onContextMenu: widget.onContextMenu,
                     ),
@@ -484,22 +506,6 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
                         ),
                       ),
                     ),
-                  // Skip intro/recap/ending, as in the full player. Always
-                  // visible inside an interval; sits above the transport.
-                  if (widget.skipButtonFor != null)
-                    Positioned(
-                      right: 16,
-                      bottom: 72,
-                      child: StreamBuilder<Duration>(
-                        stream: widget.positionStream,
-                        initialData: widget.initialPosition,
-                        builder: (context, pos) =>
-                            widget.skipButtonFor!(
-                              pos.data ?? Duration.zero,
-                            ) ??
-                            const SizedBox.shrink(),
-                      ),
-                    ),
                   Positioned(
                     left: 0,
                     right: 0,
@@ -522,11 +528,78 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
                           },
                           onPointerCancel: (_) =>
                               setState(() => _transportHeld = false),
-                          child: _transport(blocked),
+                          // Measured so the skip pill can sit just above it.
+                          child: DesktopHeightReporter(
+                            height: _transportHeight,
+                            child: _transport(blocked),
+                          ),
                         ),
                       ),
                     ),
                   ),
+                  // Playback stats ("stats for nerds"): the panel sits top
+                  // left and stays until toggled off, as in theatre mode.
+                  if (widget.infoPanel != null)
+                    Positioned(
+                      key: const ValueKey('watch-stats-panel'),
+                      left: 12,
+                      top: 12,
+                      child: IgnorePointer(child: widget.infoPanel!),
+                    ),
+                  // Its toggle sits top right and fades with the transport,
+                  // the same spot as the theatre player's top bar button.
+                  if (widget.onInfo != null)
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: AnimatedOpacity(
+                        opacity: chrome ? 1 : 0,
+                        duration: const Duration(milliseconds: 180),
+                        child: IgnorePointer(
+                          ignoring: !chrome,
+                          child: _StatsBtn(
+                            open: widget.infoOpen,
+                            tooltip: l10n.playbackStats,
+                            onTap: widget.onInfo!,
+                          ),
+                        ),
+                      ),
+                    ),
+                  // Skip intro/recap/ending, as in the full player. Always
+                  // visible inside an interval. It comes AFTER the transport
+                  // so it is on top of it: it used to sit under the bar and
+                  // a click on it went to the seek bar while the bar was up.
+                  // With the bar showing it rises just above it; the host
+                  // keeps it still while the mouse is over it.
+                  if (widget.skipButtonFor != null)
+                    StreamBuilder<Duration>(
+                      stream: widget.positionStream,
+                      initialData: widget.initialPosition,
+                      builder: (context, pos) {
+                        final btn = widget.skipButtonFor!(
+                          pos.data ?? Duration.zero,
+                        );
+                        if (btn == null) return const SizedBox.shrink();
+                        return ValueListenableBuilder<double>(
+                          valueListenable: _transportHeight,
+                          builder: (context, barH, child) =>
+                              DesktopSkipPillHost(
+                                key: const ValueKey('watch-skip-pill'),
+                                right: 16,
+                                // One fixed spot just above the bar's
+                                // height, whether the bar shows or not.
+                                // A pill that rose and fell with the bar
+                                // could move out from under the mouse
+                                // between aiming and clicking, so the
+                                // click landed on the video (pause)
+                                // instead of skipping.
+                                bottom: barH > 0 ? barH + 8 : 72,
+                                child: child!,
+                              ),
+                          child: btn,
+                        );
+                      },
+                    ),
                 ],
               ),
             );
@@ -694,12 +767,53 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
                           color: Colors.white,
                           onTap: widget.onSubtitles,
                         ),
+                        // Mini player, theatre mode, full screen (the same
+                        // three as the theatre bar, YouTube order).
+                        if (widget.onMiniPlayer != null)
+                          _IconBtn(
+                            key: const ValueKey('watch-mini-player'),
+                            icon: 'picture-in-picture-2',
+                            tooltip: desktopPlayerTip(
+                              l10n.shortcutPlayerMiniPlayer,
+                              'player.miniPlayer',
+                            ),
+                            color: Colors.white,
+                            onTap: widget.onMiniPlayer,
+                          ),
+                        // Picture-in-picture: the window becomes a small
+                        // video above other apps.
+                        if (widget.onPictureInPicture != null)
+                          _IconBtn(
+                            key: const ValueKey('watch-pip'),
+                            icon: 'picture-in-picture',
+                            tooltip: desktopPlayerTip(
+                              l10n.pictureInPicture,
+                              'player.pictureInPicture',
+                            ),
+                            color: Colors.white,
+                            onTap: widget.onPictureInPicture,
+                          ),
                         _IconBtn(
-                          icon: 'maximize',
-                          tooltip: context.l10n.fullPlayerDoubleClick,
+                          key: const ValueKey('watch-theatre'),
+                          icon: 'rectangle-horizontal',
+                          tooltip: desktopPlayerTip(
+                            l10n.theatreMode,
+                            'player.theatre',
+                          ),
                           color: Colors.white,
                           onTap: widget.onFullscreen,
                         ),
+                        if (widget.onFullScreen != null)
+                          _IconBtn(
+                            key: const ValueKey('watch-full-screen'),
+                            icon: 'maximize',
+                            tooltip: desktopPlayerTip(
+                              l10n.fullScreenMode,
+                              'player.fullscreen',
+                            ),
+                            color: Colors.white,
+                            onTap: widget.onFullScreen,
+                          ),
                       ],
                     ),
                   ],
@@ -723,19 +837,13 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          widget.header.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: AppText.headline.copyWith(color: Colors.white, fontSize: 22),
+        // Episode title and "Show · E5" line. With [onTitleTap] both act as
+        // one link: show page, video into the floating mini player.
+        _TitleLink(
+          title: widget.header.title,
+          subtitle: widget.header.subtitle,
+          onTap: widget.onTitleTap,
         ),
-        if (widget.header.subtitle.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(
-            widget.header.subtitle,
-            style: AppText.body.copyWith(color: AppColors.textSecondary),
-          ),
-        ],
         const SizedBox(height: 14),
         Wrap(
           spacing: 8,
@@ -1277,6 +1385,90 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
   }
 }
 
+/// The episode title and show line under the video. With [onTap] they act
+/// as one link: a hand cursor, and on hover a soft underline with a light
+/// accent tint (no extra icon). Without it they stay plain text, as for
+/// local files or a Watch Together viewer who is not the host.
+class _TitleLink extends StatefulWidget {
+  const _TitleLink({
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final VoidCallback? onTap;
+
+  @override
+  State<_TitleLink> createState() => _TitleLinkState();
+}
+
+class _TitleLinkState extends State<_TitleLink> {
+  /// Mouse over the title block.
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final link = widget.onTap != null;
+    final hot = link && _hover;
+    // Hover: a faint accent tint and an underline in the text's own colour.
+    final titleColor = hot
+        ? Color.lerp(Colors.white, AppColors.accent, 0.25)!
+        : Colors.white;
+    final subColor = hot
+        ? Color.lerp(AppColors.textSecondary, AppColors.accent, 0.35)!
+        : AppColors.textSecondary;
+    final column = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.title,
+          key: const ValueKey('watch-title'),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: AppText.headline.copyWith(
+            color: titleColor,
+            fontSize: 22,
+            decoration: hot ? TextDecoration.underline : null,
+            decorationColor: titleColor.withValues(alpha: 0.6),
+          ),
+        ),
+        if (widget.subtitle.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            widget.subtitle,
+            key: const ValueKey('watch-subtitle'),
+            style: AppText.body.copyWith(
+              color: subColor,
+              decoration: hot ? TextDecoration.underline : null,
+              decorationColor: subColor.withValues(alpha: 0.6),
+            ),
+          ),
+        ],
+      ],
+    );
+    if (!link) return column;
+    return Tooltip(
+      message: context.l10n.openTheShowPage,
+      // The hit area hugs the text (left aligned), so the empty space to
+      // its right stays a plain, unclickable area.
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          key: const ValueKey('watch-title-link'),
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: column,
+        ),
+      ),
+    );
+  }
+}
+
 /// Compact icon button with tooltip and hover, sized for a mouse.
 class _IconBtn extends StatelessWidget {
   const _IconBtn({
@@ -1306,6 +1498,39 @@ class _IconBtn extends StatelessWidget {
       icon: _lucide(
         icon,
         color: onTap == null ? color.withValues(alpha: 0.35) : color,
+      ),
+    );
+  }
+}
+
+/// Top right button over the theater video that shows / hides the playback
+/// stats panel. A dark rounded backing keeps the icon readable over bright
+/// frames; the icon takes the accent colour while the panel is open.
+class _StatsBtn extends StatelessWidget {
+  const _StatsBtn({
+    required this.open,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  /// Whether the stats panel is showing.
+  final bool open;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0x66000000),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: _IconBtn(
+        key: const ValueKey('watch-stats'),
+        icon: 'info',
+        tooltip: tooltip,
+        color: open ? AppColors.accent : Colors.white,
+        onTap: onTap,
       ),
     );
   }

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestClient;
 import 'package:watch_app/core/hive/safe_box.dart';
+import 'package:watch_app/core/hive/hive_key.dart';
 
 import '../models/media_item.dart';
 import '../profiles/profile_scope.dart';
@@ -239,8 +240,12 @@ class CategoryStore {
   final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
   /// Same key shape as [ListStatusStore] so the two line up per title.
-  String keyOf(MediaItem m) =>
-      profileScopedKey(_profileId, libraryStorageKey(m));
+  String keyOf(MediaItem m) => profileScopedKey(
+    _profileId,
+    libraryRepairEnabled
+        ? libraryStorageKey(m)
+        : hiveKey('${m.sourceId}::${m.id}'),
+  );
 
   // ── the categories themselves ────────────────────────────────────────────
 
@@ -500,7 +505,12 @@ class CategoryStore {
       if (!knownIds.contains(cat)) continue;
       byKey
           .putIfAbsent(
-            profileScopedKey(profileId, repairedLibraryKey(src, item)),
+            profileScopedKey(
+              profileId,
+              libraryRepairEnabled
+                  ? repairedLibraryKey(src, item)
+                  : hiveKey('$src::$item'),
+            ),
             () => <String>{},
           )
           .add(cat);

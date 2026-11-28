@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../../core/models/video_source.dart';
+import '../../core/playback/desktop_torrent_filter.dart';
 import '../../core/playback/source_selection.dart';
 
 /// A pause or a reached checkpoint must never erase a saved resume position.
@@ -99,13 +100,15 @@ Future<List<VideoSource>> collectLatePlaybackMirrors({
 ///
 /// Unknown-cut links remain eligible when a provider doesn't label its audio;
 /// a known opposite cut is never chosen as an automatic startup fallback.
+/// Windows: torrent and magnet links are never picked, as they cannot play
+/// there (see [withoutDesktopTorrents]).
 VideoSource? pickPlaybackFallback({
   required VideoSource failed,
   required List<VideoSource> sources,
   required Set<String> triedUrls,
   required String preferredQuality,
 }) {
-  final untried = sources
+  final untried = withoutDesktopTorrents(sources)
       .where((source) => !triedUrls.contains(source.url))
       .toList();
   if (untried.isEmpty) return null;

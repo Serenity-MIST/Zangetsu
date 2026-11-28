@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/desktop/desktop_dialogs.dart' show showDesktopConfirm;
+import '../../core/download/chapter_download.dart';
 import '../../core/download/download_live_stats.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/download/download_record.dart';
@@ -13,21 +15,48 @@ import '../../l10n/l10n.dart';
 /// The Windows download queue (dl-5): one panel at the top of the Downloads
 /// library listing every running, waiting, paused and failed episode across
 /// all shows, with speed and time left, plus Pause all / Resume all /
-/// Retry failed. Per-row actions include Pause on waiting items and
+/// Retry failed. The library itself never shows failed downloads, so failed
+/// manga / novel chapters are listed here too, with Retry and Delete. Per-row actions include Pause on waiting items and
 /// 'Download next' (dl-6).
 ///
 /// Renders nothing when the queue is empty, so the library can always embed
 /// it. Only the row list follows the manager (about once a second while just
 /// progress moves); each progress bar follows its own record (dl-7).
-class DesktopActiveDownloadsPanel extends StatelessWidget {
-  const DesktopActiveDownloadsPanel({super.key, required this.manager});
+class DesktopActiveDownloadsPanel extends StatefulWidget {
+  const DesktopActiveDownloadsPanel({
+    super.key,
+    required this.manager,
+    this.failedChapters = const [],
+    this.onRetryChapter,
+    this.onRetryFailedChapters,
+    this.onDeleteChapter,
+  });
 
   /// The video download manager whose queue is shown.
   final DownloadManager manager;
 
-  /// Rows visible before the list scrolls, so a long queue never pushes
-  /// the library itself off screen.
-  static const double _maxListHeight = 320;
+  /// Failed manga / novel chapters (running ones have their own screen).
+  final List<ChapterDownload> failedChapters;
+  final ValueChanged<ChapterDownload>? onRetryChapter;
+  final VoidCallback? onRetryFailedChapters;
+  final ValueChanged<ChapterDownload>? onDeleteChapter;
+
+  @override
+  State<DesktopActiveDownloadsPanel> createState() =>
+      _DesktopActiveDownloadsPanelState();
+}
+
+class _DesktopActiveDownloadsPanelState
+    extends State<DesktopActiveDownloadsPanel> {
+  /// Height of about five rows before the list scrolls inside the panel,
+  /// so a long bulk queue (1 downloading + 10 waiting) stays a compact
+  /// block above the library instead of a tall wall over it.
+  static const double _maxListHeight = 280;
+
+  /// Clicking the header folds the rows away (counts and bulk actions stay).
+  bool _collapsed = false;
+
+  DownloadManager get manager => widget.manager;
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +64,9 @@ class DesktopActiveDownloadsPanel extends StatelessWidget {
       listenable: manager,
       builder: (context, _) {
         final items = manager.queueItems;
-        if (items.isEmpty) return const SizedBox.shrink();
+        if (items.isEmpty && widget.failedChapters.isEmpty) {
+          return const SizedBox.shrink();
+        }
         return _panel(context, items);
       },
     );
@@ -43,17 +74,36 @@ class DesktopActiveDownloadsPanel extends StatelessWidget {
 
   Widget _panel(BuildContext context, List<DownloadRecord> items) {
     final running = items
-        .where((r) =>
-            r.status == DownloadStatus.downloading ||
-            r.status == DownloadStatus.finalizing)
+        .where(
+          (r) =>
+              r.status == DownloadStatus.downloading ||
+              r.status == DownloadStatus.finalizing,
+        )
         .length;
     final waiting = items
-        .where((r) =>
-            r.status == DownloadStatus.queued ||
-            r.status == DownloadStatus.resolving)
+        .where(
+          (r) =>
+              r.status == DownloadStatus.queued ||
+              r.status == DownloadStatus.resolving,
+        )
         .length;
     final paused = items.where((r) => r.status == DownloadStatus.paused).length;
-    final failed = items.where((r) => r.status == DownloadStatus.failed).length;
+    final chapters = widget.failedChapters;
+    final failed =
+        items
+            .where(
+              (r) =>
+                  r.status == DownloadStatus.failed ||
+                  r.status == DownloadStatus.unsupported,
+            )
+            .length +
+        chapters.length;
+    // Unsupported episodes and failed torrents have nothing to retry.
+    final retryVideos = items.any(
+      (r) => r.status == DownloadStatus.failed && !r.isTorrent,
+    );
+    final retryChapters = 
+        chapters.isNotEmpty && widget.onRetryFailedChapters != null;
     // Combined rate of everything moving right now.
     var totalRate = 0.0;
     for (final r in items) {
@@ -82,36 +132,68 @@ class DesktopActiveDownloadsPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Header: title, counts and the bulk actions.
+          // Header: title, counts and the bulk actions. Clicking the title
+          // part collapses / expands the row list.
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
             child: Row(
               children: [
-                const Icon(
-                  Icons.downloading_rounded,
-                  size: 20,
-                  color: AppColors.textSecondary,
-                ),
-                const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.downloadQueue,
-                        style: AppText.body.copyWith(
-                          color: AppColors.textPrimary,
-                          fontWeight: FontWeight.w600,
+                  // A see-through Material right here, so the hover, splash
+                  // and focus ink paints above the panel's opaque fill
+                  // instead of on the Scaffold hidden under it.
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      key: const ValueKey('queue-toggle'),
+                      borderRadius: BorderRadius.circular(10),
+                      // Hand cursor: the header reads as clickable.
+                      mouseCursor: SystemMouseCursors.click,
+                      onTap: () => setState(() => _collapsed = !_collapsed),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+                        child: Row(
+                          children: [
+                            // Chevron shows which way a click will fold it.
+                            Icon(
+                              _collapsed
+                                  ? Icons.chevron_right_rounded
+                                  : Icons.expand_more_rounded,
+                              size: 20,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.downloading_rounded,
+                              size: 20,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    l10n.downloadQueue,
+                                    style: AppText.body.copyWith(
+                                      color: AppColors.textPrimary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    summary,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppText.caption,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        summary,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.caption,
-                      ),
-                    ],
+                    ),
                   ),
                 ),
                 if (running + waiting > 0)
@@ -128,30 +210,45 @@ class DesktopActiveDownloadsPanel extends StatelessWidget {
                     label: l10n.resumeAll,
                     onPressed: () => unawaited(manager.resumeAll()),
                   ),
-                if (failed > 0)
+                if (retryVideos || retryChapters)
                   _HeaderAction(
                     key: const ValueKey('queue-retry-failed'),
                     icon: Icons.refresh_rounded,
                     label: l10n.retryFailed,
-                    onPressed: () => unawaited(manager.retryFailed()),
+                    onPressed: () {
+                      if (retryVideos) unawaited(manager.retryFailed());
+                      if (retryChapters) widget.onRetryFailedChapters!();
+                    },
                   ),
               ],
             ),
           ),
-          Divider(height: 1, thickness: 1, color: DesktopPanelColors.edge),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: _maxListHeight),
-            child: ListView.builder(
-              shrinkWrap: true,
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              itemCount: items.length,
-              itemBuilder: (context, i) => _QueueRow(
-                key: ValueKey('queue-row-${items[i].id}'),
-                record: items[i],
-                manager: manager,
+          // Collapsed: just the header; the rows are hidden, not dropped.
+          if (!_collapsed) ...[
+            Divider(height: 1, thickness: 1, color: DesktopPanelColors.edge),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: _maxListHeight),
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: items.length + chapters.length,
+                itemBuilder: (context, i) => i < items.length
+                    ? _QueueRow(
+                        key: ValueKey('queue-row-${items[i].id}'),
+                        record: items[i],
+                        manager: manager,
+                      )
+                    : _FailedChapterRow(
+                        key: ValueKey(
+                          'queue-chapter-${chapters[i - items.length].id}',
+                        ),
+                        chapter: chapters[i - items.length],
+                        onRetry: widget.onRetryChapter,
+                        onDelete: widget.onDeleteChapter,
+                      ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -225,26 +322,53 @@ class _QueueRow extends StatelessWidget {
       case DownloadStatus.resolving:
         return appL10n.findingASource;
       case DownloadStatus.queued:
-        return r.retryAt != null
-            ? appL10n.waitingToRetry
-            : appL10n.waitingForFreeSlot;
+        // A row waiting to try again says why when it knows (waiting for
+        // the network, refreshing the stream link, a host's rate limit).
+        if (r.retryAt != null) {
+          return r.error?.isNotEmpty == true ? r.error! : appL10n.waitingToRetry;
+        }
+        return appL10n.waitingForFreeSlot;
       case DownloadStatus.paused:
         return appL10n.statusPaused;
       case DownloadStatus.failed:
+        return r.error?.isNotEmpty == true ? r.error! : appL10n.downloadFailed;
+      case DownloadStatus.unsupported:
         return r.error?.isNotEmpty == true
             ? r.error!
-            : appL10n.downloadFailed;
+            : appL10n.notAvailableOfflineYet;
       default:
         return '';
     }
+  }
+
+  /// A failed entry can still own a saved file (the older copy of an episode
+  /// being downloaded again, a finished file that was away): ask first then.
+  Future<void> _deleteFailed(BuildContext context, DownloadRecord r) async {
+    if (r.ownsSavedMedia) {
+      final l10n = context.l10n;
+      final ok = await showDesktopConfirm(
+        context,
+        title: l10n.deleteDownloadQuestion,
+        message: l10n.downloadedFileWillBeDeleted(titleOf(r)),
+        confirmLabel: l10n.delete,
+        destructive: true,
+      );
+      if (!ok) return;
+    }
+    await manager.delete(r);
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final r = record;
-    final failed = r.status == DownloadStatus.failed;
-    final showsBar = r.status == DownloadStatus.downloading ||
+    // Unsupported counts as failed, but only a failed one can be retried.
+    final canRetry = r.status == DownloadStatus.failed && !r.isTorrent;
+    final failed =
+        r.status == DownloadStatus.failed ||
+        r.status == DownloadStatus.unsupported;
+    final showsBar =
+        r.status == DownloadStatus.downloading ||
         r.status == DownloadStatus.finalizing ||
         r.status == DownloadStatus.paused;
     final status = _status(r);
@@ -258,13 +382,16 @@ class _QueueRow extends StatelessWidget {
           tooltip: l10n.pause,
           onPressed: () => unawaited(manager.pause(r)),
         ),
-      if (r.status == DownloadStatus.paused)
+      // A failed row with a complete local file can pick its audio again
+      // without downloading; Retry starts over.
+      if (r.status == DownloadStatus.paused ||
+          (r.status == DownloadStatus.failed && r.pendingAudioFinalization))
         _RowAction(
           icon: Icons.play_arrow_rounded,
           tooltip: l10n.resume,
           onPressed: () => unawaited(manager.resume(r)),
         ),
-      if (failed && !r.isTorrent)
+      if (canRetry)
         _RowAction(
           icon: Icons.refresh_rounded,
           tooltip: l10n.retry,
@@ -284,7 +411,9 @@ class _QueueRow extends StatelessWidget {
       _RowAction(
         icon: Icons.close_rounded,
         tooltip: failed ? l10n.delete : l10n.cancel,
-        onPressed: () => unawaited(manager.delete(r)),
+        onPressed: () => unawaited(
+          failed ? _deleteFailed(context, r) : manager.delete(r),
+        ),
       ),
     ];
 
@@ -343,6 +472,76 @@ class _QueueRow extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           ...actions,
+        ],
+      ),
+    );
+  }
+}
+
+/// One failed manga / novel chapter: what it was, why, Retry and Delete.
+class _FailedChapterRow extends StatelessWidget {
+  const _FailedChapterRow({
+    super.key,
+    required this.chapter,
+    this.onRetry,
+    this.onDelete,
+  });
+
+  final ChapterDownload chapter;
+  final ValueChanged<ChapterDownload>? onRetry;
+  final ValueChanged<ChapterDownload>? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final c = chapter;
+    final name = c.chapterTitle.trim();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+      child: Row(
+        children: [
+          Icon(
+            Icons.error_outline_rounded,
+            size: 18,
+            color: AppColors.accent,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name.isEmpty ? c.showTitle : '${c.showTitle} · $name',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.body.copyWith(
+                    color: AppColors.textPrimary,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  c.error?.isNotEmpty == true ? c.error! : l10n.downloadFailed,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.caption.copyWith(color: AppColors.accent),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (onRetry != null)
+            _RowAction(
+              icon: Icons.refresh_rounded,
+              tooltip: l10n.retry,
+              onPressed: () => onRetry!(c),
+            ),
+          if (onDelete != null)
+            _RowAction(
+              icon: Icons.close_rounded,
+              tooltip: l10n.delete,
+              onPressed: () => onDelete!(c),
+            ),
         ],
       ),
     );

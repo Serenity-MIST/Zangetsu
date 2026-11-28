@@ -177,13 +177,19 @@ List<({String id, String name})> candidatesForKind(
   // has to be able to play it, and plenty carry both. Kind affinity is NOT
   // applied here — this list also feeds the per-title picker, where the user
   // is choosing by hand. The sweep gets it in [sweepOrder].
+  // Windows also sorts JS sources by their declared manga/novel type; phone
+  // and TV keep the prefix rule.
+  final windows = defaultTargetPlatform == TargetPlatform.windows;
   return [
     for (final s in all)
-      if (_inKindPool(s.id, mode)) s,
+      if (windows
+          ? _inKindPool(s.id, mode)
+          : sourceIdMatchesContentMode(s.id, mode))
+        s,
   ];
 }
 
-/// Upstream's prefix/Mangayomi rule, widened so JS sources whose manifest
+/// Windows: the prefix/Mangayomi rule, widened so JS sources whose manifest
 /// declares manga/novel join that pool (and leave the streaming pool).
 bool _inKindPool(String id, ContentMode mode) {
   final byPrefix = sourceIdMatchesContentMode(id, mode);
@@ -334,15 +340,38 @@ Set<String> excludedForSweep(ZKind kind) {
   return {...off}..remove(preferred);
 }
 
+/// Windows: the installed sources switched off for Auto Resolve for [kind],
+/// in Source Priority order. The "search all sources" sheet asks these too
+/// (after the normal list, labelled "switched off"), because switching a
+/// source off means "don't try it automatically", and the sheet is the
+/// viewer asking on purpose. Empty on phone and TV, where the switch is not
+/// honoured (see [autoResolveExclusionsEnabled]).
+List<String> switchedOffForSweep(ZKind kind) {
+  final off = excludedForSweep(kind);
+  if (off.isEmpty) return const [];
+  try {
+    return [
+      for (final s in priorityCandidates(kind))
+        if (off.contains(s.id)) s.id,
+    ];
+  } catch (_) {
+    // Registries may be unavailable during early boot: nothing extra to ask.
+    return const [];
+  }
+}
+
 /// Shares content eligibility between detail matching and playback fallbacks.
 /// Switched-off sources are dropped here, so the playback sweep skips them
 /// too; a source pinned to a title is put back by the resolver itself.
 List<({String id, String name})> automaticCandidates(ZKind kind) =>
     activeSources(_automaticPool(kind), excluded: excludedForSweep(kind));
 
-/// [automaticCandidates] before switched-off sources are removed.
+/// [automaticCandidates] before switched-off sources are removed. Only Windows
+/// drops anime-only providers from live-action sweeps; phone and TV sweep the
+/// whole [orderedCandidates] list.
 List<({String id, String name})> _automaticPool(ZKind kind) {
   var eligible = orderedCandidates(kind);
+  if (defaultTargetPlatform != TargetPlatform.windows) return eligible;
   try {
     final buckets = categorizedSources();
     eligible = automaticKindPool(

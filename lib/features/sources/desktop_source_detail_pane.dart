@@ -5,9 +5,11 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/desktop/desktop_context_menu.dart';
+import '../../core/desktop/desktop_smooth_scroll.dart';
 import '../../core/playback/pinned_sources.dart';
 import '../../core/playback/source_health_store.dart';
 import '../../core/theme/app_colors.dart';
@@ -117,6 +119,19 @@ class _DesktopSourceDetailPaneState extends State<DesktopSourceDetailPane> {
   /// runtime, which a hidden page must not do).
   Future<bool>? _hasSettings;
 
+  /// Windows: the wheel glides through the pane instead of jumping. Null
+  /// elsewhere, so other platforms keep the plain scroll view.
+  final ScrollController? _wheel =
+      defaultTargetPlatform == TargetPlatform.windows
+      ? DesktopSmoothScrollController()
+      : null;
+
+  @override
+  void dispose() {
+    _wheel?.dispose();
+    super.dispose();
+  }
+
   /// True while Update runs.
   bool _updating = false;
 
@@ -156,6 +171,7 @@ class _DesktopSourceDetailPaneState extends State<DesktopSourceDetailPane> {
     final status = desktopHealthOf(entry.id);
     return LayoutBuilder(
       builder: (context, c) => SingleChildScrollView(
+        controller: _wheel,
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: c.maxHeight),
           child: Column(

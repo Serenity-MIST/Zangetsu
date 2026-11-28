@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart'
-    show ValueListenable, TargetPlatform, defaultTargetPlatform;
+    show ValueListenable, ValueNotifier, TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -22,6 +22,9 @@ import 'core/app_mode.dart';
 import 'core/backup/auto_backup_runner.dart';
 import 'core/boot_network.dart';
 import 'core/desktop/desktop_context_menu.dart';
+import 'core/desktop/desktop_frame_log.dart';
+import 'core/desktop/desktop_hang_watch.dart';
+import 'core/desktop/desktop_image_cache.dart';
 import 'core/desktop/desktop_storage.dart';
 import 'core/desktop/desktop_window.dart';
 import 'core/di/injector.dart';
@@ -50,6 +53,7 @@ import 'core/playback/category_store.dart';
 import 'core/playback/my_list.dart';
 import 'core/playback/history_merge.dart';
 import 'core/playback/list_idle_runner.dart';
+import 'core/playback/series_groups.dart';
 import 'core/playback/resume_store.dart';
 import 'core/playback/watch_history.dart';
 import 'core/profiles/account_local_data.dart';
@@ -72,6 +76,9 @@ import 'features/auth/auth_cubit.dart';
 import 'features/home/cubit/home_cubit.dart';
 import 'features/onboarding/boot_error_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
+import 'features/player/desktop_floating_player.dart';
+import 'features/player/in_app_mini_player.dart';
+import 'features/player/native_player_freeze.dart';
 import 'features/profiles/profile_launch_gate.dart';
 import 'features/shell/root_shell.dart';
 import 'features/watch_together/ui/party_bar.dart';
@@ -87,6 +94,25 @@ String? _expectedAuthUserId;
 /// start-up behind it (shell-4), so clicking the icon offline never looks
 /// like nothing happened. Phone and TV keep the probe-before-runApp order.
 bool get _splashFirst => defaultTargetPlatform == TargetPlatform.windows;
+
+/// Windows-only boot behaviour (connectivity watcher, sync status, reconnect
+/// sync, boot-stage log) is gated on this; phone and TV keep upstream's boot.
+bool get _windowsBoot => defaultTargetPlatform == TargetPlatform.windows;
+
+/// Image cache budget in MB: about 2% of the phone's RAM, kept between 80 and
+/// 200. Android only (reads /proc/meminfo); anywhere else it is the old 80.
+int _imageCacheBudgetMb() {
+  if (!Platform.isAndroid) return 80;
+  try {
+    final line = File(
+      '/proc/meminfo',
+    ).readAsLinesSync().firstWhere((l) => l.startsWith('MemTotal:'));
+    final kb = int.parse(RegExp(r'\d+').firstMatch(line)!.group(0)!);
+    return (kb / 1024 * 0.02).round().clamp(80, 200);
+  } catch (_) {
+    return 80;
+  }
+}
 
 /// Splash-first only: the pending "Try again" of an unreadable auth-route
 /// cache. The app is already running, so instead of replacing it with a
@@ -227,10 +253,26 @@ Future<void> main() async {
       // pile up and OOM-crash (default is 100 MB; libmpv adds a big native
       // baseline). On-screen images stay full quality; far-off-screen ones reload
       // from the disk cache.
-      PaintingBinding.instance.imageCache.maximumSizeBytes = 80 << 20; // 80 MB
+      // Scaled to the phone: a flat 80 MB let the Detail page's big images push
+      // Home's posters out, so they reloaded on the way back. Small-RAM phones
+      // keep the 80 MB floor.
+      final imageCacheMb = _imageCacheBudgetMb();
+      PaintingBinding.instance.imageCache.maximumSizeBytes = imageCacheMb << 20;
       // Cap the count too — the byte ceiling alone lets lots of small images
-      // (cast photos, credits) pile up. 300 is plenty for the visible screens.
-      PaintingBinding.instance.imageCache.maximumSize = 300;
+      // (cast photos, credits) pile up.
+      PaintingBinding.instance.imageCache.maximumSize = imageCacheMb >= 120
+          ? 600
+          : 300;
+      // Windows only: size the image cache from the PC's memory, so scrolling
+      // back to a Home shelf finds its posters still decoded instead of
+      // decoding them again (which shows as stutter on high-DPI screens).
+      if (Platform.isWindows) await applyDesktopImageCacheBudget();
+      // Windows only, and only when started with ZANGETSU_FRAME_LOG=1:
+      // writes frame times to the log every 2 s while drawing.
+      if (Platform.isWindows) DesktopFrameLog.startIfAsked();
+      // Windows only: writes down what the app was doing when it stops
+      // responding, and shows it in the log on the next start.
+      if (Platform.isWindows) unawaited(DesktopHangWatch.start());
       // Fire the list-reveal animations promptly as items scroll in — the
       // detector defaults to a 500ms batch interval, which would blank-flash each
       // card before it reveals.
@@ -346,24 +388,32 @@ Future<bool> _bootNetwork({
   // re-checks in the background, then runs the skipped sync on reconnect.
   // The app's own backends: the network counts as down only when none of
   // them can be reached, so one service outage never flips the app offline.
-  final probeHosts = [
-    Uri.tryParse(Environment.vpsSyncUrl)?.host ?? '',
-    Uri.tryParse(Environment.supabaseUrl)?.host ?? '',
-    'graphql.anilist.co',
-  ];
-  final bootOffline = await probeAllUnreachable(probeHosts);
-  if (bootOffline) {
-    AppLogger.instance.log('[boot] offline — starting local-only');
+  // Phone and TV: upstream's single probe of the sync host, with no watcher.
+  final bool bootOffline;
+  if (_windowsBoot) {
+    final probeHosts = [
+      Uri.tryParse(Environment.vpsSyncUrl)?.host ?? '',
+      Uri.tryParse(Environment.supabaseUrl)?.host ?? '',
+      'graphql.anilist.co',
+    ];
+    bootOffline = await probeAllUnreachable(probeHosts);
+    if (bootOffline) {
+      AppLogger.instance.log('[boot] offline — starting local-only');
+    }
+    // Windows keeps watching for the rest of the session, in both
+    // directions: a Wi-Fi drop or an ISP outage later switches the app to
+    // offline mode by itself, and the network returning switches it back.
+    BootConnectivity.instance.start(
+      () => probeAllUnreachable(probeHosts),
+      offline: bootOffline,
+      // Wi-Fi off / on is noticed within ~2 s instead of the next probe.
+      linkDown: localLinkDown,
+    );
+  } else {
+    bootOffline = await probeBootOffline(
+      host: Uri.tryParse(Environment.vpsSyncUrl)?.host ?? '',
+    );
   }
-  // Keep watching for the rest of the session, in both directions: a Wi-Fi
-  // drop or an ISP outage later switches the app to offline mode by itself,
-  // and the network returning switches it back.
-  BootConnectivity.instance.start(
-    () => probeAllUnreachable(probeHosts),
-    offline: bootOffline,
-    // Wi-Fi off / on is noticed within ~2 s instead of the next probe.
-    linkDown: localLinkDown,
-  );
   // Upstream auth-route selection (auth host migration) runs after the
   // connectivity probe so its connection screen sees the probe result.
   final authDecision = await authRouteFuture;
@@ -418,8 +468,7 @@ Future<bool> _bootNetwork({
     AppLogger.instance.logError(e, st);
   }
   if (authDecision.changed) {
-    _authConnectionVerified =
-        supabaseOk && await _verifyLaunchAuthConnection();
+    _authConnectionVerified = supabaseOk && await _verifyLaunchAuthConnection();
   }
   // Boot init failed (dead/slow network) → keep retrying in the background so
   // login + cloud sync self-heal when the network returns, no restart needed.
@@ -590,9 +639,9 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
               defaultTargetPlatform == TargetPlatform.windows) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               unawaited(
-                Future<void>.delayed(const Duration(seconds: 5)).then(
-                  (_) => AutoBackupRunner.runIfDue(),
-                ),
+                Future<void>.delayed(
+                  const Duration(seconds: 5),
+                ).then((_) => AutoBackupRunner.runIfDue()),
               );
             });
           }
@@ -775,8 +824,10 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     // acct-3: the title-bar sync icon (click / F5) asks for a sync through
     // SyncStatus; this app owns the library sync, so it answers. Going
     // offline is reported there too so the icon reflects it at once.
-    SyncStatus.onSyncRequested = _syncNow;
-    BootConnectivity.instance.offline.addListener(_onConnectivityChanged);
+    if (_windowsBoot) {
+      SyncStatus.onSyncRequested = _syncNow;
+      BootConnectivity.instance.offline.addListener(_onConnectivityChanged);
+    }
     _watchBoot(_boot);
   }
 
@@ -846,6 +897,11 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Windows only: hidden, inactive and resumed look alike in the log
+    // without this.
+    if (Platform.isWindows) {
+      AppLogger.instance.log('[ui] lifecycle ${state.name}');
+    }
     final discord = sl.isRegistered<DiscordRpc>() ? sl<DiscordRpc>() : null;
     if (state == AppLifecycleState.resumed) {
       discord?.onForeground();
@@ -888,7 +944,30 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     if (sl.isRegistered<StremioSync>()) {
       unawaited(sl<StremioSync>().refresh(maxAge: maxAge));
     }
-    unawaited(_runLibrarySync(maxAge: maxAge));
+    // Windows reports each sync to the title-bar sync icon (acct-3).
+    if (_windowsBoot) {
+      unawaited(_runLibrarySync(maxAge: maxAge));
+      return;
+    }
+    if (!sl.isRegistered<AuthCubit>() || !sl<AuthCubit>().state.isLoggedIn) {
+      return;
+    }
+    unawaited(() async {
+      await Future.wait([
+        sl<MyListStore>().pullFromCloudIfStale(maxAge: maxAge),
+        sl<WatchHistory>().pullFromCloudIfStale(maxAge: maxAge),
+        sl<ReadHistory>().pullFromCloudIfStale(maxAge: maxAge),
+        // My List categories ride the same trigger — two small SELECTs, and
+        // they have to arrive with the list they label.
+        sl<CategoryStore>().pullFromCloudIfStale(maxAge: maxAge),
+        sl<SeriesGroupStore>().pullFromCloudIfStale(maxAge: maxAge),
+      ]);
+      await Future.wait([
+        sl<MyListStore>().retryPending(),
+        sl<WatchHistory>().retryPending(),
+        sl<ReadHistory>().retryPending(),
+      ]);
+    }());
   }
 
   /// Pulls the library if older than [maxAge] and retries queued writes,
@@ -917,6 +996,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
           // My List categories ride the same trigger — two small SELECTs, and
           // they have to arrive with the list they label.
           sl<CategoryStore>().pullFromCloudIfStale(maxAge: maxAge),
+          sl<SeriesGroupStore>().pullFromCloudIfStale(maxAge: maxAge),
         ]);
         await Future.wait([
           sl<MyListStore>().retryPending(),
@@ -958,12 +1038,13 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     await initDependencies(
       onProgress: (stage) {
         _bootStage = stage;
-        AppLogger.instance.log('[boot] $stage');
+        if (_windowsBoot) AppLogger.instance.log('[boot] $stage');
       },
-      // Glue: the live connectivity watcher also counts as offline, so a
-      // connection lost mid-session uses the lock cache instead of hanging.
+      // Windows glue: the live connectivity watcher also counts as offline,
+      // so a connection lost mid-session uses the lock cache instead of
+      // hanging.
       isOffline: () =>
-          BootConnectivity.instance.offline.value ||
+          (_windowsBoot && BootConnectivity.instance.offline.value) ||
           (_bootOffline && DateTime.now().isBefore(offlineUntil)),
     );
     _bootStage = 'reading app version';
@@ -971,7 +1052,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     // network returns after being down (at boot or later in the session); the
     // task restores sign-in itself, so it does not matter whether a session was
     // found while offline.
-    if (!_reconnectRegistered) {
+    if (_windowsBoot && !_reconnectRegistered) {
       _reconnectRegistered = true;
       BootConnectivity.instance.addReconnectTask(_resyncAfterReconnect);
     }
@@ -1052,7 +1133,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
       // after boot (never blocks startup), then a cheap hourly tick that
       // sweeps at most every 6 h. No-op while the setting is off (the
       // default outside Windows). A boot retry replaces the timers.
-      ListIdleRunner.instance.start();
+      if (_desktopEpisodeChecks) ListIdleRunner.instance.start();
     }
     // FCM broadcasts: subscribe every device to the `all` topic so we can push
     // a custom notification to all users from the Firebase Console. Independent
@@ -1092,6 +1173,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
       sl<WatchHistory>().pullFromCloudIfStale(maxAge: _syncFreshness),
       sl<ReadHistory>().pullFromCloudIfStale(maxAge: _syncFreshness),
       sl<CategoryStore>().pullFromCloudIfStale(maxAge: _syncFreshness),
+      sl<SeriesGroupStore>().pullFromCloudIfStale(maxAge: _syncFreshness),
     ]).timeout(const Duration(seconds: 6));
     unawaited(
       Future.wait([
@@ -1119,8 +1201,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
       if (_supabaseReady() && sl.isRegistered<AuthCubit>()) {
         await sl<AuthCubit>().restore().timeout(const Duration(seconds: 8));
       }
-      if (!sl.isRegistered<AuthCubit>() ||
-          !sl<AuthCubit>().state.isLoggedIn) {
+      if (!sl.isRegistered<AuthCubit>() || !sl<AuthCubit>().state.isLoggedIn) {
         return;
       }
       await sl<ViewerProfileStore>()
@@ -1168,6 +1249,7 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         sl<WatchHistory>().pullFromCloudIfStale(maxAge: _syncFreshness),
         sl<ReadHistory>().pullFromCloudIfStale(maxAge: _syncFreshness),
         sl<CategoryStore>().pullFromCloudIfStale(maxAge: _syncFreshness),
+        sl<SeriesGroupStore>().pullFromCloudIfStale(maxAge: _syncFreshness),
       ]).timeout(const Duration(seconds: 6));
       if (!isCurrentUser() || sl<ViewerProfileStore>().activeId != profileId) {
         return;
@@ -1248,6 +1330,12 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
         }
       }
     } else if (state.status == AuthStatus.unauthenticated) {
+      // Windows: signed out by any path (log out, session expired). A video
+      // still in the floating mini player is saved and stopped before the
+      // library below is put away. Nothing floats on phone or TV.
+      if (DesktopFloatingPlayer.instance.isActive) {
+        await closeFloatingPlayerBeforeProfileSwitch();
+      }
       // acct-1: on Windows, keep the signed-out account's library on disk
       // (a per-account snapshot) before the live copy is cleared below.
       if (_keepAccountData) {
@@ -1343,8 +1431,10 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     if (_bootFailed) {
       AppLogger.instance.logError(_bootError ?? 'startup failed', _bootStack);
       return BootErrorScreen(
-        details: 'Startup step: $_bootStage\n$_bootError\n\n${_bootStack ?? ''}'
-            .trim(),
+        details: _windowsBoot
+            ? 'Startup step: $_bootStage\n$_bootError\n\n${_bootStack ?? ''}'
+                  .trim()
+            : '$_bootError\n\n${_bootStack ?? ''}'.trim(),
         onRetry: _retryBoot,
       );
     }
@@ -1399,6 +1489,12 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
                           ),
                         ),
                       ),
+                    // Windows: the floating mini player card, above every
+                    // page, sidebar page and dialog of the app's Navigator.
+                    if (defaultTargetPlatform == TargetPlatform.windows)
+                      const Positioned.fill(
+                        child: DesktopFloatingPlayerLayer(),
+                      ),
                   ],
                 )
               : (child ?? const SizedBox.shrink());
@@ -1414,7 +1510,18 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
               child: _AuthRouteRetryOverlay(
                 child: AuthConnectionOverlay(
                   phase: _authConnectionPhase,
-                  child: isTv ? TvViewport(child: content) : content,
+                  child: isTv
+                      ? TvViewport(child: content)
+                      // Windows: Space toggles the floating mini player
+                      // when no page used the key. Phone is unchanged.
+                      : defaultTargetPlatform == TargetPlatform.windows
+                      ? DesktopFloatingPlayerKeys(child: content)
+                      : (Platform.isAndroid || Platform.isIOS) && shellFeatures
+                      ? InAppMiniPlayerHost(
+                          dockedPlayer: dockedPlayer,
+                          child: NativePlayerFreeze(child: content),
+                        )
+                      : content,
                 ),
               ),
             ),

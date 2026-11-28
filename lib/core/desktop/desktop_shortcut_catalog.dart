@@ -175,6 +175,9 @@ void registerDefaultDesktopShortcuts() {
     p('volumeDown', 'Volume down', [_k(LogicalKeyboardKey.arrowDown)]),
     p('mute', 'Mute', [_k(LogicalKeyboardKey.keyM)]),
     p('fullscreen', 'Toggle full screen', [_k(LogicalKeyboardKey.keyF)]),
+    // Windows: the player fills the app window; T or Esc goes back to the
+    // watch page.
+    p('theatre', 'Theatre mode', [_k(LogicalKeyboardKey.keyT)]),
     p(
       'exit',
       'Leave full screen or the player',
@@ -212,6 +215,11 @@ void registerDefaultDesktopShortcuts() {
     ]),
     p('subDelayUp', 'Subtitles later', [_k(LogicalKeyboardKey.keyH)]),
     p('miniPlayer', 'Mini player', [_ctrl(LogicalKeyboardKey.keyM)]),
+    // Windows: the window becomes a small video that floats above other
+    // apps (I, as in YouTube's miniplayer; P is the previous episode).
+    p('pictureInPicture', 'Picture-in-picture', [
+      _k(LogicalKeyboardKey.keyI),
+    ]),
     p('alwaysOnTop', 'Keep on top', [_ctrl(LogicalKeyboardKey.keyT)]),
     p('help', 'Show keyboard shortcuts', [_question]),
     // ---- Reader ----

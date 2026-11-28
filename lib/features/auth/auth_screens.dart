@@ -168,13 +168,21 @@ class _FieldState extends State<_Field> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.initialEmail, this.notice});
+
+  /// Windows: email to prefill, e.g. the one just used to sign up.
+  final String? initialEmail;
+
+  /// Windows: an information message shown above the form, e.g.
+  /// [kSignUpConfirmEmail] after a sign-up that needs confirming.
+  final String? notice;
+
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _email = TextEditingController();
+  late final _email = TextEditingController(text: widget.initialEmail ?? '');
   final _password = TextEditingController();
 
   // Lets Enter in the email field move on to the password (Windows).
@@ -282,13 +290,22 @@ class _LoginScreenState extends State<LoginScreen> {
       title: context.l10n.welcomeBack,
       subtitle: context.l10n.signInToSyncYourListAcrossDevices,
       children: [
+        if (desktop && (widget.notice?.isNotEmpty ?? false)) ...[
+          _DesktopAuthMessage(
+            key: const ValueKey('auth-login-notice'),
+            text: widget.notice!,
+            isError: false,
+          ),
+          const SizedBox(height: 16),
+        ],
         _Field(
           key: const ValueKey('auth-login-email'),
           controller: _email,
           hint: context.l10n.email,
           icon: Icons.mail_outline,
           keyboard: TextInputType.emailAddress,
-          autofocus: desktop,
+          // With the email prefilled, start in the password field instead.
+          autofocus: desktop && _email.text.isEmpty,
           textInputAction: desktop ? TextInputAction.next : null,
           onSubmitted: desktop ? (_) => _passwordFocus.requestFocus() : null,
           autofillHints: desktop
@@ -303,6 +320,7 @@ class _LoginScreenState extends State<LoginScreen> {
           icon: Icons.lock_outline,
           obscure: true,
           focusNode: desktop ? _passwordFocus : null,
+          autofocus: desktop && _email.text.isNotEmpty,
           textInputAction: desktop ? TextInputAction.done : null,
           onSubmitted: desktop ? (_) => _submit(context) : null,
           autofillHints: desktop ? const [AutofillHints.password] : null,
@@ -327,9 +345,13 @@ class _LoginScreenState extends State<LoginScreen> {
         _SwitchLink(
           prompt: context.l10n.dontHaveAnAccount,
           action: context.l10n.signUp,
-          onTap: () => Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const SignupScreen()),
-          ),
+          onTap: () {
+            // Windows: the login error must not follow onto the sign-up form.
+            if (desktop) context.read<AuthCubit>().clearError();
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute(builder: (_) => const SignupScreen()),
+            );
+          },
         ),
       ],
     );
@@ -396,12 +418,43 @@ class _SignupScreenState extends State<SignupScreen> {
       return;
     }
     final auth = context.read<AuthCubit>();
+    if (desktopPanelsEnabled) {
+      await _submitDesktop(context, auth);
+      return;
+    }
     final ok = await auth.signUp(
       _name.text.trim(),
       _email.text.trim(),
       _password.text,
     );
     if (!ok) return; // error already surfaced via state
+    // Session is live now — upload the chosen photo before leaving.
+    if (_avatarPath != null) await auth.updateAvatar(_avatarPath!);
+    if (context.mounted) Navigator.of(context).pop();
+  }
+
+  /// Windows sign-up. When Supabase wants the email confirmed first (no
+  /// session), moves to the login view with the email filled in and a
+  /// "check your email" notice. An email that already has an account, and
+  /// every other failure, shows its message on the form (via state).
+  Future<void> _submitDesktop(BuildContext context, AuthCubit auth) async {
+    final email = _email.text.trim();
+    final outcome = await auth.signUpDetailed(
+      _name.text.trim(),
+      email,
+      _password.text,
+    );
+    if (!context.mounted) return;
+    if (outcome == SignUpOutcome.confirmEmail) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) =>
+              LoginScreen(initialEmail: email, notice: kSignUpConfirmEmail),
+        ),
+      );
+      return;
+    }
+    if (outcome != SignUpOutcome.signedIn) return;
     // Session is live now — upload the chosen photo before leaving.
     if (_avatarPath != null) await auth.updateAvatar(_avatarPath!);
     if (context.mounted) Navigator.of(context).pop();
@@ -468,9 +521,23 @@ class _SignupScreenState extends State<SignupScreen> {
         _SwitchLink(
           prompt: 'Already have an account?',
           action: context.l10n.logIn,
-          onTap: () => Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const LoginScreen()),
-          ),
+          onTap: () {
+            if (!desktop) {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(builder: (_) => const LoginScreen()),
+              );
+              return;
+            }
+            // Windows: carry the typed email over and drop the sign-up error.
+            context.read<AuthCubit>().clearError();
+            final email = _email.text.trim();
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute(
+                builder: (_) =>
+                    LoginScreen(initialEmail: email.isEmpty ? null : email),
+              ),
+            );
+          },
         ),
       ],
     );
@@ -538,10 +605,7 @@ class _ProfileAccountSectionState extends State<ProfileAccountSection> {
       await _uploadAccountAvatar(context, read.bytes!);
     } catch (_) {
       if (context.mounted) {
-        _showAvatarError(
-          context,
-          context.l10n.couldNotReadImageFile,
-        );
+        _showAvatarError(context, context.l10n.couldNotReadImageFile);
       }
     }
   }
@@ -736,30 +800,30 @@ class _ProfileAccountSectionState extends State<ProfileAccountSection> {
             textCapitalization: TextCapitalization.words,
           )
         : await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(context.l10n.editName),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.done,
-          maxLength: 40,
-          decoration: InputDecoration(hintText: context.l10n.yourName),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(context.l10n.cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: Text(context.l10n.save),
-          ),
-        ],
-      ),
-    );
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(context.l10n.editName),
+              content: TextField(
+                controller: ctrl,
+                autofocus: true,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.done,
+                maxLength: 40,
+                decoration: InputDecoration(hintText: context.l10n.yourName),
+                onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(context.l10n.cancel),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+                  child: Text(context.l10n.save),
+                ),
+              ],
+            ),
+          );
     if (name == null || name.isEmpty || !context.mounted) {
       return;
     }
@@ -1231,7 +1295,16 @@ class _SubmitBlock extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (error != null) ...[
+        if (error != null && desktopPanelsEnabled) ...[
+          // Windows: a clear boxed message instead of a thin caption line
+          // that testers missed under the fields.
+          _DesktopAuthMessage(
+            key: const ValueKey('auth-error-message'),
+            text: error!,
+            isError: true,
+          ),
+          const SizedBox(height: 12),
+        ] else if (error != null) ...[
           Text(
             error!,
             style: AppText.caption.copyWith(color: AppColors.accent),
@@ -1254,6 +1327,64 @@ class _SubmitBlock extends StatelessWidget {
               : PrimaryButton(label: label, onPressed: onPressed),
         ),
       ],
+    );
+  }
+}
+
+/// Windows sign-in/sign-up message box: an icon and body-size text on a
+/// tinted graphite panel. [isError] picks the red error look; otherwise it
+/// is an accent-tinted notice (e.g. "check your email"). Announced to
+/// screen readers as a live region.
+class _DesktopAuthMessage extends StatelessWidget {
+  const _DesktopAuthMessage({
+    super.key,
+    required this.text,
+    required this.isError,
+  });
+
+  final String text;
+  final bool isError;
+
+  /// Red used for sign-in/sign-up errors.
+  static const Color _errorColor = Color(0xFFFF6B6B);
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = isError ? _errorColor : AppColors.accent;
+    return Semantics(
+      liveRegion: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Color.alphaBlend(
+            tint.withValues(alpha: .12),
+            DesktopPanelColors.surface,
+          ),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: tint.withValues(alpha: .45)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                isError
+                    ? Icons.error_outline
+                    : Icons.mark_email_unread_outlined,
+                color: tint,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  text,
+                  style: AppText.body.copyWith(color: AppColors.textPrimary),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1422,9 +1553,7 @@ class _AccountTextPromptState extends State<_AccountTextPrompt> {
                 isDense: true,
                 labelText: widget.label,
                 hintText: widget.hint,
-                hintStyle: AppText.body.copyWith(
-                  color: AppColors.textTertiary,
-                ),
+                hintStyle: AppText.body.copyWith(color: AppColors.textTertiary),
                 filled: true,
                 fillColor: DesktopChrome.field,
                 border: _border(DesktopPanelColors.edge),

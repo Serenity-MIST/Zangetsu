@@ -15,6 +15,17 @@ import '../../core/ui/desktop_docked_panel.dart';
 import '../../l10n/l10n.dart';
 import 'downloads_screen.dart' show launchDownloadedEpisode;
 
+/// What an episode's download icon should stand for. On Windows a download
+/// that failed or turned out unsupported left no episode behind, so the row
+/// simply offers the download again (the queue panel in Downloads tells why it
+/// failed). Phone and TV keep their own icons for those.
+DownloadStatus? shownDownloadStatus(DownloadStatus? status) =>
+    defaultTargetPlatform == TargetPlatform.windows &&
+        (status == DownloadStatus.failed ||
+            status == DownloadStatus.unsupported)
+    ? null
+    : status;
+
 class EpisodeDownloadIcon extends StatelessWidget {
   const EpisodeDownloadIcon({
     super.key,
@@ -42,7 +53,7 @@ class EpisodeDownloadIcon extends StatelessWidget {
       listenable: manager,
       builder: (context, _) {
         final rec = manager.recordFor(sourceId, showId, episodeId);
-        final s = rec?.status;
+        final s = shownDownloadStatus(rec?.status);
         // While a download is live (or paused/queued/resolving), tapping the ring
         // opens a Pause/Cancel menu instead of re-opening the server picker.
         final inProgress =

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:get_it/get_it.dart';
 import 'package:hive/hive.dart';
 
+import '../boot_network.dart';
 import '../hive/safe_box.dart';
 import '../logging/app_logger.dart';
 import '../models/episode.dart';
@@ -419,9 +420,14 @@ class DownloadedShowDetails {
 /// same keys as the records. The saved episode list is kept (the page merges
 /// its descriptions, dates and thumbnails into the saved-file rows), and
 /// images saved next to the downloads replace the remote URLs.
+///
+/// [offline] (the app's offline state by default) matters only for a banner
+/// that has no saved copy: the header shows the banner before the poster, and
+/// a web banner cannot load offline, so the saved poster is used there.
 Future<MediaDetail> loadDownloadedShowDetail(
   MediaItem item, {
   Iterable<DownloadRecord> records = const [],
+  bool Function()? offline,
 }) async {
   final cached = await DownloadedShowDetails.read(
     item.sourceId,
@@ -459,10 +465,17 @@ Future<MediaDetail> loadDownloadedShowDetail(
   );
   if (records.isEmpty) return detail;
   // Images saved beside the downloads, so the page needs no network.
-  return DownloadedShowDetails.artwork.localize(
+  final local = await DownloadedShowDetails.artwork.localize(
     detail,
     records,
     sourceId: item.sourceId,
     showId: item.id,
   );
+  bool isFile(String? url) => url?.startsWith('file:') ?? false;
+  final banner = local.banner?.trim() ?? '';
+  if (banner.isNotEmpty && !isFile(banner) && isFile(local.cover) &&
+      (offline ?? () => BootConnectivity.instance.offline.value)()) {
+    return local.copyWith(banner: local.cover);
+  }
+  return local;
 }

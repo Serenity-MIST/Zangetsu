@@ -100,8 +100,9 @@ void main() {
         .descendant(of: cell, matching: find.byType(DecoratedBox))
         .first;
     final cellSize = t.getSize(cell);
-    // Art is width * .94 tall; the 56 px caption strip sits under it.
-    expect(t.getSize(art).height, closeTo(cellSize.width * .94, 0.01));
+    // Art is poster shape (width * 1.5 tall); the 56 px caption strip sits
+    // under it.
+    expect(t.getSize(art).height, closeTo(cellSize.width * 1.5, 0.01));
   });
 
   winTestWidgets('the row skeleton uses the row card size', (t) async {

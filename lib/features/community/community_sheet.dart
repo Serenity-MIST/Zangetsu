@@ -9,6 +9,7 @@ import '../../core/app_mode.dart';
 import '../../core/di/injector.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/tv/tv_alert_dialog.dart' show TvFocusClaim;
 import '../../core/ui/desktop_settings_surface.dart' show GraphiteSettingsColors;
 import '../../core/tv/tv_list_focusable.dart';
 
@@ -68,12 +69,28 @@ Future<void> showCommunitySheet(BuildContext context) {
 Color get _kDesktopSurface => GraphiteSettingsColors.dialog;
 Color get _kDesktopEdge => GraphiteSettingsColors.dialogEdge;
 
-class _CommunitySheet extends StatelessWidget {
+class _CommunitySheet extends StatefulWidget {
   const _CommunitySheet({this.desktop = false});
 
   /// Windows dialog presentation: no grab handle, a close button and
   /// desktop-sized buttons.
   final bool desktop;
+
+  @override
+  State<_CommunitySheet> createState() => _CommunitySheetState();
+}
+
+class _CommunitySheetState extends State<_CommunitySheet> {
+  final FocusNode _firstNode = FocusNode(debugLabel: 'community-telegram');
+
+  /// Windows dialog presentation; see [_CommunitySheet.desktop].
+  bool get desktop => widget.desktop;
+
+  @override
+  void dispose() {
+    _firstNode.dispose();
+    super.dispose();
+  }
 
   Future<void> _open(String url) async {
     final uri = Uri.tryParse(url);
@@ -89,7 +106,7 @@ class _CommunitySheet extends StatelessWidget {
   Widget build(BuildContext context) {
     if (desktop) return _desktopDialog(context);
     final isTv = sl<AppMode>().isTv;
-    return SafeArea(
+    final sheet = SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 16, 24, 20),
@@ -169,6 +186,10 @@ class _CommunitySheet extends StatelessWidget {
         ),
       ),
     );
+    if (!isTv) return sheet;
+    // Home behind the sheet can mount autofocused rows late; keep the D-pad
+    // here so "Maybe later" stays reachable.
+    return TvFocusClaim(targets: [_firstNode], child: sheet);
   }
 
   /// Windows: bounded centred card with a header close button. The links and
@@ -312,7 +333,13 @@ class _CommunitySheet extends StatelessWidget {
     );
     if (!isTv) return button;
     // On TV the D-pad drives focus; TvFocusable handles OK-key activation.
-    return TvListFocusable(autofocus: autofocus, onTap: go, child: button);
+    // ExcludeFocus: one D-pad stop per button, always the one with the ring.
+    return TvListFocusable(
+      autofocus: autofocus,
+      focusNode: autofocus ? _firstNode : null,
+      onTap: go,
+      child: ExcludeFocus(child: button),
+    );
   }
 
   Widget _laterButton(BuildContext context, {required bool isTv}) {
@@ -325,6 +352,6 @@ class _CommunitySheet extends StatelessWidget {
       ),
     );
     if (!isTv) return button;
-    return TvListFocusable(onTap: dismiss, child: button);
+    return TvListFocusable(onTap: dismiss, child: ExcludeFocus(child: button));
   }
 }

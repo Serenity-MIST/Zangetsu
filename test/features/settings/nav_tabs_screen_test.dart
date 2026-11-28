@@ -229,7 +229,6 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
 
-
     expect(notShownSearchRow(), findsOneWidget);
     expect(onBarSearchRow(), findsNothing);
   });

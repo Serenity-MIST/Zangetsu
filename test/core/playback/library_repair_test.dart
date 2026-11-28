@@ -1,9 +1,13 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/models/media_item.dart';
 import 'package:watch_app/core/models/provider_info.dart';
 import 'package:watch_app/core/playback/library_repair.dart';
+import 'package:watch_app/core/playback/category_store.dart';
+import 'package:watch_app/core/playback/list_status_store.dart';
+import 'package:watch_app/core/playback/my_list.dart';
 import 'package:watch_app/core/profiles/profile_scope.dart';
 
 void main() {
@@ -98,4 +102,34 @@ void main() {
       expect(box.containsKey('mihon:12345::one'), true);
     },
   );
+  group('platform gate', () {
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    test('phone/TV: My List boot leaves saved rows untouched', () async {
+      final legacy = item(source: '12345', id: 'one', url: 'https://x/one');
+      await box.put('12345::one', legacy.toJson());
+      await MyListStore.init();
+      expect(libraryRepairEnabled, isFalse);
+      expect(box.keys, ['12345::one']);
+      expect(Hive.isBoxOpen('my_list_link_repairs'), isFalse);
+      expect(Hive.isBoxOpen('my_list_repair_backup'), isFalse);
+    });
+
+    test('phone/TV: status and category keys stay sourceId::id', () {
+      final legacy = item(source: '12345', id: 'one', url: 'https://x/one');
+      expect(ListStatusStore().keyOf(legacy), '12345::one');
+      expect(CategoryStore().keyOf(legacy), '12345::one');
+    });
+
+    test('Windows: My List boot repairs legacy rows', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      final legacy = item(source: '12345', id: 'one', url: 'https://x/one');
+      await box.put('12345::one', legacy.toJson());
+      await MyListStore.init();
+      expect(libraryRepairEnabled, isTrue);
+      expect(box.containsKey('ani:12345::one'), isTrue);
+      expect(ListStatusStore().keyOf(legacy), 'ani:12345::one');
+      expect(CategoryStore().keyOf(legacy), 'ani:12345::one');
+    });
+  });
 }

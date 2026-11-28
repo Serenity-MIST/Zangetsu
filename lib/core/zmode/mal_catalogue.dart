@@ -1,4 +1,6 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 
 import '../environment.dart';
 import '../models/episode.dart';
@@ -267,7 +269,7 @@ class MalCatalogue implements AnimeCatalogue {
   }) async {
     const limit = 20;
     if (q.trim().isEmpty) return const [];
-
+    Future<List<MediaItem>> run() async {
       final res = await _get('/${_path(kind)}', {
         'q': q,
         'limit': limit,
@@ -277,11 +279,18 @@ class MalCatalogue implements AnimeCatalogue {
         // one filter that works here.
         'nsfw': filters?.adult ?? false,
       });
-      if ((res.statusCode ?? 500) >= 400) {
-        throw DioException(requestOptions: res.requestOptions, response: res, type: DioExceptionType.badResponse);
-      }
+      _throwOnWindowsFailure(res);
       return _items(res.data, kind);
+    }
 
+    // Windows lets the failure escape so the repository can try its backup;
+    // phone and TV keep the upstream "no results" answer.
+    if (defaultTargetPlatform == TargetPlatform.windows) return run();
+    try {
+      return await run();
+    } catch (_) {
+      return const [];
+    }
   }
 
   @override
@@ -291,10 +300,22 @@ class MalCatalogue implements AnimeCatalogue {
       'limit': 20,
       'fields': _listFields,
     });
-    if ((res.statusCode ?? 500) >= 400) {
-      throw DioException(requestOptions: res.requestOptions, response: res, type: DioExceptionType.badResponse);
-    }
+    _throwOnWindowsFailure(res);
     return _items(res.data, kind);
+  }
+
+  /// Windows only: turns an answered 4xx into a [DioException] so a MAL
+  /// outage reaches the repository's backup instead of reading as an empty
+  /// search. Does nothing on phone and TV, which keep the upstream behaviour.
+  static void _throwOnWindowsFailure(Response<dynamic> res) {
+    if (defaultTargetPlatform != TargetPlatform.windows) return;
+    if ((res.statusCode ?? 500) >= 400) {
+      throw DioException(
+        requestOptions: res.requestOptions,
+        response: res,
+        type: DioExceptionType.badResponse,
+      );
+    }
   }
 
   Future<MediaDetail> detail(ZCanonical c) async {

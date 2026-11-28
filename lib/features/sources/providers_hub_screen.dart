@@ -32,6 +32,7 @@ import '../../core/ui/source_switcher.dart';
 import 'aniyomi_sources_screen.dart';
 import 'bloc/sources_state.dart';
 import 'cloudstream_sources_screen.dart';
+import 'desktop_sources_manager.dart';
 import 'stremio_sources_screen.dart';
 import 'lnreader_sources_screen.dart';
 import 'mangayomi_sources_screen.dart';
@@ -63,6 +64,17 @@ const Widget _kChevron = Icon(
 // keep small local tints here — same "@ ~15%" recipe as AppColors.accentSoft.
 const _csBlue = Color(0xFF4D9DFF);
 const _aniGreen = Color(0xFF4DD68C);
+
+/// The page an "add / manage sources" entry point opens (Settings >
+/// Providers, Home's no-sources prompt, a source catalogue's empty state).
+///
+/// On Windows (not the TV layout) that is the two-pane desktop Sources
+/// manager, the same page as the sidebar Sources icon, with a Back button
+/// since it is pushed. Everywhere else it is the Providers hub, exactly as
+/// before.
+Widget providersEntryScreen() => useDesktopSourcesManager
+    ? const DesktopSourcesManager(showBack: true)
+    : const ProvidersHubScreen();
 
 /// Provider ecosystem navigation with live installed/update counts.
 /// Windows settings use graphite controls; phone and TV retain their layouts.
@@ -232,7 +244,8 @@ class _HubPhoneView extends StatelessWidget {
         (showCs ? 1 : 0) +
         (showAniyomi ? 1 : 0) +
         (showMihon ? 1 : 0) +
-        (showLnReader ? 1 : 0) +
+        // Windows also counts LNReader and Stremio as ecosystems.
+        (_windowsHub && showLnReader ? 1 : 0) +
         (_windowsHub && showStremio ? 1 : 0);
 
     final activeId = sl<ActiveSourceCubit>().state;
@@ -249,7 +262,8 @@ class _HubPhoneView extends StatelessWidget {
         !activeIsCs &&
         !activeIsAni &&
         !activeIsMihon &&
-        !activeIsLnReader &&
+        // Windows: an active LNReader plugin is not a Zangetsu source.
+        !(_windowsHub && activeIsLnReader) &&
         !activeIsMangayomi;
 
     // Manga/novel sources are also Zangetsu JS providers under the hood, but
@@ -273,8 +287,9 @@ class _HubPhoneView extends StatelessWidget {
         children: [
           _HubHeader(
             total: total,
-            // ecoCount already counts real ecosystems (incl. LnReader, our
-            // desktop change); Mangayomi adds its own row when registered.
+            // +1 for the Mangayomi row when registered — not a separate
+            // ecosystem count (on Windows ecoCount also includes LNReader and
+            // Stremio), just the header copy matching what's on screen.
             ecoCount: ecoCount + (mangayomi == null ? 0 : 1),
             activeName: activeName,
             totalUpdates: totalUpdates,

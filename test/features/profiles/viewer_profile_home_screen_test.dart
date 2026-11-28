@@ -82,7 +82,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.byTooltip('Edit profile'), findsOneWidget);
-    expect(find.byTooltip('Profile menu'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsOneWidget);
   });
 
   testWidgets('profile avatar and content sit slightly higher together', (
@@ -112,20 +112,11 @@ void main() {
     expect(tester.getTopLeft(find.text('Home').last).dy, lessThan(223));
   });
 
-  testWidgets('profile menu holds settings and donate, not the page body', (
-    tester,
-  ) async {
+  testWidgets('settings is one direct icon, not a menu', (tester) async {
     await tester.pumpWidget(_app(auth));
-    expect(find.text('App settings'), findsNothing);
-    expect(find.text('Donate'), findsNothing);
-
-    await tester.tap(find.byTooltip('Profile menu'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('App settings'), findsOneWidget);
-    expect(find.text('Donate'), findsOneWidget);
-    // Pair-a-TV is hidden on Windows (the phone-only entry), so only expect it elsewhere.
-    expect(find.text('Pair a TV'), Platform.isWindows ? findsNothing : findsOneWidget);
+    expect(find.byTooltip('Profile menu'), findsNothing);
+    expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
+    expect(find.text('Pair a TV'), findsNothing);
   });
 
   testWidgets('fits a narrow phone without overflow', (tester) async {
@@ -320,8 +311,10 @@ void main() {
     testWidgets('the phone layout is unchanged off Windows', (tester) async {
       await tester.pumpWidget(_app(auth));
       expect(find.byKey(const ValueKey('profile-home-desktop')), findsNothing);
-      expect(find.byTooltip('Profile menu'), findsOneWidget);
-      expect(find.byTooltip('Settings'), findsNothing);
+      // Upstream's phone page has one direct Settings icon and no menu.
+      expect(find.byTooltip('Profile menu'), findsNothing);
+      expect(find.byTooltip('Settings'), findsOneWidget);
+      expect(find.byTooltip('Donate'), findsNothing);
       // The History button is Windows-only.
       expect(find.byKey(const ValueKey('profile-home-history')), findsNothing);
     });

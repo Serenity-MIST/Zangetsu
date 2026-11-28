@@ -6,8 +6,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hive/hive.dart';
 
 import '../di/injector.dart';
-import '../repository/source_repository.dart';
 import '../provider/provider_registry.dart';
+import '../repository/source_repository.dart';
 import '../state/active_source_cubit.dart';
 import 'content_mode.dart';
 
@@ -48,12 +48,16 @@ class ContentModeCubit extends Cubit<ContentMode> {
     return sl<SourceRepository>().loadedSources.any((s) => s.id == id);
   }
 
-  /// Which mode a source id belongs to — no manager lookup, so it's cheap and
-  /// can't throw when the registry isn't up yet. JS sources consult the
-  /// provider registry's declared type (Windows branch); everything else uses
-  /// the shared ID rules, where Mangayomi's key encodes its declared type.
+  /// True on the Windows desktop build, which keeps its own mode-switch rules.
+  static bool get _isWindows => defaultTargetPlatform == TargetPlatform.windows;
+
+  /// Cheap ID-only mode check; Mangayomi's key encodes its declared type.
+  /// On Windows, JS sources also consult the provider registry's declared
+  /// type so a JS manga/novel source lands in its reading mode.
   static bool _sourceInMode(String id, ContentMode m) {
-    if (sl.isRegistered<ProviderRegistry>() && id.startsWith('js:')) {
+    if (_isWindows &&
+        sl.isRegistered<ProviderRegistry>() &&
+        id.startsWith('js:')) {
       final type = sl<ProviderRegistry>().typeOf(id);
       if (type != null) {
         return switch (m) {
@@ -63,9 +67,15 @@ class ContentModeCubit extends Cubit<ContentMode> {
         };
       }
     }
-    // Glue: fall back to upstream's shared ID check (lnr:/mihon:/mg: rules).
     return sourceIdMatchesContentMode(id, m);
   }
+
+  /// Windows only: whether a remembered source may be restored for [m].
+  /// It must belong to [m]; a JS source is trusted while the registry that
+  /// knows its type is not up yet.
+  bool _windowsRememberedFits(String id, ContentMode m) =>
+      _sourceInMode(id, m) ||
+      (!sl.isRegistered<ProviderRegistry>() && id.startsWith('js:'));
 
   /// No valid remembered source for [m] — don't leave a source from another
   /// mode active (the "enter Novel and the header still shows an anime source"
@@ -97,7 +107,10 @@ class ContentModeCubit extends Cubit<ContentMode> {
     // under the OUTGOING mode's key instead of what was really active there.
     final outgoingMode = state;
     final outgoingSource = _active.state;
-    // Restore the source before notifying mode listeners.
+    // Windows restores the source before notifying mode listeners; other
+    // platforms update the UI first. Persistence below is fire-and-forget.
+    final windows = _isWindows;
+    if (!windows) emit(m);
 
     // Restore the incoming mode's remembered source — but only if it's still
     // loaded. A stale/uninstalled id would otherwise leave Home silently
@@ -107,9 +120,7 @@ class ContentModeCubit extends Cubit<ContentMode> {
     if (remembered != null &&
         remembered.isNotEmpty &&
         _sourceStillLoaded(remembered) &&
-        (_sourceInMode(remembered, m) ||
-            (!sl.isRegistered<ProviderRegistry>() &&
-                remembered.startsWith('js:')))) {
+        (!windows || _windowsRememberedFits(remembered, m))) {
       _active.setSource(remembered);
     } else {
       // No valid remembered source for this mode — don't strand a reading mode
@@ -117,7 +128,7 @@ class ContentModeCubit extends Cubit<ContentMode> {
       _fallBackToModeSource(m);
     }
 
-    emit(m);
+    if (windows) emit(m);
 
     // Fire-and-forget; Hive serializes writes so ordering is preserved (same
     // rationale as ActiveSourceCubit.setSource). Each write catches its own

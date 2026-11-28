@@ -363,6 +363,18 @@ abstract class AppLocalizations {
   /// **'Dismiss'**
   String get dismiss;
 
+  /// No description provided for @dragDownToDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag down to dismiss'**
+  String get dragDownToDismiss;
+
+  /// No description provided for @releaseToDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Release to dismiss'**
+  String get releaseToDismiss;
+
   /// No description provided for @refresh.
   ///
   /// In en, this message translates to:
@@ -2835,6 +2847,18 @@ abstract class AppLocalizations {
   /// **'Thumbnails while scrubbing streams — costs extra data'**
   String get thumbnailsWhileScrubbingStreamsCostsExtraData;
 
+  /// No description provided for @inAppMiniPlayer.
+  ///
+  /// In en, this message translates to:
+  /// **'In-app mini-player'**
+  String get inAppMiniPlayer;
+
+  /// No description provided for @inAppMiniPlayerSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep watching while browsing Zangetsu. Pinch to resize.'**
+  String get inAppMiniPlayerSubtitle;
+
   /// No description provided for @autoPictureInPicture.
   ///
   /// In en, this message translates to:
@@ -3213,6 +3237,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sort by'**
   String get sortBy;
+
+  /// No description provided for @newEpisodeBadges.
+  ///
+  /// In en, this message translates to:
+  /// **'New episode badges'**
+  String get newEpisodeBadges;
+
+  /// No description provided for @comingSoonShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Soon'**
+  String get comingSoonShort;
 
   /// No description provided for @newCategory.
   ///
@@ -3622,6 +3658,12 @@ abstract class AppLocalizations {
   /// **'Picture-in-picture'**
   String get pictureInPicture;
 
+  /// No description provided for @switchPlayer.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch Player'**
+  String get switchPlayer;
+
   /// No description provided for @cast.
   ///
   /// In en, this message translates to:
@@ -3787,7 +3829,7 @@ abstract class AppLocalizations {
   /// No description provided for @androidPlayer.
   ///
   /// In en, this message translates to:
-  /// **'Android Player (Experimental)'**
+  /// **'Android Player'**
   String get androidPlayer;
 
   /// No description provided for @androidPlayerUnavailable.
@@ -4066,11 +4108,11 @@ abstract class AppLocalizations {
   /// **'No episodes available from this source'**
   String get noEpisodesAvailableFromThisSource;
 
-  /// No description provided for @noChaptersAvailableFromThisSource.
+  /// No description provided for @episodesNotYetAired.
   ///
   /// In en, this message translates to:
-  /// **'No chapters available from this source'**
-  String get noChaptersAvailableFromThisSource;
+  /// **'Episodes not yet aired — check back later'**
+  String get episodesNotYetAired;
 
   /// No description provided for @noEpisodesMatchYourSearch.
   ///
@@ -4239,12 +4281,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Select episodes'**
   String get selectEpisodes;
-
-  /// No description provided for @selectShort.
-  ///
-  /// In en, this message translates to:
-  /// **'Select'**
-  String get selectShort;
 
   /// No description provided for @startFrom.
   ///
@@ -5518,6 +5554,12 @@ abstract class AppLocalizations {
   /// **'Built-in player'**
   String get builtInPlayer;
 
+  /// No description provided for @mpvPlayer.
+  ///
+  /// In en, this message translates to:
+  /// **'mpv'**
+  String get mpvPlayer;
+
   /// No description provided for @otherApps.
   ///
   /// In en, this message translates to:
@@ -5595,6 +5637,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Custom lists'**
   String get customLists;
+
+  /// No description provided for @addToSeries.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to series'**
+  String get addToSeries;
+
+  /// No description provided for @noSeries.
+  ///
+  /// In en, this message translates to:
+  /// **'No series'**
+  String get noSeries;
+
+  /// No description provided for @newSeries.
+  ///
+  /// In en, this message translates to:
+  /// **'New series'**
+  String get newSeries;
+
+  /// No description provided for @deleteSeries.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete series'**
+  String get deleteSeries;
+
+  /// No description provided for @deleteSeriesConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this series? Your titles stay on My List.'**
+  String get deleteSeriesConfirm;
 
   /// No description provided for @notInAny.
   ///
@@ -5937,6 +6009,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Relations'**
   String get relations;
+
+  /// No description provided for @overview.
+  ///
+  /// In en, this message translates to:
+  /// **'Overview'**
+  String get overview;
+
+  /// No description provided for @director.
+  ///
+  /// In en, this message translates to:
+  /// **'Director'**
+  String get director;
+
+  /// No description provided for @writer.
+  ///
+  /// In en, this message translates to:
+  /// **'Writer'**
+  String get writer;
 
   /// No description provided for @characters.
   ///
@@ -7027,7 +7117,7 @@ abstract class AppLocalizations {
   /// No description provided for @styledSubtitlesLibassSubtitlePlayback.
   ///
   /// In en, this message translates to:
-  /// **'Real .ass styling — fonts, positions, karaoke, signs. Best for anime. Applies from the next episode.'**
+  /// **'Real .ass styling — fonts, positions, karaoke, signs. Only mpv renders it fully; the Android player uses your style settings instead.'**
   String get styledSubtitlesLibassSubtitlePlayback;
 
   /// No description provided for @subtitleStyleSubtitle.
@@ -9988,6 +10078,36 @@ abstract class AppLocalizations {
   /// **'Experimental · Retry failed playback'**
   String get autoPlayerFallbackDescription;
 
+  /// No description provided for @ambientPlayer.
+  ///
+  /// In en, this message translates to:
+  /// **'Ambient player screen'**
+  String get ambientPlayer;
+
+  /// No description provided for @ambientPlayerDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Tinted glow behind the portrait player, matched to the video'**
+  String get ambientPlayerDescription;
+
+  /// No description provided for @portraitVideoEdgeToEdge.
+  ///
+  /// In en, this message translates to:
+  /// **'Edge-to-edge portrait video'**
+  String get portraitVideoEdgeToEdge;
+
+  /// No description provided for @noChaptersAvailableFromThisSource.
+  ///
+  /// In en, this message translates to:
+  /// **'No chapters available from this source'**
+  String get noChaptersAvailableFromThisSource;
+
+  /// No description provided for @selectShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Select'**
+  String get selectShort;
+
   /// No description provided for @cloudStreamEngine.
   ///
   /// In en, this message translates to:
@@ -11719,6 +11839,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Fills the Zangetsu taskbar button and turns red if a download fails.'**
   String get taskbarProgressSubtitle;
+
+  /// No description provided for @desktopParallelDownloadsNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Applies right away: raising it starts waiting episodes now, and the rest of a season joins as each episode\'s source is found. Lowering it lets running downloads finish first.'**
+  String get desktopParallelDownloadsNote;
+
+  /// No description provided for @desktopConnectionsPerDownloadNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct-file and HLS episodes and manga pages use it. Hosts that can\'t split a file, DASH episodes and novel chapter images use one. Applies to downloads that start after the change.'**
+  String get desktopConnectionsPerDownloadNote;
 
   /// No description provided for @dropFolderToImport.
   ///
@@ -13646,6 +13778,24 @@ abstract class AppLocalizations {
   /// **'Full player · double-click'**
   String get fullPlayerDoubleClick;
 
+  /// No description provided for @theatreMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Theatre mode'**
+  String get theatreMode;
+
+  /// No description provided for @exitTheatreMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit theatre mode'**
+  String get exitTheatreMode;
+
+  /// No description provided for @fullScreenMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Full screen'**
+  String get fullScreenMode;
+
   /// No description provided for @episodeRangeText.
   ///
   /// In en, this message translates to:
@@ -13915,6 +14065,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t load this repository.'**
   String get desktopCouldntLoadRepository;
+
+  /// No description provided for @playerHardwareDecodeRetrying.
+  ///
+  /// In en, this message translates to:
+  /// **'Hardware decoding failed. Retrying in software.'**
+  String get playerHardwareDecodeRetrying;
+
+  /// No description provided for @floatingPlayerExpand.
+  ///
+  /// In en, this message translates to:
+  /// **'Open the full player'**
+  String get floatingPlayerExpand;
+
+  /// No description provided for @floatingPlayerClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close the mini player'**
+  String get floatingPlayerClose;
+
+  /// No description provided for @desktopSourceLacksTitleStayAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'{source} doesn\'t have this title, so it stays on Auto Resolve'**
+  String desktopSourceLacksTitleStayAuto(String source);
+
+  /// No description provided for @desktopDownloadedCut.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloaded · {cut}'**
+  String desktopDownloadedCut(String cut);
+
+  /// No description provided for @desktopPlayingDownloadedCut.
+  ///
+  /// In en, this message translates to:
+  /// **'Playing your downloaded {cut} copy'**
+  String desktopPlayingDownloadedCut(String cut);
+
+  /// No description provided for @desktopSliderDefaultValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Default: {value}'**
+  String desktopSliderDefaultValue(String value);
+
+  /// No description provided for @desktopDownloadsAtOnceUnit.
+  ///
+  /// In en, this message translates to:
+  /// **'at once'**
+  String get desktopDownloadsAtOnceUnit;
+
+  /// No description provided for @desktopConnectionsUnit.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{connection} other{connections}}'**
+  String desktopConnectionsUnit(int count);
+
+  /// No description provided for @desktopPagesAheadUnit.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{page ahead} other{pages ahead}}'**
+  String desktopPagesAheadUnit(int count);
+
+  /// No description provided for @desktopSecondsUnit.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{second} other{seconds}}'**
+  String desktopSecondsUnit(int count);
+
+  /// No description provided for @desktopSourcesUnit.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{source} other{sources}}'**
+  String desktopSourcesUnit(int count);
+
+  /// No description provided for @desktopEpisodesAlreadyDownloaded.
+  ///
+  /// In en, this message translates to:
+  /// **'These episodes are already downloaded.'**
+  String get desktopEpisodesAlreadyDownloaded;
+
+  /// No description provided for @desktopApproveInBrowserHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.'**
+  String get desktopApproveInBrowserHint;
 }
 
 class _AppLocalizationsDelegate

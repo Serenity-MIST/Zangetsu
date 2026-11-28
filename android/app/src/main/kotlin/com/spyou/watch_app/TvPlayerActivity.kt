@@ -67,6 +67,7 @@ import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 class TvPlayerActivity : Activity() {
 
     companion object {
+        const val EXTRA_RESOLVE_ON_OPEN = "resolveOnOpen"
         const val EXTRA_URL = "url"
         const val EXTRA_HEADERS = "headers"        // flat String[]: k,v,k,v
         const val EXTRA_TITLE = "title"
@@ -83,8 +84,7 @@ class TvPlayerActivity : Activity() {
         const val DECODER_MODE_HARDWARE_FIRST = 1
         const val DECODER_MODE_SOFTWARE_FIRST = 2
         const val EXTRA_ACCENT = "accentColor"
-        // Buffer preset (Settings → Playback), resolved Dart-side. Absent/0 =
-        // ExoPlayer defaults, which is what this activity used before.
+        // Buffer presets from Settings, bounded to the device heap in loadControl().
         const val EXTRA_BUF_MIN_MS = "minBufferMs"
         const val EXTRA_BUF_MAX_MS = "maxBufferMs"
         const val EXTRA_BUF_BYTES = "targetBufferBytes"
@@ -123,6 +123,7 @@ class TvPlayerActivity : Activity() {
         const val RESULT_DURATION = "durationMs"
         const val RESULT_EP_INDEX = "episodeIndex"
         const val RESULT_PLAYBACK_ERROR = "playbackError"
+        const val RESULT_SOURCE_LOOKUP_FAILED = "sourceLookupFailed"
         private const val TAG = "TvPlayer"
         private const val SEEK_MS = 10_000L
         private const val AUTO_HIDE_MS = 4_000L
@@ -170,6 +171,15 @@ class TvPlayerActivity : Activity() {
     private var subtitleApiKeySet = false
     private var seekButtonsEnabled = true
     private var seekButtonDurationMs = 10_000L
+    private val failedMirrors = mutableSetOf<String>()
+    // Fresh links after an HTTP 403 are asked for at most once per episode/cut;
+    // forbiddenSeen remembers a 403 on any mirror of this episode.
+    private var refreshedForbidden = false
+    private var forbiddenSeen = false
+    // Active decoder mode. Starts as the user's pick (EXTRA_DECODER_MODE) and
+    // switches to software once per URL after a decoder error, like the phone.
+    private var decoderMode = DECODER_MODE_HARDWARE_FIRST
+    private var swRetriedUrl: String? = null
     private var switching = false // guards against overlapping episode switches
 
     private data class Skip(val start: Long, val end: Long, val type: String)
@@ -182,6 +192,7 @@ class TvPlayerActivity : Activity() {
     private lateinit var root: View
     private lateinit var playerView: PlayerView
     private lateinit var loading: View
+    private lateinit var startupArtwork: View
     private lateinit var controls: View
     private lateinit var timeBar: DefaultTimeBar
     private lateinit var positionText: TextView
@@ -272,6 +283,12 @@ class TvPlayerActivity : Activity() {
     private var seekTarget = -1L
 
     private val handler = Handler(Looper.getMainLooper())
+    private val startupTimeout = Runnable {
+        if (!isFinishing && !isDestroyed && !switching) {
+            player?.pause()
+            recoverPlaybackError("ERROR_CODE_TIMEOUT", getString(R.string.phone_player_error_timeout))
+        }
+    }
     private val hideRunnable = Runnable { hideControls() }
     private val engage2x = Runnable { engageSpeed() }
     private val hideSeekIndicator = Runnable { seekIndicator.visibility = View.GONE }
@@ -318,7 +335,7 @@ class TvPlayerActivity : Activity() {
         goImmersive()
 
         val url = intent.getStringExtra(EXTRA_URL)
-        if (url.isNullOrEmpty()) { finish(); return }
+        if (url.isNullOrEmpty() && !intent.getBooleanExtra(EXTRA_RESOLVE_ON_OPEN, false)) { finish(); return }
         accent = intent.getIntExtra(EXTRA_ACCENT, DEFAULT_ACCENT)
         episodeCount = intent.getIntExtra(EXTRA_EP_COUNT, 1)
         currentIndex = intent.getIntExtra(EXTRA_START_INDEX, 0)
@@ -361,6 +378,7 @@ class TvPlayerActivity : Activity() {
 
         setContentView(R.layout.tv_player)
         bindViews()
+        installStartupArtwork()
         styleControls()
         active = this
         // Android 13+ (the tester's Bravia) routes Back through the predictive-back
@@ -380,58 +398,95 @@ class TvPlayerActivity : Activity() {
         // keepScreenOn is managed by syncKeepScreenOn() — on while playing or
         // buffering, released on pause — not pinned on for the whole session.
 
-        val exo = ExoPlayer.Builder(this, renderersFactory())
-            .setLoadControl(
-                BufferPresets.loadControl(
-                    intent.getIntExtra(EXTRA_BUF_MIN_MS, 0),
-                    intent.getIntExtra(EXTRA_BUF_MAX_MS, 0),
-                    intent.getIntExtra(EXTRA_BUF_BYTES, 0),
-                    intent.getIntExtra(EXTRA_BUF_BACK_MS, 0),
-                ),
+        // Apply saved defaults: playback speed, volume boost, subtitle style
+        // (createPlayer applies them to every player it builds).
+        speed = intent.getFloatExtra(EXTRA_SPEED, 1f)
+        volumePercent = intent.getIntExtra(EXTRA_VOLUME, 100)
+        decoderMode = startDecoderMode()
+        createPlayer(decoderMode)
+
+        playerView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                updateAspectRatioButtonVisibility()
+                player?.currentCues?.let { playerView.subtitleView?.setCues(repositionCues(it.cues)) }
+            }
+        }
+
+        if (url.isNullOrEmpty()) {
+            loadEpisode(currentIndex, opening = true)
+        } else {
+            loadStream(
+                url,
+                headersFromIntent(),
+                subtitleConfigs(),
+                intent.getStringExtra(EXTRA_MIME),
+                intent.getLongExtra(EXTRA_POSITION, 0L),
+                intent.getStringExtra(EXTRA_DRM_KID),
+                intent.getStringExtra(EXTRA_DRM_KEY),
             )
+            fetchSources()
+        }
+
+        handler.post(ticker)
+        bumpControls()
+    }
+
+    private fun startDecoderMode(): Int =
+        intent.getIntExtra(EXTRA_DECODER_MODE, DECODER_MODE_HARDWARE_FIRST)
+
+    /**
+     * Builds a player for [mode], makes it the active one and attaches it to
+     * [playerView]. Every listener callback ignores events from a player that
+     * has since been replaced (software-decoder retry).
+     */
+    private fun createPlayer(mode: Int): ExoPlayer {
+        val exo = ExoPlayer.Builder(this, renderersFactory(mode))
+            .setLoadControl(loadControl())
             .build()
         player = exo
         playerView.player = exo
 
-        // Apply saved defaults: playback speed, volume boost, subtitle style.
-        speed = intent.getFloatExtra(EXTRA_SPEED, 1f)
         exo.playbackParameters = PlaybackParameters(speed)
-        applyVolume(intent.getIntExtra(EXTRA_VOLUME, 100))
+        applyVolume(volumePercent)
         applySubtitleStyleLive()
 
         exo.addListener(object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (player !== exo) return
                 lastVideoRatio = (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height
                 updateAspectRatioButtonVisibility()
             }
 
             override fun onRenderedFirstFrame() {
+                if (player !== exo) return
+                handler.removeCallbacks(startupTimeout)
+                dismissStartupArtwork()
                 Log.i(TAG, "onRenderedFirstFrame — native surface is showing video")
             }
             override fun onPlayerError(error: PlaybackException) {
+                if (player !== exo) return
                 Log.e(TAG, "onPlayerError: ${error.errorCodeName} — ${error.message}", error)
-                android.widget.Toast.makeText(
-                    this@TvPlayerActivity,
-                    "Playback error: ${error.errorCodeName}",
-                    android.widget.Toast.LENGTH_LONG,
-                ).show()
-                try {
-                    MainActivity.tvBridge?.invokeMethod(
-                        "playbackError",
-                        mapOf(
-                            "errorCode" to (error.errorCodeName ?: ""),
-                            "message" to (error.message ?: ""),
-                            "index" to currentIndex,
-                        ),
+                handler.removeCallbacks(startupTimeout)
+                if (switching) return
+                val failedUrl = currentUrl
+                if (PlaybackErrors.shouldRetryInSoftware(
+                        error.errorCode, decoderMode, switching, swRetriedUrl, failedUrl,
                     )
-                } catch (_: Exception) {}
-                // The stream is dead — stop the frozen player and hand the
-                // result back so Dart can offer Try Next Source / Select Source.
-                if (!switching) {
-                    reportAndFinish(true)
+                ) {
+                    swRetriedUrl = failedUrl
+                    handler.post {
+                        if (player !== exo || isFinishing || isDestroyed) return@post
+                        if (switching || currentUrl != failedUrl) return@post
+                        retryInSoftware()
+                    }
+                    return
                 }
+                recoverPlaybackError(
+                    error.errorCodeName, error.message, PlaybackErrors.isForbidden(error),
+                )
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (player !== exo) return
                 syncKeepScreenOn()
                 updatePlayPauseIcon()
                 // Keep the controls (and the pause glyph) on screen while paused so
@@ -439,11 +494,19 @@ class TvPlayerActivity : Activity() {
                 if (isPlaying) bumpControls() else { showControls(); cancelAutoHide() }
             }
             override fun onPlaybackStateChanged(state: Int) {
+                if (player !== exo) return
                 syncKeepScreenOn()
                 updatePlayPauseIcon()
+                if (state == Player.STATE_READY &&
+                    !exo.currentTracks.containsType(C.TRACK_TYPE_VIDEO) &&
+                    exo.currentTracks.containsType(C.TRACK_TYPE_AUDIO)
+                ) {
+                    handler.removeCallbacks(startupTimeout)
+                    dismissStartupArtwork()
+                }
                 if (!switching) {
                     loading.visibility =
-                        if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+                        if (state == Player.STATE_BUFFERING && startupArtwork.visibility != View.VISIBLE) View.VISIBLE else View.GONE
                 }
                 // Duration is known once ready → fetch AniSkip for this episode.
                 if (state == Player.STATE_READY && skipsFetchedFor != currentIndex) fetchSkips()
@@ -457,36 +520,124 @@ class TvPlayerActivity : Activity() {
             // PlayerView also writes cues; we register after it so this wins and
             // can force vertical position (embedded cue lines ignore bottom pad).
             override fun onCues(cueGroup: CueGroup) {
+                if (player !== exo) return
                 playerView.subtitleView?.setCues(repositionCues(cueGroup.cues))
             }
         })
+        return exo
+    }
 
-        playerView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
-                updateAspectRatioButtonVisibility()
-                player?.currentCues?.let { playerView.subtitleView?.setCues(repositionCues(it.cues)) }
-            }
-        }
+    /**
+     * Swaps the active player for a fresh one built with [mode], carrying the
+     * track picks, speed and volume over. The old player and its loudness
+     * effect are released first so nothing is attached twice.
+     */
+    private fun rebuildPlayer(mode: Int): ExoPlayer? {
+        val previous = player ?: return null
+        val trackParams = previous.trackSelectionParameters
+        val volume = previous.volume
+        playerView.player = null
+        try { loudness?.release() } catch (_: Exception) {}
+        loudness = null
+        previous.release()
+        val replacement = createPlayer(mode)
+        replacement.trackSelectionParameters = trackParams
+        replacement.volume = volume
+        return replacement
+    }
 
-        // First episode: stream data comes straight from the intent (Dart resolved
-        // it before launching). Later switches come from the bridge.
-        loadStream(
-            url,
-            headersFromIntent(),
-            subtitleConfigs(),
-            intent.getStringExtra(EXTRA_MIME),
-            intent.getLongExtra(EXTRA_POSITION, 0L),
-            intent.getStringExtra(EXTRA_DRM_KID),
-            intent.getStringExtra(EXTRA_DRM_KEY),
-        )
-        fetchSources() // populate the Server picker for the current episode
-
-        handler.post(ticker)
-        bumpControls()
+    /**
+     * Phone parity (d1cdf4ea): a decoder error on a hardware mode replays the
+     * SAME url at the same position with software decoders before any mirror
+     * hop. If the software player fails too, the normal recovery path runs.
+     */
+    private fun retryInSoftware() {
+        val p = player ?: return
+        val url = currentUrl ?: return
+        val position = p.currentPosition.coerceAtLeast(0L)
+        val headers = currentHeaders
+        val mime = currentMime
+        val kid = currentDrmKid
+        val key = currentDrmKey
+        // Copy: loadStream clears currentSubs before re-adding the list.
+        val subs = currentSubs.toList().ifEmpty { null }
+        decoderMode = DECODER_MODE_SOFTWARE_FIRST
+        rebuildPlayer(decoderMode) ?: return
+        loadStream(url, headers, subs, mime, position, kid, key) // re-arms startupTimeout
+        toast(getString(R.string.phone_player_decoder_fallback))
     }
 
     /** Loads a resolved stream into the current player and starts it. Reused for
      *  the first episode and every switch. */
+    // Live download speed on the startup loader: the app's received-bytes
+    // counter, sampled once a second (same approach as the phone player).
+    private var lastRxBytes = -1L
+    private var lastRxAt = 0L
+    private val speedTick = object : Runnable {
+        override fun run() {
+            val view = startupArtwork.findViewById<TextView>(R.id.loading_speed)
+            if (startupArtwork.visibility == View.VISIBLE) {
+                val rx = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (rx != android.net.TrafficStats.UNSUPPORTED.toLong() && lastRxBytes >= 0 && now > lastRxAt) {
+                    val perSec = (rx - lastRxBytes) * 1000.0 / (now - lastRxAt)
+                    if (perSec >= 1024) {
+                        view.text = if (perSec >= 1024 * 1024) "%.1f MB/s".format(perSec / (1024 * 1024))
+                        else "${(perSec / 1024).toInt()} KB/s"
+                        view.visibility = View.VISIBLE
+                    } else {
+                        view.visibility = View.GONE
+                    }
+                }
+                lastRxBytes = rx
+                lastRxAt = now
+                handler.postDelayed(this, 1000)
+            } else {
+                view.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun dismissStartupArtwork() {
+        if (startupArtwork.visibility != View.VISIBLE) return
+        startupArtwork.visibility = View.GONE
+        startupArtwork.findViewById<PlaybackTitlePulse>(R.id.loading_title_pulse).stopPulse()
+        for (id in listOf(R.id.loading_backdrop, R.id.loading_logo)) {
+            startupArtwork.findViewById<android.widget.ImageView>(id).apply {
+                tag = null
+                setImageDrawable(null)
+            }
+        }
+    }
+
+    private fun installStartupArtwork() {
+        val root = findViewById<android.widget.FrameLayout>(R.id.player_root)
+        startupArtwork = layoutInflater.inflate(R.layout.phone_player_loading_overlay, root, false)
+        root.addView(startupArtwork, root.indexOfChild(loading))
+        val title = startupArtwork.findViewById<TextView>(R.id.loading_title)
+        title.text = intent.getStringExtra(EXTRA_TITLE)
+        // Logo / show name + status only; the episode line stays off the loader.
+        startupArtwork.findViewById<TextView>(R.id.loading_episode).visibility = View.GONE
+        startupArtwork.findViewById<TextView>(R.id.loading_status)
+            .setText(R.string.phone_player_status_starting)
+        val headers = PhonePlayerIntent.headersFromArray(
+            intent.getStringArrayExtra("loadingArtworkHeaders"),
+        ).orEmpty()
+        startupArtwork.findViewById<android.widget.ImageView>(R.id.loading_backdrop)
+            .loadPlaybackArtwork(intent.getStringExtra("loadingArtwork"), headers)
+        val logo = startupArtwork.findViewById<android.widget.ImageView>(R.id.loading_logo)
+        val pulse = startupArtwork.findViewById<PlaybackTitlePulse>(R.id.loading_title_pulse)
+        val loadingLogoUrl = intent.getStringExtra("loadingLogo")
+        pulse.startPulse()
+        handler.postDelayed(speedTick, 1000)
+        logo.loadPlaybackArtwork(loadingLogoUrl) {
+            logo.contentDescription = title.text
+            logo.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            logo.visibility = View.VISIBLE
+            title.visibility = View.GONE
+        }
+    }
+
     private fun loadStream(
         url: String,
         headers: Map<String, String>?,
@@ -531,6 +682,8 @@ class TvPlayerActivity : Activity() {
                 .build(LocalMediaDrmCallback(json.toByteArray(Charsets.UTF_8)))
             sourceFactory.setDrmSessionManagerProvider { drmManager }
         }
+        handler.removeCallbacks(startupTimeout)
+        handler.postDelayed(startupTimeout, 30_000L)
         p.setMediaSource(sourceFactory.createMediaSource(builder.build()))
         if (positionMs > 0) p.seekTo(positionMs)
         p.prepare()
@@ -538,9 +691,12 @@ class TvPlayerActivity : Activity() {
     }
 
     // ── Episode switching (via the native→Dart bridge) ───────────────────────
-    private fun loadEpisode(index: Int) {
+    private fun loadEpisode(index: Int, opening: Boolean = false) {
         if (index < 0 || index >= episodeCount || switching) return
-        val bridge = MainActivity.tvBridge ?: return
+        val bridge = MainActivity.tvBridge ?: run {
+            if (opening) reportAndFinish(sourceLookupFailed = true)
+            return
+        }
         // Persist the outgoing episode before leaving it.
         val p = player
         if (p != null && p.duration > 0) {
@@ -555,22 +711,75 @@ class TvPlayerActivity : Activity() {
         }
         p?.pause() // don't keep the old episode running under the spinner
         switching = true
-        loading.visibility = View.VISIBLE
+        if (opening) {
+            startupArtwork.findViewById<TextView>(R.id.loading_status)
+                .setText(R.string.phone_player_status_finding)
+        } else {
+            loading.visibility = View.VISIBLE
+        }
+
+        handler.removeCallbacks(startupTimeout)
+        requestEpisode(index, category, opening)
+    }
+
+    private fun requestEpisode(index: Int, requestedCategory: String, opening: Boolean = false) {
+        fun fail(timedOut: Boolean) {
+            switching = false
+            loading.visibility = View.GONE
+            when {
+                opening -> reportAndFinish(sourceLookupFailed = true)
+                timedOut -> android.widget.Toast.makeText(
+                    this, R.string.phone_player_error_timeout, android.widget.Toast.LENGTH_SHORT,
+                ).show()
+                else -> toastFail()
+            }
+        }
+
+        val bridge = MainActivity.tvBridge ?: run {
+            fail(false)
+            return
+        }
+        var completed = false
+        val timeout = Runnable {
+            completed = true
+            if (!isFinishing && !isDestroyed) fail(true)
+        }
+
+        fun complete(): Boolean {
+            if (completed || isFinishing || isDestroyed) return false
+            completed = true
+            handler.removeCallbacks(timeout)
+            return true
+        }
+
+        // Just past Dart's 60s wait for a source the viewer picked; Dart answers
+        // sooner for everything else.
+        handler.postDelayed(timeout, 65_000L)
         bridge.invokeMethod(
             "resolveEpisode",
-            mapOf("index" to index, "category" to category),
+            mapOf("index" to index, "category" to requestedCategory, "opening" to opening),
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
+                    if (!complete()) return
                     @Suppress("UNCHECKED_CAST")
-                    val m = result as? Map<String, Any?>
-                    if (m == null) { switching = false; loading.visibility = View.GONE; toastFail() }
-                    else applyResolved(index, m)
+                    val resolved = result as? Map<String, Any?>
+                    if (resolved == null || (resolved["url"] as? String).isNullOrEmpty()) {
+                        fail(false)
+                        return
+                    }
+                    if (opening) {
+                        startupArtwork.findViewById<TextView>(R.id.loading_status)
+                            .setText(R.string.phone_player_status_starting)
+                    }
+                    applyResolved(index, resolved)
                 }
+
                 override fun error(code: String, msg: String?, details: Any?) {
-                    switching = false; loading.visibility = View.GONE; toastFail()
+                    if (complete()) fail(false)
                 }
+
                 override fun notImplemented() {
-                    switching = false; loading.visibility = View.GONE; toastFail()
+                    if (complete()) fail(false)
                 }
             },
         )
@@ -610,6 +819,17 @@ class TvPlayerActivity : Activity() {
         val mime = m["mimeType"] as? String
         val positionMs = (m["positionMs"] as? Number)?.toLong() ?: 0L
         currentIndex = index
+        failedMirrors.clear()
+        refreshedForbidden = false
+        forbiddenSeen = false
+        // New episode / cut: back to the user's decoder pick (phone 1934-1939).
+        swRetriedUrl = null
+        val startMode = startDecoderMode()
+        if (decoderMode != startMode) {
+            decoderMode = startMode
+            rebuildPlayer(startMode)
+        }
+        episodeSources = emptyList()
         skipIntervals = emptyList()
         skipsFetchedFor = -1
         timingReportedFor = -1
@@ -714,15 +934,24 @@ class TvPlayerActivity : Activity() {
     ).show()
 
     /** Cache the current episode's mirror list for the Server picker. */
-    private fun fetchSources(onReady: (() -> Unit)? = null) {
+    /** [refresh] asks Dart for a full fresh resolve (expired links after a 403). */
+    private fun fetchSources(refresh: Boolean = false, onReady: (() -> Unit)? = null) {
         val bridge = MainActivity.tvBridge ?: run { onReady?.invoke(); return }
+        val index = currentIndex
+        val requestedCategory = category
         bridge.invokeMethod(
             "sourcesFor",
-            mapOf("index" to currentIndex, "category" to category),
+            mapOf("index" to index, "category" to requestedCategory, "refresh" to refresh),
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
-                    @Suppress("UNCHECKED_CAST")
-                    episodeSources = (result as? List<Map<String, Any?>>) ?: emptyList()
+                    if (isFinishing || isDestroyed) return
+                    // Stale reply (episode or cut changed): keep the current
+                    // list but still release the waiter instead of letting it
+                    // sit out its 30 s timeout.
+                    if (currentIndex == index && category == requestedCategory) {
+                        @Suppress("UNCHECKED_CAST")
+                        episodeSources = (result as? List<Map<String, Any?>>) ?: emptyList()
+                    }
                     onReady?.invoke()
                 }
                 override fun error(code: String, msg: String?, details: Any?) { onReady?.invoke() }
@@ -731,16 +960,18 @@ class TvPlayerActivity : Activity() {
         )
     }
 
-    /** Fetch AniSkip intro/outro intervals for the current episode (anime only). */
+    /** Fetch skip intervals for the current episode. */
     private fun fetchSkips() {
         val bridge = MainActivity.tvBridge ?: return
         val p = player ?: return
-        skipsFetchedFor = currentIndex
+        val index = currentIndex
+        skipsFetchedFor = index
         bridge.invokeMethod(
             "skipsFor",
-            mapOf("index" to currentIndex, "durationMs" to p.duration.coerceAtLeast(0)),
+            mapOf("index" to index, "durationMs" to p.duration.coerceAtLeast(0)),
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
+                    if (currentIndex != index || player !== p) return
                     @Suppress("UNCHECKED_CAST")
                     val list = result as? List<Map<String, Any?>> ?: emptyList()
                     skipIntervals = list.mapNotNull {
@@ -828,6 +1059,77 @@ class TvPlayerActivity : Activity() {
         return u.startsWith("magnet:") || u.endsWith(".torrent") || u.contains(".torrent?")
     }
 
+    /**
+     * Phone parity: walk EVERY untried mirror of this episode (no cap). When
+     * none is left and a mirror answered HTTP 403, ask Dart once for fresh
+     * links (`sourcesFor` with refresh:true) and try again. Ends only when no
+     * untried mirror remains or a 30 s wait for the list runs out.
+     */
+    private fun recoverPlaybackError(code: String, message: String?, forbidden: Boolean = false) {
+        val failedUrl = currentUrl ?: return finishPlaybackError(code, message)
+        failedMirrors.add(failedUrl)
+        if (forbidden) forbiddenSeen = true
+        val index = currentIndex
+        switching = true
+        loading.visibility = View.VISIBLE
+        var completed = false
+        val timeout = Runnable {
+            completed = true
+            if (!isFinishing && !isDestroyed) finishPlaybackError(code, message)
+        }
+        handler.postDelayed(timeout, 30_000L)
+
+        fun nextUntried(): Int = episodeSources.indexOfFirst { source ->
+            val url = source["url"] as? String
+            url != null && url.isNotBlank() && url !in failedMirrors && !isTorrentUrl(url)
+        }
+
+        /** Returns false when the wait is over or no longer ours. */
+        fun stillWaiting(): Boolean {
+            if (completed || isFinishing || isDestroyed) return false
+            if (currentIndex != index) {
+                // The episode moved on underneath us: just let go.
+                completed = true
+                handler.removeCallbacks(timeout)
+                switching = false
+                return false
+            }
+            return true
+        }
+
+        fun settle(next: Int) {
+            completed = true
+            handler.removeCallbacks(timeout)
+            switching = false
+            if (next >= 0) loadSource(next) else finishPlaybackError(code, message)
+        }
+
+        fetchSources {
+            if (!stillWaiting()) return@fetchSources
+            val next = nextUntried()
+            if (next < 0 && forbiddenSeen && !refreshedForbidden) {
+                refreshedForbidden = true
+                // Re-arm the 30 s wait for the slower full resolve.
+                handler.removeCallbacks(timeout)
+                handler.postDelayed(timeout, 30_000L)
+                fetchSources(refresh = true) {
+                    if (!stillWaiting()) return@fetchSources
+                    settle(nextUntried())
+                }
+                return@fetchSources
+            }
+            settle(next)
+        }
+    }
+
+    private fun finishPlaybackError(code: String, message: String?) {
+        MainActivity.tvBridge?.invokeMethod(
+            "playbackError",
+            mapOf("errorCode" to code, "message" to message, "index" to currentIndex),
+        )
+        reportAndFinish(playbackError = true)
+    }
+
     /** Switch to a different mirror for the current episode, keeping position. A
      *  magnet/.torrent is streamed via Dart (TorrentService → local URL) first. */
     private fun loadSource(i: Int) {
@@ -873,6 +1175,7 @@ class TvPlayerActivity : Activity() {
             )
         }
         p?.pause()
+        handler.removeCallbacks(startupTimeout)
         switching = true
         loading.visibility = View.VISIBLE
         category = cat
@@ -896,30 +1199,7 @@ class TvPlayerActivity : Activity() {
     }
 
     private fun resolveAfterCategory(cat: String) {
-        val bridge = MainActivity.tvBridge ?: run {
-            switching = false
-            loading.visibility = View.GONE
-            toastFail()
-            return
-        }
-        bridge.invokeMethod(
-            "resolveEpisode",
-            mapOf("index" to currentIndex, "category" to cat),
-            object : MethodChannel.Result {
-                override fun success(result: Any?) {
-                    @Suppress("UNCHECKED_CAST")
-                    val m = result as? Map<String, Any?>
-                    if (m == null) { switching = false; loading.visibility = View.GONE; toastFail() }
-                    else applyResolved(currentIndex, m)
-                }
-                override fun error(code: String, msg: String?, details: Any?) {
-                    switching = false; loading.visibility = View.GONE; toastFail()
-                }
-                override fun notImplemented() {
-                    switching = false; loading.visibility = View.GONE; toastFail()
-                }
-            },
-        )
+        if (!isFinishing && !isDestroyed) requestEpisode(currentIndex, cat)
     }
 
     // ── Options menu (Quality / Audio / Subtitles / Speed / Volume) ───────────
@@ -2582,9 +2862,21 @@ class TvPlayerActivity : Activity() {
         }
     }
 
+    private fun loadControl() = BufferPresets.loadControl(
+        intent.getIntExtra(EXTRA_BUF_MIN_MS, 0),
+        intent.getIntExtra(EXTRA_BUF_MAX_MS, 0),
+        intent.getIntExtra(EXTRA_BUF_BYTES, 0),
+        intent.getIntExtra(EXTRA_BUF_BACK_MS, 0),
+        maxHeapBytes = Runtime.getRuntime().maxMemory(),
+    )
+
     /** Hardware-first by default; explicit TV decoder choices keep their priority. */
-    private fun renderersFactory(): RenderersFactory =
-        when (intent.getIntExtra(EXTRA_DECODER_MODE, DECODER_MODE_HARDWARE_FIRST)) {
+    // No-arg form kept for TvPlayerDecoderTest (reads the user's start mode).
+    @Suppress("unused")
+    private fun renderersFactory(): RenderersFactory = renderersFactory(startDecoderMode())
+
+    private fun renderersFactory(mode: Int): RenderersFactory =
+        when (mode) {
             DECODER_MODE_HARDWARE_FIRST -> NextRenderersFactory(this)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 .setEnableDecoderFallback(true)
@@ -2594,6 +2886,7 @@ class TvPlayerActivity : Activity() {
                 .setEnableDecoderFallback(true)
 
             else -> DefaultRenderersFactory(this)
+                .setEnableDecoderFallback(true)
         }
 
     private fun fmt(ms: Long): String {
@@ -2619,7 +2912,7 @@ class TvPlayerActivity : Activity() {
     }
 
     /** Hand the final position back so Flutter saves resume + Continue Watching. */
-    private fun reportAndFinish(playbackError: Boolean = false) {
+    private fun reportAndFinish(playbackError: Boolean = false, sourceLookupFailed: Boolean = false) {
         if (!reported) {
             reported = true
             val p = player
@@ -2628,6 +2921,7 @@ class TvPlayerActivity : Activity() {
                 .putExtra(RESULT_DURATION, (p?.duration ?: 0L).coerceAtLeast(0L))
                 .putExtra(RESULT_EP_INDEX, currentIndex)
                 .putExtra(RESULT_PLAYBACK_ERROR, playbackError)
+                .putExtra(RESULT_SOURCE_LOOKUP_FAILED, sourceLookupFailed)
             setResult(RESULT_OK, data)
         }
         finish()
@@ -2650,6 +2944,7 @@ class TvPlayerActivity : Activity() {
     // close an open menu, else hide the controls, else exit the player.
     private fun handleBack() {
         when {
+            switching && currentUrl == null -> reportAndFinish()
             menuPanel.visibility == View.VISIBLE && avMenuActive && avStack.isNotEmpty() -> popAvOrClose()
             menuPanel.visibility == View.VISIBLE -> closeMenu()
             controls.visibility == View.VISIBLE -> {

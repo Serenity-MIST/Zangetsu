@@ -11,6 +11,7 @@ import '../../core/provider/provider_manager.dart';
 import '../../core/state/active_source_cubit.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import 'desktop_sources_manager.dart' show useDesktopSourcesManager;
 import 'providers_hub_screen.dart';
 import 'sources_desktop_kit.dart';
 import '../../core/ui/app_dialog.dart';
@@ -20,11 +21,16 @@ import '../../l10n/l10n.dart';
 /// [ProvidersHubScreen], which routes to a dedicated screen per ecosystem
 /// (Zangetsu / CloudStream / Aniyomi). Kept as a stable public class since
 /// Settings and other callers push `const SourcesScreen()`.
+///
+/// On Windows (not the TV layout) it opens the two-pane desktop Sources
+/// manager instead, with a Back button, so Settings > Providers and the
+/// sidebar Sources icon land on the same page (see [providersEntryScreen]).
 class SourcesScreen extends StatelessWidget {
   const SourcesScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
+    if (useDesktopSourcesManager) return providersEntryScreen();
     // Windows: the desktop settings look from any entry point (src-3 A);
     // a pass-through inside the settings workspace and off Windows.
     return const DesktopProviderScope(child: ProvidersHubScreen());

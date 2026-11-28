@@ -20,7 +20,6 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
-import 'package:flutter/services.dart';
 
 import '../cache/app_image_cache.dart';
 
@@ -52,12 +51,15 @@ class MihonImage extends ImageProvider<MihonImage> {
     MihonImage key,
     ImageDecoderCallback decode,
   ) async {
-    final Uint8List? bytes = await _kMihonChannel
-        .invokeMethod<Uint8List>('getImage', {
-          'sourceId': key.sourceId,
-          'url': key.url,
-        })
-        .timeout(const Duration(seconds: 40));
+    final Future<Uint8List?> request = _kMihonChannel.invokeMethod<Uint8List>(
+      'getImage',
+      {'sourceId': key.sourceId, 'url': key.url},
+    );
+    // Windows: the desktop extension runtime can stall, so a page gives up
+    // after 40 s instead of spinning forever. Phone and TV wait as upstream.
+    final Uint8List? bytes = defaultTargetPlatform == TargetPlatform.windows
+        ? await request.timeout(const Duration(seconds: 40))
+        : await request;
     if (bytes == null || bytes.isEmpty) {
       throw Exception(
         'MihonImage: native getImage returned empty bytes for ${key.url}',

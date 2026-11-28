@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui'
+    show Codec, ImmutableBuffer, TargetImageSize, TargetImageSizeCallback;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../cache/app_image_cache.dart';
-import '../theme/app_colors.dart';
 import '../ui/image_fade.dart';
 import 'klipy_gif_service.dart';
 import 'profile_avatar_reference.dart';
@@ -22,13 +27,9 @@ const viewerProfileAvatarIcons = <IconData>[
   Icons.book_rounded,
 ];
 
-const _avatarColors = <Color>[
-  Color(0xFF408CFF),
-  Color(0xFF8D63D6),
-  Color(0xFF2EAA87),
-  Color(0xFFE58A37),
-  Color(0xFFE65D7A),
-];
+/// Flat neutral fill behind every avatar glyph/photo. Fixed, not tied to
+/// Material You tones, so the border ring always reads against it.
+const viewerProfileAvatarFill = Color(0xFF23262B);
 
 IconData viewerProfileAvatarIcon(int avatar) =>
     viewerProfileAvatarIcons[avatar.clamp(
@@ -36,9 +37,7 @@ IconData viewerProfileAvatarIcon(int avatar) =>
       viewerProfileAvatarIcons.length - 1,
     )];
 
-Color viewerProfileAvatarColor(int avatar) => avatar == 0
-    ? AppColors.accent
-    : _avatarColors[(avatar - 1) % _avatarColors.length];
+Color viewerProfileAvatarColor(int avatar) => viewerProfileAvatarFill;
 
 String viewerProfileHeroTag(String profileId) => 'viewer-profile-$profileId';
 
@@ -101,18 +100,13 @@ class ProfileAvatarFace extends StatelessWidget {
     final decodeSize =
         (photoDiameter * (MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1))
             .round();
-    final image = Image(
-      image: ResizeImage(
-        AppImageCache.imageProvider(url),
-        width: decodeSize,
-        height: decodeSize,
-        policy: ResizeImagePolicy.fit,
-      ),
-      fit: BoxFit.cover,
-      filterQuality: FilterQuality.high,
-      frameBuilder: imageFadeIn,
-      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-    );
+    // Windows draws a KLIPY GIF from its larger 'md' file (the stored URL is
+    // left as is); if that file fails, fall back to the stored URL.
+    final displayUrl = klipyAvatarDisplayUrl(url);
+    final fallback = displayUrl == url
+        ? null
+        : _photoImage(url, decodeSize, null);
+    final image = _photoImage(displayUrl, decodeSize, fallback);
     return SizedBox.square(
       dimension: photoDiameter,
       child: Stack(
@@ -127,6 +121,134 @@ class ProfileAvatarFace extends StatelessWidget {
       ),
     );
   }
+
+  /// Decoded avatar image for [url] at [decodeSize] physical pixels. When it
+  /// fails to load, shows [fallback] (or nothing, revealing the icon).
+  Widget _photoImage(String url, int decodeSize, Widget? fallback) {
+    final source = AppImageCache.imageProvider(url);
+    // Windows: decode so the SHORT side covers the circle. The fit policy
+    // below limits the LONG side instead, so a non-square photo ended up
+    // smaller than the circle and was stretched back up (blurry avatars on
+    // the Who's watching picker and the title bar). Phone/TV keep fit.
+    final ImageProvider provider =
+        defaultTargetPlatform == TargetPlatform.windows
+        ? AvatarCoverImage(source, size: decodeSize)
+        : ResizeImage(
+            source,
+            width: decodeSize,
+            height: decodeSize,
+            policy: ResizeImagePolicy.fit,
+          );
+    return Image(
+      image: provider,
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.high,
+      frameBuilder: imageFadeIn,
+      errorBuilder: (_, _, _) => fallback ?? const SizedBox.shrink(),
+    );
+  }
+}
+
+/// Decode size that makes an image of [intrinsicWidth] x [intrinsicHeight]
+/// cover a [size] x [size] square: the short side becomes [size] and the
+/// aspect ratio is kept. Images already smaller than that are never scaled
+/// up (null width/height keeps the intrinsic size).
+@visibleForTesting
+TargetImageSize avatarCoverTargetSize(
+  int intrinsicWidth,
+  int intrinsicHeight,
+  int size,
+) {
+  if (intrinsicWidth <= 0 || intrinsicHeight <= 0 || size <= 0) {
+    return const TargetImageSize();
+  }
+  final scale = math.max(size / intrinsicWidth, size / intrinsicHeight);
+  if (scale >= 1) return const TargetImageSize();
+  return TargetImageSize(
+    width: math.max(1, (intrinsicWidth * scale).ceil()),
+    height: math.max(1, (intrinsicHeight * scale).ceil()),
+  );
+}
+
+/// Windows avatar image provider: decodes [imageProvider] so its short side
+/// covers a [size]-pixel circle (see [avatarCoverTargetSize]), keeping the
+/// memory saving of [ResizeImage] without the blur its fit policy causes
+/// on non-square photos. Works for animated GIFs too.
+class AvatarCoverImage extends ImageProvider<AvatarCoverImageKey> {
+  /// Wraps [imageProvider], decoding it to cover [size] physical pixels.
+  const AvatarCoverImage(this.imageProvider, {required this.size});
+
+  /// The provider that loads the original bytes (normally the app cache).
+  final ImageProvider imageProvider;
+
+  /// Target diameter in physical pixels.
+  final int size;
+
+  @override
+  Future<AvatarCoverImageKey> obtainKey(ImageConfiguration configuration) {
+    // Stay synchronous when the wrapped provider is, like ResizeImage, so a
+    // cached avatar paints on the first frame without a flash.
+    Completer<AvatarCoverImageKey>? completer;
+    SynchronousFuture<AvatarCoverImageKey>? result;
+    imageProvider.obtainKey(configuration).then((Object key) {
+      final wrapped = AvatarCoverImageKey(key, size);
+      if (completer == null) {
+        result = SynchronousFuture<AvatarCoverImageKey>(wrapped);
+      } else {
+        completer.complete(wrapped);
+      }
+    });
+    if (result != null) return result!;
+    completer = Completer<AvatarCoverImageKey>();
+    return completer.future;
+  }
+
+  @override
+  ImageStreamCompleter loadImage(
+    AvatarCoverImageKey key,
+    ImageDecoderCallback decode,
+  ) {
+    Future<Codec> decodeCover(
+      ImmutableBuffer buffer, {
+      TargetImageSizeCallback? getTargetSize,
+    }) => decode(
+      buffer,
+      getTargetSize: (w, h) => avatarCoverTargetSize(w, h, size),
+    );
+    return imageProvider.loadImage(key.providerKey, decodeCover);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AvatarCoverImage &&
+      other.imageProvider == imageProvider &&
+      other.size == size;
+
+  @override
+  int get hashCode => Object.hash(imageProvider, size);
+}
+
+/// Cache key for [AvatarCoverImage]: the wrapped provider's key plus the
+/// decode size, so each size is cached separately.
+@immutable
+class AvatarCoverImageKey {
+  /// Creates a key for [providerKey] decoded at [size].
+  const AvatarCoverImageKey(this.providerKey, this.size);
+
+  /// Key of the wrapped provider.
+  final Object providerKey;
+
+  /// Decode diameter in physical pixels.
+  final int size;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AvatarCoverImageKey &&
+      other.providerKey == providerKey &&
+      other.size == size;
+
+  @override
+  int get hashCode => Object.hash(providerKey, size);
 }
 
 /// Avatar a newly created profile starts with: spread across the icon set

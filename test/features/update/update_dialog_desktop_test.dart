@@ -62,7 +62,7 @@ void main() {
           builder: (context) => Scaffold(
             body: TextButton(
               onPressed: () =>
-                  showUpdateInfoDialog(context, info: _info, service: service),
+                  showUpdateDialog(context, info: _info, service: service),
               child: const Text('Open'),
             ),
           ),

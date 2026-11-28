@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import '../hive/hive_key.dart';
 import '../models/media_item.dart';
@@ -5,6 +6,12 @@ import '../models/provider_info.dart';
 import '../tracker/tracker_item_url.dart';
 import '../zmode/zmode_ids.dart';
 import '../profiles/profile_scope.dart';
+
+/// True where library identity repair runs: the Windows desktop app only.
+/// Phone and TV keep upstream's raw `sourceId::id` keys, so their saved rows
+/// and cloud rows are never rewritten. Callers gate every repair helper on it.
+bool get libraryRepairEnabled =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 
 /// Stable, kind-scoped identity shared by local and restored libraries.
 MediaItem repairedLibraryItem(MediaItem item) {

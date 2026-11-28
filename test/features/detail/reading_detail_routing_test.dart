@@ -31,6 +31,7 @@ import 'package:watch_app/core/models/media_item.dart';
 import 'package:watch_app/core/models/provider_info.dart';
 import 'package:watch_app/core/models/video_source.dart';
 import 'package:watch_app/core/models/watch_status.dart';
+import 'package:watch_app/core/notify/subscription_store.dart';
 import 'package:watch_app/core/playback/list_status_store.dart';
 import 'package:watch_app/core/playback/my_list.dart';
 import 'package:watch_app/core/playback/playback_prefs.dart';
@@ -289,6 +290,16 @@ class _DelayedReadHistory extends ReadHistory {
   }
 }
 
+/// Alerts store for the Windows detail page, which shows a subscribe toggle.
+/// Nothing is subscribed.
+class _FakeSubscriptionStore implements SubscriptionStore {
+  @override
+  noSuchMethod(Invocation i) => super.noSuchMethod(i);
+
+  @override
+  bool contains(String sourceId, String url) => false;
+}
+
 class _FakeProviderRegistry implements ProviderRegistry {
   @override
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
@@ -318,6 +329,10 @@ class _FakeCloudStreamManager extends ChangeNotifier
 class _FakeDownloadManager extends ChangeNotifier implements DownloadManager {
   @override
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
+
+  /// Nothing is downloaded (the Windows page lists saved episodes).
+  @override
+  List<DownloadRecord> get all => const [];
 
   @override
   DownloadRecord? recordFor(String sourceId, String showId, String episodeId, {String? category}) =>
@@ -639,7 +654,10 @@ void main() {
         sl.registerSingleton<CatalogueRepository>(stub);
         await tester.pumpWidget(
           MaterialApp(
-            home: DetailScreen(item: reading ? _novelItem : _animeItem),
+            home: DetailScreen(
+              item: reading ? _novelItem : _animeItem,
+              initialTab: 1,
+            ),
           ),
         );
         await tester.pump();
@@ -659,7 +677,7 @@ void main() {
     sl.registerSingleton<SourceRepository>(stub);
     sl.registerSingleton<CatalogueRepository>(stub);
     await tester.pumpWidget(
-      const MaterialApp(home: DetailScreen(item: _animeItem)),
+      const MaterialApp(home: DetailScreen(item: _animeItem, initialTab: 1)),
     );
     await tester.pump();
     expect(pool.preparations, 0);
@@ -682,7 +700,7 @@ void main() {
       sl.registerSingleton<CatalogueRepository>(sl<SourceRepository>());
 
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _novelItem)),
+        const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
       );
       await tester.pump(); // let the cubit's load() resolve
       await tester.pump(); // flush _maybePrefetch's post-frame callback, if any
@@ -733,7 +751,7 @@ void main() {
       );
 
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _novelItem)),
+        const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
@@ -791,9 +809,13 @@ void main() {
       sl.registerSingleton<SourceRepository>(_StubSourceRepository(detail));
       sl.registerSingleton<CatalogueRepository>(sl<SourceRepository>());
 
-      await tester.pumpWidget(MaterialApp(home: DetailScreen(item: item)));
+      await tester.pumpWidget(
+        MaterialApp(home: DetailScreen(item: item, initialTab: 1)),
+      );
       await tester.pump();
       await tester.pump();
+      // Loading fades into the page; a transparent page hides its semantics.
+      await tester.pump(const Duration(milliseconds: 400));
 
       await tester.tap(find.bySemanticsLabel('Download chapters'));
       await tester.pumpAndSettle();
@@ -824,7 +846,7 @@ void main() {
       sl.registerSingleton<CatalogueRepository>(sl<SourceRepository>());
 
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _novelItem)),
+        const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
@@ -872,12 +894,12 @@ void main() {
       sl.registerSingleton<CatalogueRepository>(sl<SourceRepository>());
 
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _animeItem)),
+        const MaterialApp(home: DetailScreen(item: _animeItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
 
-      await tester.tap(find.text('Download E1'));
+      await tester.tap(find.byTooltip('Download E1'));
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('Custom range'), findsOneWidget);
@@ -932,11 +954,11 @@ void main() {
     sl.registerSingleton<CatalogueRepository>(sl<SourceRepository>());
 
     await tester.pumpWidget(
-      const MaterialApp(home: DetailScreen(item: _animeItem)),
+      const MaterialApp(home: DetailScreen(item: _animeItem, initialTab: 1)),
     );
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.text('Download E1'));
+    await tester.tap(find.byTooltip('Download E1'));
     await tester.pumpAndSettle();
 
     expect(find.byTooltip('Custom range'), findsNothing);
@@ -963,7 +985,7 @@ void main() {
     await sl.unregister<DownloadManager>();
     sl.registerSingleton<DownloadManager>(downloads);
     await tester.pumpWidget(
-      const MaterialApp(home: DetailScreen(item: _animeItem)),
+      const MaterialApp(home: DetailScreen(item: _animeItem, initialTab: 1)),
     );
     await tester.pump();
     await tester.pump();
@@ -1004,7 +1026,7 @@ void main() {
       await sl.unregister<DownloadManager>();
       sl.registerSingleton<DownloadManager>(downloads);
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _animeItem)),
+        const MaterialApp(home: DetailScreen(item: _animeItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
@@ -1049,7 +1071,7 @@ void main() {
     await sl.unregister<DownloadManager>();
     sl.registerSingleton<DownloadManager>(downloads);
     await tester.pumpWidget(
-      const MaterialApp(home: DetailScreen(item: _animeItem)),
+      const MaterialApp(home: DetailScreen(item: _animeItem, initialTab: 1)),
     );
     await tester.pump();
     await tester.pump();
@@ -1091,7 +1113,7 @@ void main() {
       await sl.unregister<DownloadManager>();
       sl.registerSingleton<DownloadManager>(downloads);
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _animeItem)),
+        const MaterialApp(home: DetailScreen(item: _animeItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
@@ -1123,11 +1145,11 @@ void main() {
     );
     sl.registerSingleton<CatalogueRepository>(sl<SourceRepository>());
     await tester.pumpWidget(
-      const MaterialApp(home: DetailScreen(item: _animeItem)),
+      const MaterialApp(home: DetailScreen(item: _animeItem, initialTab: 1)),
     );
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.text('Download E1'));
+    await tester.tap(find.byTooltip('Download E1'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Dub').last);
     await tester.pumpAndSettle();
@@ -1155,7 +1177,7 @@ void main() {
       );
 
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _novelItem)),
+        const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
@@ -1204,7 +1226,7 @@ void main() {
       );
 
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _novelItem)),
+        const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
@@ -1221,9 +1243,14 @@ void main() {
     },
   );
 
+  // Windows desktop page only: its Read button waits for the cloud read
+  // history before choosing the chapter. The phone page keeps upstream's
+  // behaviour (it opens the chapter shown when Read was pressed).
   testWidgets(
-    'Read clicked before sync finishes uses the newly synced chapter and position',
+    'Windows: Read clicked before sync finishes uses the newly synced chapter and position',
     (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       tester.view.physicalSize = const Size(800, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -1237,8 +1264,12 @@ void main() {
       final positions = _FakeReadStore({});
       sl.unregister<ReadStore>();
       sl.registerSingleton<ReadStore>(positions);
+      if (!sl.isRegistered<SubscriptionStore>()) {
+        sl.registerSingleton<SubscriptionStore>(_FakeSubscriptionStore());
+        addTearDown(() => sl.unregister<SubscriptionStore>());
+      }
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _novelItem)),
+        const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
@@ -1268,10 +1299,12 @@ void main() {
         pos: 450,
         total: 1000,
       ));
+      // Reset inside the body: the binding checks foundation overrides
+      // before tear-downs run.
+      debugDefaultTargetPlatformOverride = null;
     },
   );
 
-  // The former single anime-Play test is upstream's per-player loop below.
   for (final playerPackage in ['', PlaybackPrefs.androidPlayerId]) {
     testWidgets('built-in player $playerPackage opens without a mirror sheet', (
       tester,
@@ -1293,7 +1326,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           navigatorObservers: [observer],
-          home: const DetailScreen(item: _animeItem),
+          home: const DetailScreen(item: _animeItem, initialTab: 1),
         ),
       );
       await tester.pump(); // let the cubit's load() resolve
@@ -1341,7 +1374,7 @@ void main() {
     sl.registerSingleton<SourceRepository>(repository);
     sl.registerSingleton<CatalogueRepository>(repository);
     await tester.pumpWidget(
-      const MaterialApp(home: DetailScreen(item: _animeItem)),
+      const MaterialApp(home: DetailScreen(item: _animeItem, initialTab: 1)),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 699));
@@ -1397,7 +1430,7 @@ void main() {
       sl.registerSingleton<CatalogueRepository>(sl<SourceRepository>());
 
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _novelItem)),
+        const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
@@ -1447,7 +1480,7 @@ void main() {
     sl.registerSingleton<ReadStore>(store);
 
     await tester.pumpWidget(
-      const MaterialApp(home: DetailScreen(item: _novelItem)),
+      const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
     );
     await tester.pump();
     await tester.pump();
@@ -1493,7 +1526,7 @@ void main() {
     sl.registerSingleton<CatalogueRepository>(sl<SourceRepository>());
 
     await tester.pumpWidget(
-      const MaterialApp(home: DetailScreen(item: _novelItem)),
+      const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
     );
     await tester.pump();
     await tester.pump();
@@ -1533,7 +1566,7 @@ void main() {
       sl.registerSingleton<CatalogueRepository>(sl<SourceRepository>());
 
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _novelItem)),
+        const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
@@ -1567,7 +1600,7 @@ void main() {
       );
 
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _novelItem)),
+        const MaterialApp(home: DetailScreen(item: _novelItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();
@@ -1603,7 +1636,7 @@ void main() {
       sl.registerSingleton<CatalogueRepository>(sl<SourceRepository>());
 
       await tester.pumpWidget(
-        const MaterialApp(home: DetailScreen(item: _animeItem)),
+        const MaterialApp(home: DetailScreen(item: _animeItem, initialTab: 1)),
       );
       await tester.pump();
       await tester.pump();

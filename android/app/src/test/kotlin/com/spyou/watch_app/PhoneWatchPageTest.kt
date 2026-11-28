@@ -2,9 +2,14 @@ package com.spyou.watch_app
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.RippleDrawable
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.CheckedTextView
+import android.widget.EditText
+import android.widget.PopupWindow
 import android.widget.SeekBar
+import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.*
@@ -144,12 +149,68 @@ class PhoneWatchPageTest {
             assertEquals(dp(16), params.marginStart + bar.paddingLeft)
             val panelField = PhonePlayerActivity::class.java.getDeclaredField("watchPanel").apply { isAccessible = true }
             val panel = panelField.get(activity) as PhoneWatchPage
+            for (id in listOf(R.id.watch_action_subtitles, R.id.watch_search, R.id.watch_episode_more)) {
+                val button = panel.header.findViewById<View>(id)
+                val ripple = button.background as RippleDrawable
+                assertTrue(ripple.findDrawableByLayerId(android.R.id.mask) is android.graphics.drawable.GradientDrawable)
+            }
+            panel.header.findViewById<View>(R.id.watch_action_more).performClick()
+            val more = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.AlertDialog
+            val adapter = more.listView.adapter
+            val labels = (0 until adapter.count).map { adapter.getItem(it).toString() }
+            for (id in listOf(
+                R.string.phone_player_title_tracks, R.string.phone_player_menu_sources,
+                R.string.phone_player_menu_episodes, R.string.phone_player_menu_rotate,
+            )) {
+                assertFalse(activity.getString(id), activity.getString(id) in labels)
+            }
+            for (id in listOf(
+                R.string.phone_player_title_speed, R.string.phone_player_title_quality,
+                R.string.phone_player_menu_display, R.string.phone_player_menu_switch_player,
+            )) {
+                assertTrue(activity.getString(id), activity.getString(id) in labels)
+            }
+            more.dismiss()
             panel.header.findViewById<View>(R.id.watch_search).performClick()
-            val dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
-            dialog.findViewById<android.widget.EditText>(android.R.id.edit).setText("3")
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            val input = dialog.findViewById<EditText>(android.R.id.edit)
+            assertTrue(input.hasFocus())
+            val go = dialog.findViewById<TextView>(android.R.id.button1)
+            assertEquals("Go", go.text.toString())
+            input.setText("3")
+            go.performClick()
             val index = PhonePlayerActivity::class.java.getDeclaredField("currentIndex").apply { isAccessible = true }
             assertEquals("Searching must not play another episode", 0, index.getInt(activity))
+
+            val field = PhoneWatchPage::class.java.getDeclaredField("episodeOptions").apply { isAccessible = true }
+            fun openOptions(): android.view.ViewGroup {
+                panel.header.findViewById<View>(R.id.watch_episode_more).performClick()
+                val options = field.get(panel) as PopupWindow
+                assertTrue(options.isShowing)
+                return options.contentView as android.view.ViewGroup
+            }
+            val items = openOptions()
+            val reverse = items.getChildAt(0) as CheckedTextView
+            val autoplay = items.getChildAt(1) as CheckedTextView
+            assertEquals("Reverse order", reverse.text)
+            assertFalse(reverse.isChecked)
+            assertEquals("Auto-play", autoplay.text)
+            val wasAutoplay = autoplay.isChecked
+            autoplay.performClick()
+            val reopened = openOptions()
+            assertEquals(!wasAutoplay, (reopened.getChildAt(1) as CheckedTextView).isChecked)
+            reopened.getChildAt(0).performClick()
+            assertTrue((openOptions().getChildAt(0) as CheckedTextView).isChecked)
+            (field.get(panel) as PopupWindow).dismiss()
+
+            panel.header.findViewById<View>(R.id.watch_action_subtitles).performClick()
+            val tracks = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            val styleRows = arrayListOf<View>()
+            tracks.window!!.decorView.findViewsWithText(styleRows, "Subtitle style", View.FIND_VIEWS_WITH_TEXT)
+            assertEquals(1, styleRows.size)
+            activity.updateSubtitleStyle(1.5f, 75, -1, 0x80000000.toInt(), "outline", 3f, 0, null)
+            val subtitleScale = PhonePlayerActivity::class.java.getDeclaredField("subtitleScale").apply { isAccessible = true }
+            assertEquals(1.5f, subtitleScale.getFloat(activity), 0.001f)
         } finally { controller.pause().stop().destroy() }
     }
 }

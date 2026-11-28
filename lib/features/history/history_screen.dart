@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart'
@@ -22,6 +23,7 @@ import '../../core/models/media_detail.dart';
 import '../../core/models/media_item.dart';
 import '../../core/models/provider_info.dart';
 import '../../core/playback/my_list.dart';
+import '../../core/playback/playback_prefs.dart';
 import '../../core/playback/resume_store.dart';
 import '../../core/playback/watch_history.dart';
 import '../../core/reading/read_history.dart';
@@ -34,6 +36,7 @@ import '../../core/ui/list_status_sheet.dart';
 import '../../core/ui/media_info_sheet.dart';
 import '../detail/detail_screen.dart';
 import '../home/home_screen.dart' show readerFor;
+import '../player/episode_player_route.dart';
 import '../player/player_screen.dart';
 import '../downloads/resume_downloaded.dart';
 
@@ -208,7 +211,8 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   Future<void> _resume(HistoryEntry e) async {
-    // A downloaded episode resumes from the saved file (works offline).
+    // Windows: a downloaded episode resumes from the saved file (works
+    // offline). Other platforms always return false here.
     final local = await resumeFromDownload(
       context,
       e,
@@ -220,7 +224,11 @@ class _HistoryScreenState extends State<HistoryScreen>
     if (!local) {
       await Navigator.push(
         context,
-        MaterialPageRoute(
+        episodePlayerRoute(
+          nativeHandoff:
+              Platform.isAndroid &&
+              sl<PlaybackPrefs>().externalPlayerPackage ==
+                  PlaybackPrefs.androidPlayerId,
           builder: (_) => PlayerScreen(
             sourceId: e.sourceId,
             episodesResolver: () => _repo.episodes(

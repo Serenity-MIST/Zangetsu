@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart' show debugPrint, ValueNotifier;
+import 'package:flutter/foundation.dart'
+    show debugPrint, ValueNotifier, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:get_it/get_it.dart';
 
@@ -279,11 +280,14 @@ class HomeCubit extends Cubit<HomeState> {
     int? limitedSeconds;
     try {
       final homeFuture = _repo.home();
-      // Bounded everywhere: on a dead network an unbounded fetch left skeleton
-      // rows spinning for as long as the slowest request took to give up.
-      sections = await homeFuture.timeout(
-        isAppleTv ? const Duration(seconds: 20) : const Duration(seconds: 25),
-      );
+      // Windows is bounded too: on a dead network an unbounded fetch left
+      // skeleton rows spinning for as long as the slowest request took to give
+      // up. Phone and Android TV keep the upstream unbounded wait.
+      sections = isAppleTv
+          ? await homeFuture.timeout(const Duration(seconds: 20))
+          : defaultTargetPlatform == TargetPlatform.windows
+          ? await homeFuture.timeout(const Duration(seconds: 25))
+          : await homeFuture;
     } on TimeoutException catch (_) {
       debugPrint('[home] load timed out · source=$sourceId');
       sections = const <HomeSection>[];
@@ -327,8 +331,11 @@ class HomeCubit extends Cubit<HomeState> {
     // the page was showing, or else the last good load saved on disk, instead of
     // replacing them with an empty "offline" screen. Not when a Cloudflare
     // challenge needs solving: that prompt takes priority over old rows.
+    // Windows only: phone and TV keep showing the empty or offline state.
     var keptOldRows = false;
-    if (sections.isEmpty && cloudflareUrl == null) {
+    if (defaultTargetPlatform == TargetPlatform.windows &&
+        sections.isEmpty &&
+        cloudflareUrl == null) {
       final held = state.sections;
       final keep = (held != null && held.isNotEmpty)
           ? held

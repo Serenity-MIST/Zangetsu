@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,7 +49,6 @@ import 'package:watch_app/core/schedule/schedule_models.dart';
 import 'package:watch_app/core/search/title_suggestion_service.dart';
 import 'package:watch_app/core/state/active_source_cubit.dart';
 import 'package:watch_app/core/supabase/supabase_service.dart';
-import 'package:watch_app/core/supabase/auth_user.dart';
 import 'package:watch_app/core/theme/app_colors.dart';
 import 'package:watch_app/core/theme/theme_controller.dart';
 import 'package:watch_app/core/tracker/mal_service.dart';
@@ -104,6 +102,7 @@ class _FakeMyListStore implements MyListStore {
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
   // Added with the on-demand resolver: SourceMatcher now asks whether a JS
   // provider is loaded before searching it. These fakes are already "loaded".
+  @override
   Future<bool> ensureSourceLoaded(String sourceId) async => true;
 
   @override
@@ -123,6 +122,7 @@ class _FakeSearchHistory implements SearchHistory {
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
   // Added with the on-demand resolver: SourceMatcher now asks whether a JS
   // provider is loaded before searching it. These fakes are already "loaded".
+  @override
   Future<bool> ensureSourceLoaded(String sourceId) async => true;
 
   @override
@@ -133,14 +133,11 @@ class _FakeSearchHistory implements SearchHistory {
 }
 
 class _FakeSearchPrefs extends ChangeNotifier implements SearchPrefs {
-  /// Shell tests use the standard TV search layout without opening real prefs.
-  @override
-  String get tvSearchStyle => 'classic';
-
   @override
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
   // Added with the on-demand resolver: SourceMatcher now asks whether a JS
   // provider is loaded before searching it. These fakes are already "loaded".
+  @override
   Future<bool> ensureSourceLoaded(String sourceId) async => true;
 
   @override
@@ -174,6 +171,7 @@ class _FakeSearchSourcePrefs extends ChangeNotifier
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
   // Added with the on-demand resolver: SourceMatcher now asks whether a JS
   // provider is loaded before searching it. These fakes are already "loaded".
+  @override
   Future<bool> ensureSourceLoaded(String sourceId) async => true;
 
   @override
@@ -188,6 +186,7 @@ class _FakeProviderRegistry implements ProviderRegistry {
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
   // Added with the on-demand resolver: SourceMatcher now asks whether a JS
   // provider is loaded before searching it. These fakes are already "loaded".
+  @override
   Future<bool> ensureSourceLoaded(String sourceId) async => true;
 
   @override
@@ -211,6 +210,7 @@ class _FakeAniListService extends ChangeNotifier implements AniListService {
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
   // Added with the on-demand resolver: SourceMatcher now asks whether a JS
   // provider is loaded before searching it. These fakes are already "loaded".
+  @override
   Future<bool> ensureSourceLoaded(String sourceId) async => true;
 
   @override
@@ -231,6 +231,7 @@ class _FakeMalService extends ChangeNotifier implements MalService {
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
   // Added with the on-demand resolver: SourceMatcher now asks whether a JS
   // provider is loaded before searching it. These fakes are already "loaded".
+  @override
   Future<bool> ensureSourceLoaded(String sourceId) async => true;
 
   @override
@@ -251,6 +252,7 @@ class _FakeSimklService extends ChangeNotifier implements SimklService {
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
   // Added with the on-demand resolver: SourceMatcher now asks whether a JS
   // provider is loaded before searching it. These fakes are already "loaded".
+  @override
   Future<bool> ensureSourceLoaded(String sourceId) async => true;
 
   @override
@@ -541,7 +543,7 @@ void main() {
 
     expect(dockLabel('Schedule'), findsNothing);
     expect(dockLabel('Sources'), findsOneWidget);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   testWidgets('the phone Profile tab opens the viewer overview', (
     tester,
@@ -550,19 +552,13 @@ void main() {
     await tester.pumpWidget(wrap(const RootShell()));
     await tester.pumpAndSettle();
 
-    // Resolve the fixture's initially unknown session before testing the
-    // authenticated overview menu; no real account is accessed.
-    authCubit.emit(const AuthState(status: AuthStatus.authenticated,
-      user:AuthUser(id:'fixture',name:'Fixture',email:'fixture@example.invalid')));
     await tester.tap(dockLabel('Profile'));
-    // Route entry is bounded; the profile's animated image need not stop.
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
 
     expect(find.byType(ViewerProfileHomeScreen), findsOneWidget);
-    expect(find.byTooltip('Profile menu'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsOneWidget);
     expect(find.text('About'), findsNothing);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   testWidgets('double-tapping the phone Profile tab opens Settings', (
     tester,
@@ -605,7 +601,7 @@ void main() {
       ),
       findsOneWidget,
     );
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   // The dock collapses to icons on scroll (DockScrollCollapse). Two things a
   // purely visual change quietly broke, and would break again:
@@ -654,7 +650,7 @@ void main() {
         reason: '"$name" must be announced by the dock',
       );
     }
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   // Task 17: Search moved from the dock to the Home header (HomeSearchAction
   // — see home_search_action_test.dart). The dock itself should never offer
@@ -665,7 +661,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(dockLabel('Search'), findsNothing);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   testWidgets('long-pressing the Profile dock item switches viewer profiles', (
     tester,
@@ -697,7 +693,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(profiles.activeId, 'kids');
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   testWidgets('profile switcher brands the sheet and opens profile manager', (
     tester,
@@ -770,7 +766,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('profile-switcher-add')));
     await tester.pumpAndSettle();
     expect(find.byType(ViewerProfilesScreen), findsOneWidget);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   testWidgets('TV shell keeps Downloads and gains a Schedule rail item', (
     tester,
@@ -788,13 +784,66 @@ void main() {
 
     expect(find.text('Downloads'), findsOneWidget);
     expect(find.text('Schedule'), findsOneWidget);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   // Liquid navigation keeps animating, so advance transitions without waiting for idle.
   Future<void> pumpHomeAnimations(WidgetTester tester) async {
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
   }
+
+  testWidgets('phone dock mounts tabs on first visit and keeps them alive', (
+    tester,
+  ) async {
+    sl.registerSingleton<AppMode>(const AppMode(isTv: false));
+    await tester.pumpWidget(
+      wrap(
+        const ProfileShellScope(
+          deferContent: false,
+          deferTabs: true,
+          child: RootShell(),
+        ),
+      ),
+    );
+    await pumpHomeAnimations(tester);
+    final profile = find.byType(ViewerProfileHomeScreen, skipOffstage: false);
+    expect(profile, findsNothing);
+
+    await tester.pumpWidget(
+      wrap(const ProfileShellScope(deferContent: false, child: RootShell())),
+    );
+    await pumpHomeAnimations(tester);
+    expect(profile, findsNothing);
+
+    await tester.tap(dockLabel('Profile'));
+    await pumpHomeAnimations(tester);
+    final profileElement = tester.element(profile);
+
+    await tester.tap(dockLabel('Home'));
+    await pumpHomeAnimations(tester);
+    expect(tester.element(profile), same(profileElement));
+  });
+
+  testWidgets('switching tabs reuses the mounted Home and Profile widgets', (
+    tester,
+  ) async {
+    sl.registerSingleton<AppMode>(const AppMode(isTv: false));
+    await tester.pumpWidget(wrap(const RootShell()));
+    await pumpHomeAnimations(tester);
+    final home = find.byType(HomeScreen, skipOffstage: false);
+    final profile = find.byType(ViewerProfileHomeScreen, skipOffstage: false);
+    final homeWidget = tester.widget(home);
+
+    await tester.tap(dockLabel('Profile'));
+    await pumpHomeAnimations(tester);
+    expect(tester.widget(home), same(homeWidget));
+    final profileWidget = tester.widget(profile);
+
+    await tester.tap(dockLabel('Home'));
+    await pumpHomeAnimations(tester);
+    expect(tester.widget(home), same(homeWidget));
+    expect(tester.widget(profile), same(profileWidget));
+  });
 
   testWidgets('Search fits a short screen with the keyboard open', (
     tester,
@@ -858,7 +907,7 @@ void main() {
       tester.getTopLeft(schedule).dy,
       greaterThan(tester.getBottomLeft(find.byType(TextField).first).dy),
     );
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   testWidgets('Home has no Schedule card or header button', (tester) async {
     sl.registerSingleton<AppMode>(const AppMode(isTv: false));
@@ -869,19 +918,19 @@ void main() {
     expect(find.byTooltip('Schedule'), findsNothing);
   });
 
-  // The remaining mode/genre cards still fit narrow screens.
-  testWidgets('the card row survives a narrow phone', (tester) async {
-    tester.view.physicalSize = const Size(320 * 3, 640 * 3);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-
+  testWidgets('Home has no content mode shortcut cards outside Z Mode', (
+    tester,
+  ) async {
     sl.registerSingleton<AppMode>(const AppMode(isTv: false));
-    await tester.pumpWidget(wrap(const RootShell()));
+    await tester.pumpWidget(wrap(const HomeScreen()));
     await pumpHomeAnimations(tester);
 
-    expect(find.byKey(const ValueKey('home_schedule_card')), findsNothing);
-    expect(tester.takeException(), isNull);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+    for (final mode in ContentMode.values.where(
+      (m) => m != contentMode.state,
+    )) {
+      expect(find.text(mode.label), findsNothing);
+    }
+  });
 
   // The row above only ever holds one card, because no MetadataRepository is
   // registered so Genres is hidden. Two cards splitting 320dp is the case
@@ -901,7 +950,7 @@ void main() {
     // An overflow paints an exception rather than throwing, so this is what
     // catches the row getting too tight.
     expect(tester.takeException(), isNull);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   // Nothing watched and nothing loaded: the last-resort fill. Pins that it is
   // tinted rather than the old surface2 -> surface grey, and that the two
@@ -916,7 +965,7 @@ void main() {
     await pumpHomeAnimations(tester);
 
     expect(find.byKey(const ValueKey('home_genres_card')), findsNothing);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   testWidgets('no Genres card when the catalogue cannot filter', (
     tester,
@@ -928,7 +977,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('home_schedule_card')), findsNothing);
     expect(find.byKey(const ValueKey('home_genres_card')), findsNothing);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   testWidgets('Home keeps Schedule out of the card row in Z Mode', (
     tester,
@@ -944,7 +993,7 @@ void main() {
 
     await tester.runAsync(() => ZModePrefs.setEnabled(false));
     await pumpHomeAnimations(tester);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   // Task 11 added a full-width "Search" bar to Home while Z Mode was on
   // (Search having left the dock); task 17 replaced that with a header icon
@@ -970,7 +1019,7 @@ void main() {
     // The old bar's tell was a caption reading "Search" beside its icon; the
     // header's icon-only action has a tooltip (not rendered as Text) instead.
     expect(find.text('Search'), findsNothing);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   // Windows: Settings opens as a full page pushed over the whole shell, so
   // the left rail and top bar are covered (not an in-frame page beside the
@@ -1039,6 +1088,7 @@ class _FiltersRepo implements MetadataRepository {
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
   // Added with the on-demand resolver: SourceMatcher now asks whether a JS
   // provider is loaded before searching it. These fakes are already "loaded".
+  @override
   Future<bool> ensureSourceLoaded(String sourceId) async => true;
 }
 

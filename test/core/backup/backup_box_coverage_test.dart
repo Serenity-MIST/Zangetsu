@@ -45,6 +45,9 @@ const _excluded = <String, String>{
   // Device-specific.
   'download_prefs': 'device-specific download location',
   'desktop_prefs': 'device-specific Windows window/close/folder settings',
+  'desktop_connect':
+      'the sharing switch of this PC and last-used times; pairings are secrets '
+      'in the secure store',
   'desktop_cs_plugins':
       'Windows CloudStream plugin files on this PC; reinstalled from the '
       'Sources bundle',
@@ -86,6 +89,14 @@ const _excluded = <String, String>{
   'lists_hub_cache': 'cache',
   'new_episode_inbox': 'transient alerts',
   'app_flags': 'one-time hints already shown',
+  'tmdb_posters': 'cache of TMDB poster lookups, refetched online',
+  'tmdb_banner_cache_v4': 'cache of TMDB banner lookups, refetched online',
+  'stremio_home_cache':
+      'old Stremio home cache box, only opened to delete it (the cache now '
+      'lives in encrypted files)',
+  // Upstream keeps My List series groups in step through the signed-in
+  // account's cloud sync, not in file backups.
+  'my_list_series_groups': 'synced through the cloud account',
 };
 
 /// Every Hive box name the scan finds in lib/.

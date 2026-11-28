@@ -125,7 +125,10 @@ void main() {
             )
             .first,
       );
-      expect(box.width, lessThanOrEqualTo(520));
+      expect(
+        box.width,
+        lessThanOrEqualTo(DesktopDownloadSettingsDialog.maxWidth),
+      );
       expect(box.center.dx, closeTo(size.width / 2, 1));
       // Defaults are shown.
       expect(find.text('3'), findsWidgets);

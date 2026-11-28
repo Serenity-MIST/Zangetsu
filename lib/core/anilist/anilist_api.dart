@@ -60,16 +60,19 @@ String searchMediaQuery(MediaKind kind, {bool novelFormat = false}) {
 /// byte-identical to the pre-manga text apart from the totals/airing fields.
 String mediaListCollectionQuery(MediaKind kind) {
   final formatField = kind == MediaKind.manga ? ' format' : '';
-  // airingAt + status + endDate date the latest release, so the desktop
-  // "New from your list" row can tell a fresh episode from an old one.
+  // Windows: airingAt + endDate (with the `status` every read selects) date
+  // the latest release, so the desktop "New from your list" row can tell a
+  // fresh episode from an old one. Phone and TV keep upstream's query.
   final airingField = kind == MediaKind.manga
       ? ''
-      : ' nextAiringEpisode{episode airingAt} status endDate{year month day}';
+      : defaultTargetPlatform == TargetPlatform.windows
+      ? ' nextAiringEpisode{episode airingAt} endDate{year month day}'
+      : ' nextAiringEpisode{episode}';
   return 'query(\$u:String){ MediaListCollection(userName:\$u, type:${_anilistType(kind)}){ '
       'lists { status entries { status progress score(format:POINT_10) '
       'updatedAt private customLists(asArray:true) '
       'media { id idMal title { romaji english native }$formatField '
-      '${_totalCountFields(kind)}$airingField coverImage { large } } } } } }';
+      '${_totalCountFields(kind)}$airingField status coverImage { large } } } } } }';
 }
 
 /// The signed-in AniList user.
@@ -434,6 +437,19 @@ class AniListApi {
       return (cast: <CastMember>[], relations: <MediaRelation>[]);
     }
     return _parseExtras(media);
+  }
+
+  /// The people behind an anime, with their roles, by MAL id — raw, for the
+  /// caller to read (see `anilistStaffCredits`). Null when AniList has nothing.
+  Future<Map<String, dynamic>?> animeStaff(int idMal) async {
+    final d = await _gql(
+      'query(\$idMal:Int){ Media(idMal:\$idMal,type:ANIME){ '
+      'staff(sort:[RELEVANCE],perPage:25){ edges{ role node{ name{ full } } } } '
+      '} }',
+      {'idMal': idMal},
+    );
+    final media = d?['Media'];
+    return media is Map ? Map<String, dynamic>.from(media) : null;
   }
 
   /// Cast + relations for a MANGA or NOVEL, by its MAL **manga** id.

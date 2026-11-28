@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart'
@@ -8,7 +7,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import '../../core/cache/app_image_cache.dart';
-import '../../core/desktop/desktop_context_menu.dart';
 import '../../core/desktop/desktop_history_opener.dart';
 import '../../core/desktop/desktop_settings_opener.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
@@ -20,10 +18,8 @@ import '../../core/profiles/viewer_profile.dart';
 import '../../core/profiles/viewer_profile_avatar.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
-import '../../core/ui/desktop_docked_panel.dart' show desktopPanelsEnabled;
 import '../auth/auth_cubit.dart';
 import '../auth/auth_screens.dart' show ProfileAccountSection;
-import '../auth/pair_tv_screen.dart';
 import '../history/history_screen.dart';
 import '../settings/settings_screen.dart';
 import '../settings/donate_screen.dart';
@@ -33,7 +29,14 @@ import 'viewer_profiles_screen.dart';
 import '../../l10n/l10n.dart';
 
 class ViewerProfileHomeScreen extends StatelessWidget {
-  const ViewerProfileHomeScreen({super.key});
+  const ViewerProfileHomeScreen({
+    super.key,
+    this.onProfileSelected,
+    this.onPickerClosed,
+  });
+
+  final VoidCallback? onProfileSelected;
+  final VoidCallback? onPickerClosed;
 
   static const _zoroGifUrl =
       'https://custom-doodle.com/wp-content/uploads/doodle/auto-draft/one-piece-dancing-roronoa-zoro-doodle.gif';
@@ -72,81 +75,23 @@ class ViewerProfileHomeScreen extends StatelessWidget {
     );
   }
 
-  void _openChooser(BuildContext context) => Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
-      builder: (_) => const ViewerProfilesScreen(selectionOnly: true),
-    ),
-  );
-
-  void _openMenu(BuildContext context, {BuildContext? anchor}) {
-    // Windows (acct-6): a compact menu dropping down from the button rather
-    // than a phone bottom sheet. Pairing is phone-only, so it is not listed.
-    if (desktopPanelsEnabled) {
-      showDesktopContextMenu<void>(
-        context,
-        anchor: anchor,
-        items: [
-          DesktopMenuItem(
-            label: context.l10n.appSettingsBundle,
-            icon: Icons.settings_outlined,
-            onTap: () => _openSettings(context),
-          ),
-          DesktopMenuItem(
-            label: context.l10n.donate,
-            icon: Icons.favorite_outline_rounded,
-            onTap: () => _openDonate(context),
-          ),
-        ],
-      );
-      return;
-    }
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      useSafeArea: true,
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
-      builder: (sheetContext) => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.settings_outlined),
-              title: const Text('App settings'),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _openSettings(context);
+  Future<void> _openChooser(BuildContext context) async {
+    final route = ProfilePickerRoute(
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      builder: (pickerContext) => ViewerProfilesScreen(
+        selectionOnly: true,
+        onProfilePrepared: onProfileSelected,
+        onSelected: onProfileSelected == null
+            ? null
+            : () async {
+                await WidgetsBinding.instance.endOfFrame;
+                if (pickerContext.mounted) Navigator.of(pickerContext).pop();
               },
-            ),
-            // Desktop connects accounts directly; phone pairing remains mobile.
-            if (!Platform.isWindows && sl.isRegistered<AuthCubit>())
-              BlocBuilder<AuthCubit, AuthState>(
-                bloc: sl<AuthCubit>(),
-                builder: (_, state) => state.isLoggedIn
-                    ? ListTile(
-                        leading: const Icon(Icons.tv_outlined),
-                        title: const Text('Pair a TV'),
-                        onTap: () {
-                          Navigator.of(sheetContext).pop();
-                          Navigator.of(context).push(PairTvScreen.route());
-                        },
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ListTile(
-              leading: const Icon(Icons.favorite_outline_rounded),
-              title: const Text('Donate'),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                Navigator.of(context).push<void>(
-                  MaterialPageRoute<void>(builder: (_) => const DonateScreen()),
-                );
-              },
-            ),
-          ],
-        ),
       ),
     );
+    await Navigator.of(context).push<void>(route);
+    await route.completed;
+    onPickerClosed?.call();
   }
 
   @override
@@ -308,19 +253,15 @@ class ViewerProfileHomeScreen extends StatelessWidget {
             children: [
               Text('Profile', style: AppText.title),
               const Spacer(),
-              // Builder gives the button its own context so the Windows menu
-              // can open right below it.
-              Builder(
-                builder: (buttonContext) => IconButton(
-                  tooltip: 'Profile menu',
-                  onPressed: () => _openMenu(context, anchor: buttonContext),
-                  style: IconButton.styleFrom(
-                    foregroundColor: AppColors.textPrimary,
-                    backgroundColor: AppColors.surface,
-                    shape: const CircleBorder(),
-                  ),
-                  icon: const Icon(Icons.more_horiz_rounded),
+              IconButton(
+                tooltip: 'Settings',
+                onPressed: () => _openSettings(context),
+                style: IconButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  backgroundColor: AppColors.surface,
+                  shape: const CircleBorder(),
                 ),
+                icon: const Icon(Icons.settings_outlined),
               ),
             ],
           ),
@@ -703,14 +644,14 @@ class ViewerProfileHomeScreen extends StatelessWidget {
                   ),
                 ] else
                   IconButton(
-                    tooltip: 'Profile menu',
-                    onPressed: () => _openMenu(context),
+                    tooltip: 'Settings',
+                    onPressed: () => _openSettings(context),
                     style: IconButton.styleFrom(
                       foregroundColor: AppColors.textPrimary,
                       backgroundColor: Colors.black.withValues(alpha: 0.5),
                       shape: const CircleBorder(),
                     ),
-                    icon: const Icon(Icons.more_horiz_rounded),
+                    icon: const Icon(Icons.settings_outlined),
                   ),
               ],
             ),

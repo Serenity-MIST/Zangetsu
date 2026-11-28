@@ -82,32 +82,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  winTest('Player opens in replaces the phone orientation row', (
-    tester,
-  ) async {
-    await pump(tester, const PlaybackSettingsScreen());
-    expect(find.text('Orientation lock'), findsNothing);
-    expect(find.text('Player opens in'), findsOneWidget);
-    expect(find.text('Full window'), findsOneWidget); // default 'landscape'
-
-    await tapRow(tester, 'Player opens in');
-    expect(find.text('Match window shape'), findsNothing);
-    await tester.tap(find.text('Watch page').last);
-    await settle(tester);
-    expect(prefs().playerOrientation, 'portrait');
-    expect(find.text('Watch page'), findsOneWidget);
-  });
-
-  winTest('a legacy System save stays visible and selectable', (
-    tester,
-  ) async {
-    await prefs().setPlayerOrientation('system');
-    await pump(tester, const PlaybackSettingsScreen());
-    expect(find.text('Match window shape'), findsOneWidget);
-    await tapRow(tester, 'Player opens in');
-    await tester.tap(find.text('Full window').last);
-    await settle(tester);
-    expect(prefs().playerOrientation, 'landscape');
+  // Windows always opens the player on the watch page, so neither the phone
+  // orientation row nor a "Player opens in" row is shown, whatever is saved.
+  winTest('no orientation or Player opens in row on Windows', (tester) async {
+    for (final saved in ['landscape', 'portrait', 'system']) {
+      await prefs().setPlayerOrientation(saved);
+      await pump(tester, const PlaybackSettingsScreen());
+      expect(find.text('Orientation lock'), findsNothing, reason: saved);
+      expect(find.text('Player opens in'), findsNothing, reason: saved);
+      expect(find.text('Full window'), findsNothing, reason: saved);
+      expect(find.text('Match window shape'), findsNothing, reason: saved);
+    }
   });
 
   winTest('decoder and close confirmation use PC wording', (

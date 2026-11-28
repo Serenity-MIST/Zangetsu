@@ -9,17 +9,15 @@ import '../models/provider_info.dart';
 enum ContentMode { anime, manga, novel }
 
 /// Matches stable extension identities to the selected reading/streaming mode.
-/// Malformed Mangayomi keys fail closed instead of falling into legacy video.
 bool sourceIdMatchesContentMode(String sourceId, ContentMode mode) {
-  final type = mangayomiContentTypeOf(sourceId);
-  if (type != null) {
+  final mangayomiType = mangayomiContentTypeOf(sourceId);
+  if (mangayomiType != null) {
     return switch (mode) {
-      ContentMode.anime => type == MangayomiContentType.video,
-      ContentMode.manga => type == MangayomiContentType.manga,
-      ContentMode.novel => type == MangayomiContentType.novel,
+      ContentMode.anime => mangayomiType == MangayomiContentType.video,
+      ContentMode.manga => mangayomiType == MangayomiContentType.manga,
+      ContentMode.novel => mangayomiType == MangayomiContentType.novel,
     };
   }
-  if (sourceId.startsWith('mg:')) return false;
   return switch (mode) {
     ContentMode.anime =>
       !sourceId.startsWith('mihon:') && !sourceId.startsWith('lnr:'),

@@ -739,7 +739,7 @@ class _SourcePriorityScreenState extends State<SourcePriorityScreen> {
         max: kAutoResolveCap.toDouble(),
         divisions: kAutoResolveCap - SourceOrderPrefs.minCap,
         format: (v) => '${v.round()}',
-        unit: (v) => v.round() == 1 ? 'source' : 'sources',
+        unit: (v) => context.l10n.desktopSourcesUnit(v.round()),
         defaultValue: kAutoResolveDefaultCap.toDouble(),
         description:
             'Auto Resolve tries them in order and stops at the first one '

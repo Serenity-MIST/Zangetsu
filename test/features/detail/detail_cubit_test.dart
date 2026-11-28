@@ -12,6 +12,7 @@ import 'dart:async';
 // entry point, with a fake MetadataEnrichment recording every call.
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/di/injector.dart';
 import 'package:watch_app/core/lnreader/novel_cloudflare.dart';
@@ -253,7 +254,11 @@ void main() {
     return cubit;
   }
 
-  test('incomplete source detail keeps the clicked card identity on load and refresh', () async {
+  test('Windows: incomplete source detail keeps the clicked card identity on load and refresh', () async {
+    // The novel-only Cloudflare latch is Windows behaviour; phone keeps
+    // upstream's latch for any empty title.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     const seed = MediaItem(
       id: 'manga-id', title: 'Known Manga', url: '/manga-id',
       type: ProviderType.manga, sourceId: 'mihon:1', cover: 'https://covers.example/one.jpg',

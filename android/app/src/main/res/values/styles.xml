@@ -60,8 +60,21 @@
     </style>
 
     <style name="Theme.PhonePlayer" parent="android:style/Theme.Black.NoTitleBar.Fullscreen">
+        <!-- Every other screen's theme in this app states its background
+             explicitly; this legacy one never did, so Android shows its own
+             generic grey placeholder for the first frame instead of black. -->
+        <item name="android:windowBackground">@color/phone_player_window_bg</item>
+        <item name="android:windowIsTranslucent">@bool/phone_player_translucent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:windowDisablePreview">true</item>
         <item name="android:windowAnimationStyle">@style/PhonePlayerWindowAnimation</item>
+        <!-- The legacy Fullscreen ancestor theme doesn't reliably hand off
+             to a runtime-only Window.setStatusBarColor() call on every OEM
+             skin (some keep drawing an opaque scrim regardless) — declaring
+             it here too, the way MainActivity's modern AppCompat theme
+             already effectively does, is what actually makes it stick. -->
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
     </style>
 
     <style name="PhonePlayerWindowAnimation">

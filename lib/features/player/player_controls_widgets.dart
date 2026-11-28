@@ -1,77 +1,131 @@
 // Skip pills, round buttons, the bar capsule and the centre transport discs.
 part of 'player_screen.dart';
 
-class _SkipButton extends StatefulWidget {
-  const _SkipButton({required this.label, required this.onTap});
+class PlayerSegmentSkipButton extends StatefulWidget {
+  const PlayerSegmentSkipButton({
+    super.key,
+    required this.label,
+    required this.controlsVisible,
+    required this.onTap,
+  });
+
   final String label;
+  final bool controlsVisible;
   final VoidCallback onTap;
 
   @override
-  State<_SkipButton> createState() => _SkipButtonState();
+  State<PlayerSegmentSkipButton> createState() =>
+      _PlayerSegmentSkipButtonState();
 }
 
-class _SkipButtonState extends State<_SkipButton>
+class _PlayerSegmentSkipButtonState extends State<PlayerSegmentSkipButton>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl = AnimationController(
+  late final AnimationController _timer = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 340),
-  )..forward();
-  bool _pressed = false;
+    duration: const Duration(seconds: 10),
+    animationBehavior: AnimationBehavior.preserve,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _timer.forward();
+  }
+
+  /// Windows: the skip runs on the mouse press itself (see [build]).
+  bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _timer.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: CurvedAnimation(parent: _ctrl, curve: Curves.easeOut),
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.45),
-          end: Offset.zero,
-        ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic)),
-        child: AnimatedScale(
-          scale: _pressed ? 0.94 : 1,
-          duration: const Duration(milliseconds: 110),
-          curve: Curves.easeOut,
-          child: Material(
-            color: Colors.black.withValues(alpha: 0.38),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-              side: BorderSide(
-                color: Colors.white.withValues(alpha: 0.6),
-                width: 1.2,
-              ),
-            ),
-            clipBehavior: Clip.antiAlias,
+    final labelStyle = AppText.body.copyWith(
+      fontSize: 13,
+      fontWeight: FontWeight.w600,
+    );
+    return AnimatedBuilder(
+      animation: _timer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Text(widget.label, style: labelStyle.copyWith(color: Colors.white)),
+      ),
+      builder: (context, label) {
+        if (_timer.isCompleted && !widget.controlsVisible) {
+          return const SizedBox.shrink();
+        }
+        return Material(
+          color: Colors.black.withValues(alpha: 0.76),
+          borderRadius: BorderRadius.circular(22),
+          clipBehavior: Clip.antiAlias,
+          // Windows: skip on the primary-button press, not on release.
+          // The player rebuilds often while it plays (position ticks,
+          // controls showing or hiding); a rebuild or a moved pill
+          // between press and release used to drop the tap, so a click
+          // sometimes did nothing. The InkWell stays for the hover and
+          // press look only.
+          child: Listener(
+            onPointerDown: _windows
+                ? (e) {
+                    if (e.buttons & kPrimaryMouseButton == 0) return;
+                    AppLogger.instance.log('[skip] pressed: ${widget.label}');
+                    widget.onTap();
+                  }
+                : null,
             child: InkWell(
-              onTap: widget.onTap,
-              onTapDown: (_) => setState(() => _pressed = true),
-              onTapCancel: () => setState(() => _pressed = false),
-              onTapUp: (_) => setState(() => _pressed = false),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 10,
-                ),
-                child: Text(
-                  widget.label,
-                  style: AppText.body.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.3,
+              onTap: _windows ? () {} : widget.onTap,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  SizedBox(
+                    height: 44,
+                    child: Center(widthFactor: 1, child: label),
                   ),
-                ),
+                  if (_timer.value > 0)
+                    Positioned.fill(
+                      child: ExcludeSemantics(
+                        child: ClipRect(
+                          clipper: _SkipFillClipper(_timer.value),
+                          child: ColoredBox(
+                            color: Colors.white,
+                            child: Center(
+                              child: RichText(
+                                text: TextSpan(
+                                  text: widget.label,
+                                  style: labelStyle.copyWith(
+                                    color: Colors.black,
+                                  ),
+                                ),
+                                textScaler: MediaQuery.textScalerOf(context),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
+}
+
+class _SkipFillClipper extends CustomClipper<Rect> {
+  const _SkipFillClipper(this.progress);
+
+  final double progress;
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTWH(0, 0, size.width * progress, size.height);
+
+  @override
+  bool shouldReclip(_SkipFillClipper oldClipper) => progress != oldClipper.progress;
 }
 
 // MegaSkip — Aniyomi-style manual "jump forward N seconds" pill. A compact,
@@ -213,7 +267,12 @@ class _BarGroup extends StatelessWidget {
 /// A single icon button inside a [_BarGroup] — uniform square footprint so the
 /// row never reflows, transparent itself since the group carries the backdrop.
 class _BarButton extends StatelessWidget {
-  const _BarButton({required this.icon, required this.onTap, this.tooltip});
+  const _BarButton({
+    super.key,
+    required this.icon,
+    required this.onTap,
+    this.tooltip,
+  });
 
   final IconData icon;
   final VoidCallback onTap;
@@ -488,6 +547,79 @@ class _TransportButton extends StatelessWidget {
   }
 }
 
+/// Windows: the "back N seconds" / "forward N seconds" disc either side of
+/// play / pause. Same size and look as the episode arrows. Unlike those it
+/// carries a tooltip, because a mouse user cannot tell how far it jumps
+/// otherwise. The InkWell inside the disc can take keyboard focus (Tab) and
+/// is pressed with Enter, like any other button.
+class _SeekStepButton extends StatelessWidget {
+  const _SeekStepButton({
+    super.key,
+    required this.seconds,
+    required this.onTap,
+  });
+
+  /// Signed jump: negative seeks back, positive seeks forward.
+  final int seconds;
+  final VoidCallback onTap;
+
+  /// Material has numbered arrows for 5, 10 and 30 seconds; any other step
+  /// shows the plain arrow with the number written under it.
+  IconData? get _numberedIcon {
+    final back = seconds < 0;
+    return switch (seconds.abs()) {
+      5 => back ? Icons.replay_5_rounded : Icons.forward_5_rounded,
+      10 => back ? Icons.replay_10_rounded : Icons.forward_10_rounded,
+      30 => back ? Icons.replay_30_rounded : Icons.forward_30_rounded,
+      _ => null,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final back = seconds < 0;
+    // "Seek back 10s" / "Seek forward 10s", from the existing shortcut names.
+    final label =
+        '${back ? l10n.shortcutPlayerSeekBack : l10n.shortcutPlayerSeekForward}'
+        ' ${l10n.secondsShort(seconds.abs())}';
+    final numbered = _numberedIcon;
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: _TransportDisc(
+          size: 46,
+          onTap: onTap,
+          child: numbered != null
+              ? Icon(numbered, color: Colors.white, size: 26)
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      back ? Icons.replay_rounded : Icons.forward_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                    Text(
+                      '${seconds.abs()}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        height: 1,
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The player's bottom-sheet surface: a SOLID, detached card that floats above
 /// the screen edges (margins + full-radius + soft shadow), centred in landscape
 /// — instead of an edge-to-edge frosted panel. Drop-in for the old
@@ -509,6 +641,8 @@ class _ReportBottomBlockHeight extends SingleChildRenderObjectWidget {
       _RenderReportHeight();
 }
 
+/// Render box behind [_ReportBottomBlockHeight]: publishes its height after
+/// each layout.
 class _RenderReportHeight extends RenderProxyBox {
   @override
   void performLayout() {

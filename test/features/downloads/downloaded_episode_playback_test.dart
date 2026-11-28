@@ -172,7 +172,9 @@ void main() {
       test('ambiguous position $number retains only tapped episode', () async {
         final tapped = legacy('e2', 2);
         final queue = await downloadedSiblingQueue(showRecords: [tapped,
-          legacy('other', number)], record: tapped, filePresent: (_) async => true);
+          legacy('other', number)], record: tapped, filePresent: (_) async => true,
+          // Windows mode treats non-finite numbers as ambiguous.
+          sameSeason: true);
         expect(queue.episodes.map((e) => e.id), ['e2']);
         expect(queue.startIndex, 0);
       });

@@ -1,9 +1,11 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/download/download_source_search.dart';
 import 'package:watch_app/core/models/episode.dart';
 import 'package:watch_app/core/models/video_source.dart';
+import 'package:watch_app/core/ui/progressive_artwork.dart';
 import 'package:watch_app/features/detail/desktop_batch_download_dialog.dart';
 
 // Fake season of four sub episodes; E3 is already downloaded.
@@ -43,6 +45,8 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1400, 900),
     bool failFirstDub = false,
+    String coverUrl = '',
+    String? wideCoverUrl,
   }) async {
     var dubFailures = failFirstDub ? 1 : 0;
     resolvedCategories = [];
@@ -61,6 +65,8 @@ void main() {
                   context: context,
                   builder: (_) => DesktopBatchDownloadDialog(
                     title: 'Fixture Show',
+                    coverUrl: coverUrl,
+                    wideCoverUrl: wideCoverUrl,
                     episodesBySeason: const {1: subEps},
                     initialSeason: 1,
                     initialCategory: 'sub',
@@ -269,6 +275,43 @@ void main() {
     expect(picked?.category, 'dub');
     expect(picked?.server, dubHd);
     expect(picked?.quality, '1080p');
+  });
+
+  // Episodes here have no still: the show's wide picture is used before
+  // the portrait poster, and a poster on its own is shown whole.
+  testWidgets('tiles without a still use the wide picture, then the whole '
+      'poster', (tester) async {
+    await open(
+      tester,
+      coverUrl: 'https://cdn.fixture/poster.jpg',
+      wideCoverUrl: 'https://cdn.fixture/wide.jpg',
+    );
+    final wide = find.descendant(
+      of: tile('s1'),
+      matching: find.byWidgetPredicate(
+        (w) => w is CachedNetworkImage && w.imageUrl.contains('wide.jpg'),
+      ),
+    );
+    expect(wide, findsOneWidget);
+    expect(tester.widget<CachedNetworkImage>(wide).httpHeaders, isNull);
+    expect(
+      find.descendant(
+        of: tile('s1'),
+        matching: find.byType(ProgressiveArtwork),
+      ),
+      findsNothing,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    await open(tester, coverUrl: 'https://cdn.fixture/poster.jpg');
+    expect(
+      find.descendant(
+        of: tile('s1'),
+        matching: find.byType(ProgressiveArtwork),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Escape cancels without a result', (tester) async {

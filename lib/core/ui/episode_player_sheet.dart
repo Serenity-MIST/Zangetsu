@@ -76,6 +76,11 @@ enum EpisodeDownloadMenuState {
 
   /// A finished file exists: offer Show in folder and Delete download.
   done,
+
+  /// A saved copy exists but is broken (file gone, or a tiny stub), so it
+  /// does not count as downloaded: offer Download again and Delete download,
+  /// but nothing that plays or treats it as a real file.
+  broken,
 }
 
 /// The long-press menu itself. Kept separate from the player sheet so the
@@ -114,71 +119,6 @@ Future<EpisodeAction?> showEpisodeActionSheet(
   /// it, so phones keep exactly the rows they had.
   EpisodeDownloadMenuState downloadState = EpisodeDownloadMenuState.unavailable,
 }) {
-  // The menu rows, shared by the phone sheet and the Windows panel.
-  List<Widget> actionRows(BuildContext menuContext, {bool desktop = false}) => [
-    if (!reading) ...[
-      // External players are Android only, so Windows has nothing to pick.
-      if (!desktop)
-        _PlayerRow(
-          icon: Icons.play_circle_outline_rounded,
-          label: 'Play with…',
-          trailingText: currentPlayerLabel,
-          onTap: () => Navigator.pop(menuContext, EpisodeAction.pickPlayer),
-        ),
-      _PlayerRow(
-        icon: Icons.swap_horiz_rounded,
-        label: 'Play mirror',
-        subtitle: 'Choose the source before it starts',
-        onTap: () => Navigator.pop(menuContext, EpisodeAction.playMirror),
-      ),
-    ],
-    // Streaming only, like the two rows above it: reading gets the
-    // marking rows and nothing else.
-    if (canSurveySources && !reading)
-      _PlayerRow(
-        icon: Icons.travel_explore_rounded,
-        label: 'Where to watch',
-        subtitle: 'See which of your sources has this episode',
-        onTap: () => Navigator.pop(menuContext, EpisodeAction.whereToWatch),
-      ),
-    if (!reading)
-      _PlayerRow(
-        icon: Icons.refresh_rounded,
-        label: 'Reload links',
-        subtitle: 'Fetch fresh streams if playback keeps failing',
-        onTap: () => Navigator.pop(menuContext, EpisodeAction.reloadLinks),
-      ),
-    Divider(
-      height: 1,
-      color: desktop ? DesktopPanelColors.edge : AppColors.hairline,
-    ),
-    _PlayerRow(
-      icon: isWatched
-          ? Icons.remove_done_rounded
-          : Icons.check_circle_outline_rounded,
-      label: reading
-          ? (isWatched ? 'Mark as unread' : 'Mark as read')
-          : (isWatched ? 'Mark as unwatched' : 'Mark as watched'),
-      subtitle: tracksToServices
-          ? 'Also updates your connected trackers'
-          : null,
-      onTap: () => Navigator.pop(menuContext, EpisodeAction.toggleWatched),
-    ),
-    _PlayerRow(
-      icon: Icons.done_all_rounded,
-      label: reading
-          ? 'Mark this and all above as read'
-          : 'Mark this and all above as watched',
-      onTap: () => Navigator.pop(menuContext, EpisodeAction.markAboveWatched),
-    ),
-    if (reading && canOpenInBrowser)
-      _PlayerRow(
-        icon: Icons.public_rounded,
-        label: 'Open in browser',
-        subtitle: "Read it on the source's own site",
-        onTap: () => Navigator.pop(menuContext, EpisodeAction.openInBrowser),
-      ),
-  ];
   // Windows (right-click / long-press an episode): a compact context menu at
   // the mouse pointer (position null -> DesktopPointer's last click), like
   // every other right-click menu on Windows. It also carries the download
@@ -242,7 +182,74 @@ Future<EpisodeAction?> showEpisodeActionSheet(
                     ),
                   ),
                 ),
-                ...actionRows(sheetContext),
+                if (!reading) ...[
+                  _PlayerRow(
+                    icon: Icons.play_circle_outline_rounded,
+                    label: 'Play with…',
+                    trailingText: currentPlayerLabel,
+                    onTap: () =>
+                        Navigator.pop(sheetContext, EpisodeAction.pickPlayer),
+                  ),
+                  _PlayerRow(
+                    icon: Icons.swap_horiz_rounded,
+                    label: 'Play mirror',
+                    subtitle: 'Choose the source before it starts',
+                    onTap: () =>
+                        Navigator.pop(sheetContext, EpisodeAction.playMirror),
+                  ),
+                ],
+                // Streaming only, like the two rows above it: reading gets the
+                // marking rows and nothing else.
+                if (canSurveySources && !reading)
+                  _PlayerRow(
+                    icon: Icons.travel_explore_rounded,
+                    label: 'Where to watch',
+                    subtitle: 'See which of your sources has this episode',
+                    onTap: () =>
+                        Navigator.pop(sheetContext, EpisodeAction.whereToWatch),
+                  ),
+                if (!reading)
+                  _PlayerRow(
+                    icon: Icons.refresh_rounded,
+                    label: 'Reload links',
+                    subtitle: 'Fetch fresh streams if playback keeps failing',
+                    onTap: () =>
+                        Navigator.pop(sheetContext, EpisodeAction.reloadLinks),
+                  ),
+                Divider(height: 1, color: AppColors.hairline),
+                _PlayerRow(
+                  icon: isWatched
+                      ? Icons.remove_done_rounded
+                      : Icons.check_circle_outline_rounded,
+                  label: reading
+                      ? (isWatched ? 'Mark as unread' : 'Mark as read')
+                      : (isWatched ? 'Mark as unwatched' : 'Mark as watched'),
+                  subtitle: tracksToServices
+                      ? 'Also updates your connected trackers'
+                      : null,
+                  onTap: () =>
+                      Navigator.pop(sheetContext, EpisodeAction.toggleWatched),
+                ),
+                _PlayerRow(
+                  icon: Icons.done_all_rounded,
+                  label: reading
+                      ? 'Mark this and all above as read'
+                      : 'Mark this and all above as watched',
+                  onTap: () => Navigator.pop(
+                    sheetContext,
+                    EpisodeAction.markAboveWatched,
+                  ),
+                ),
+                if (reading && canOpenInBrowser)
+                  _PlayerRow(
+                    icon: Icons.public_rounded,
+                    label: 'Open in browser',
+                    subtitle: "Read it on the source's own site",
+                    onTap: () => Navigator.pop(
+                      sheetContext,
+                      EpisodeAction.openInBrowser,
+                    ),
+                  ),
                 const SizedBox(height: 8),
               ],
             ),
@@ -324,6 +331,26 @@ List<DesktopMenuItem<EpisodeAction>> episodeDesktopMenuItems({
             destructive: true,
           ),
         ],
+        // A broken saved copy: fetch it again, look at it, or remove it
+        // (same delete and confirm as a finished file). Never Play offline.
+        EpisodeDownloadMenuState.broken => [
+          DesktopMenuItem(
+            label: appL10n.download,
+            icon: Icons.download_rounded,
+            value: EpisodeAction.download,
+          ),
+          DesktopMenuItem(
+            label: appL10n.showInFolder,
+            icon: Icons.folder_open_rounded,
+            value: EpisodeAction.showInFolder,
+          ),
+          DesktopMenuItem(
+            label: appL10n.deleteDownload,
+            icon: Icons.delete_outline_rounded,
+            value: EpisodeAction.deleteDownload,
+            destructive: true,
+          ),
+        ],
         EpisodeDownloadMenuState.unavailable =>
           const <DesktopMenuItem<EpisodeAction>>[],
       },
@@ -340,9 +367,7 @@ List<DesktopMenuItem<EpisodeAction>> episodeDesktopMenuItems({
     value: EpisodeAction.toggleWatched,
   ),
   DesktopMenuItem(
-    label: reading
-        ? appL10n.markThisAndAboveRead
-        : appL10n.markAllAboveWatched,
+    label: reading ? appL10n.markThisAndAboveRead : appL10n.markAllAboveWatched,
     icon: Icons.done_all_rounded,
     value: EpisodeAction.markAboveWatched,
   ),
@@ -498,66 +523,131 @@ Future<PlayerChoice?> showEpisodePlayerSheet(
 
 /// Pick one of an episode's resolved mirrors.
 ///
-/// Takes already-resolved sources rather than resolving itself: the caller
-/// shows its own progress while scraping, and a sheet that opens empty and
-/// fills in later is worse than one that opens with the answer.
+/// Opens with whatever is resolved already. [live] (optional) is a list that
+/// keeps growing while the sheet is open; rows are lazy and fixed-height so a
+/// long list and frequent additions stay cheap, and the scroll position
+/// survives each addition. [loadingMore] drives the thin progress line.
 Future<VideoSource?> showMirrorSheet(
   BuildContext context, {
   required String episodeLabel,
   required List<VideoSource> sources,
+  ValueListenable<List<VideoSource>>? live,
+  ValueListenable<bool>? loadingMore,
 }) {
-  final kinds = availableKinds(sources);
-  // One row per mirror, grouped by audio kind and sorted by quality.
-  List<Widget> mirrorRows(
-    BuildContext sheetContext, {
-    bool desktop = false,
-  }) => [
-    for (final k in kinds)
-      for (final s in sortByQuality(sourcesForKind(sources, k)))
-        _PlayerRow(
-          icon: Icons.play_arrow_rounded,
-          // Same shape the player's own Sources sheet uses: the provider's
-          // mirror name when it has one, otherwise the audio kind — and never
-          // a stray "UNKNOWN •" for sources that don't declare sub/dub.
-          label: s.label?.trim().isNotEmpty == true
-              ? s.label!.trim()
-              : '${k != AudioKind.unknown ? '${k.name.toUpperCase()} • ' : ''}'
-                    '${s.quality ?? s.container.name.toUpperCase()}',
-          subtitle: s.label?.trim().isNotEmpty == true ? s.quality : null,
-          onTap: () => Navigator.pop(sheetContext, s),
-          onLongPress: () => copyPlaybackLink(sheetContext, s.url),
-          // Mouse: right-click copies too (Windows panel only).
-          onSecondaryTap: desktop
-              ? () => copyPlaybackLink(sheetContext, s.url)
-              : null,
-        ),
-  ];
   // Windows: the right-docked graphite panel (title row + close, Esc and
-  // click-outside close) instead of a phone drag-handle sheet.
+  // click-outside close) instead of a phone drag-handle sheet. It follows
+  // [live] the same way, so late mirrors still fill in.
   if (desktopPanelsEnabled) {
+    final listenables = <Listenable>[?live, ?loadingMore];
     return _showEpisodeDesktopPanel<VideoSource>(
       context,
       dialogKey: const ValueKey('mirror-desktop-panel'),
       title: 'Play mirror',
       subtitle: episodeLabel,
-      rows: (panelContext) => mirrorRows(panelContext, desktop: true),
+      refresh: listenables.isEmpty ? null : Listenable.merge(listenables),
+      rows: (panelContext) => [
+        if (loadingMore?.value == true)
+          LinearProgressIndicator(
+            minHeight: 2,
+            color: AppColors.accent,
+            backgroundColor: DesktopPanelColors.edge,
+          ),
+        ..._desktopMirrorRows(panelContext, live?.value ?? sources),
+      ],
     );
   }
   return showModalBottomSheet<VideoSource>(
     context: context,
     backgroundColor: _frostedSheets ? Colors.transparent : AppColors.surface,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
     isScrollControlled: true,
     builder: (sheetContext) => _sheetSurface(
-      SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.75,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
+      _MirrorSheet(
+        episodeLabel: episodeLabel,
+        initial: sources,
+        live: live,
+        loadingMore: loadingMore,
+      ),
+    ),
+  );
+}
+
+/// Windows mirror panel rows: one per mirror, grouped by audio kind and
+/// sorted by quality, labelled like the phone sheet. Long-press or
+/// right-click copies the playback link.
+List<Widget> _desktopMirrorRows(
+  BuildContext panelContext,
+  List<VideoSource> sources,
+) => [
+  for (final k in availableKinds(sources))
+    for (final s in sortByQuality(sourcesForKind(sources, k)))
+      _PlayerRow(
+        icon: Icons.play_arrow_rounded,
+        // Same shape the player's own Sources sheet uses: the provider's
+        // mirror name when it has one, otherwise the audio kind — and never
+        // a stray "UNKNOWN •" for sources that don't declare sub/dub.
+        label: s.label?.trim().isNotEmpty == true
+            ? s.label!.trim()
+            : '${k != AudioKind.unknown ? '${k.name.toUpperCase()} • ' : ''}'
+                  '${s.quality ?? s.container.name.toUpperCase()}',
+        subtitle: s.label?.trim().isNotEmpty == true ? s.quality : null,
+        onTap: () => Navigator.pop(panelContext, s),
+        onLongPress: () => copyPlaybackLink(panelContext, s.url),
+        onSecondaryTap: () => copyPlaybackLink(panelContext, s.url),
+      ),
+];
+
+class _MirrorSheet extends StatefulWidget {
+  const _MirrorSheet({
+    required this.episodeLabel,
+    required this.initial,
+    this.live,
+    this.loadingMore,
+  });
+
+  final String episodeLabel;
+  final List<VideoSource> initial;
+  final ValueListenable<List<VideoSource>>? live;
+  final ValueListenable<bool>? loadingMore;
+
+  @override
+  State<_MirrorSheet> createState() => _MirrorSheetState();
+}
+
+class _MirrorSheetState extends State<_MirrorSheet> {
+  // Sorted rows are rebuilt only when the list changes, not on every repaint.
+  List<VideoSource>? _forList;
+  List<({AudioKind kind, VideoSource source})> _rows = const [];
+
+  List<({AudioKind kind, VideoSource source})> _rowsFor(
+    List<VideoSource> list,
+  ) {
+    if (!identical(list, _forList)) {
+      _forList = list;
+      _rows = [
+        for (final k in availableKinds(list))
+          for (final s in sortByQuality(sourcesForKind(list, k)))
+            (kind: k, source: s),
+      ];
+    }
+    return _rows;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.75,
+        ),
+        child: ValueListenableBuilder<List<VideoSource>>(
+          valueListenable:
+              widget.live ?? ValueNotifier<List<VideoSource>>(widget.initial),
+          builder: (context, list, _) {
+            final rows = _rowsFor(list);
+            return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 const SizedBox(height: 10),
@@ -581,7 +671,7 @@ Future<VideoSource?> showMirrorSheet(
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: Text(
-                      episodeLabel,
+                      widget.episodeLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppText.caption.copyWith(
@@ -590,15 +680,55 @@ Future<VideoSource?> showMirrorSheet(
                     ),
                   ),
                 ),
-                ...mirrorRows(sheetContext),
-                const SizedBox(height: 8),
+                // Fixed 2px slot: the line comes and goes without moving the
+                // list below it.
+                SizedBox(
+                  height: 2,
+                  child: widget.loadingMore == null
+                      ? null
+                      : ValueListenableBuilder<bool>(
+                          valueListenable: widget.loadingMore!,
+                          builder: (_, on, _) => on
+                              ? LinearProgressIndicator(
+                                  minHeight: 2,
+                                  color: AppColors.accent,
+                                  backgroundColor: AppColors.hairline,
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                ),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(bottom: 8),
+                    itemCount: rows.length,
+                    itemBuilder: (context, i) {
+                      final k = rows[i].kind;
+                      final s = rows[i].source;
+                      final hasLabel = s.label?.trim().isNotEmpty == true;
+                      return _PlayerRow(
+                        icon: Icons.play_arrow_rounded,
+                        // Same shape the player's own Sources sheet uses: the
+                        // provider's mirror name when it has one, otherwise
+                        // the audio kind — never a stray "UNKNOWN •".
+                        label: hasLabel
+                            ? s.label!.trim()
+                            : '${k != AudioKind.unknown ? '${k.name.toUpperCase()} • ' : ''}'
+                                  '${s.quality ?? s.container.name.toUpperCase()}',
+                        subtitle: hasLabel ? s.quality : null,
+                        onTap: () => Navigator.pop(context, s),
+                        onLongPress: () => copyPlaybackLink(context, s.url),
+                      );
+                    },
+                  ),
+                ),
               ],
-            ),
-          ),
+            );
+          },
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _PlayerRow extends StatelessWidget {
@@ -654,8 +784,8 @@ class _PlayerRow extends StatelessWidget {
 }
 
 /// Windows target. Uses the target platform, not the host OS, so phone tests
-/// on a Windows host keep the plain phone sheet. (Windows itself now takes
-/// the docked panels below; only TV mode would still reach a sheet there.)
+/// on a Windows host keep the plain phone sheet. (Windows itself takes the
+/// docked panels and context menu; only TV mode would still reach a sheet.)
 bool get _frostedSheets => defaultTargetPlatform == TargetPlatform.windows;
 
 /// Applies the desktop translucent sheet surface without altering mobile sheets.
@@ -664,13 +794,16 @@ Widget _sheetSurface(Widget child) =>
 
 /// Windows: an episode menu opens as the right-docked graphite panel (title
 /// row + close button, Esc and click-outside close) instead of a phone
-/// drag-handle sheet. [rows] receives the panel's context for popping.
+/// drag-handle sheet. [rows] receives the panel's context for popping. When
+/// [refresh] is given, the rows are rebuilt each time it notifies (a mirror
+/// list that keeps filling in while the panel is open).
 Future<T?> _showEpisodeDesktopPanel<T>(
   BuildContext context, {
   required Key dialogKey,
   required String title,
   String? subtitle,
   required List<Widget> Function(BuildContext panelContext) rows,
+  Listenable? refresh,
 }) => showDesktopDockedPanel<T>(
   context,
   dialogKey: dialogKey,
@@ -681,11 +814,20 @@ Future<T?> _showEpisodeDesktopPanel<T>(
       DesktopPanelTitleBar(title: title, subtitle: subtitle),
       Divider(height: 1, color: DesktopPanelColors.edge),
       Flexible(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          children: rows(panelContext),
-        ),
+        child: refresh == null
+            ? ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                children: rows(panelContext),
+              )
+            : ListenableBuilder(
+                listenable: refresh,
+                builder: (_, _) => ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  children: rows(panelContext),
+                ),
+              ),
       ),
     ],
   ),

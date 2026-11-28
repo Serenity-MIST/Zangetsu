@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/models/media_item.dart';
@@ -51,6 +52,8 @@ void main() {
   late SourceMatcher matcher;
   late _Sources sources;
   setUp(() async {
+    // Video identity matching is Windows-only; phone and TV keep upstream.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     dir = await Directory.systemTemp.createTemp('video-match-');
     Hive.init(dir.path);
     store = await MatchStore.open();
@@ -63,8 +66,17 @@ void main() {
     );
   });
   tearDown(() async {
+    debugDefaultTargetPlatformOverride = null;
     await Hive.close();
     await dir.delete(recursive: true);
+  });
+  test('phone/TV keep every search result, as upstream does', () async {
+    debugDefaultTargetPlatformOverride = null;
+    // Upstream takes the first acceptable hit; the movie comes first here.
+    expect(
+      (await matcher.matchOn(tv, 'cs:test', title: 'The Mentalist'))?.showUrl,
+      movie,
+    );
   });
   test('TV matching excludes same-name movies', () async {
     expect(

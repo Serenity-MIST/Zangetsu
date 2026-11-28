@@ -557,12 +557,8 @@ class _CsScreenSourceRowState extends State<_CsScreenSourceRow> {
 Future<void> _uninstallCsPlugin(
   BuildContext context,
   CsPluginMeta plugin,
-  String repoUrl, {
-  // Runs once the user confirmed and the row is still mounted, just before
-  // the uninstall starts. The catalog row uses it to show its spinner only
-  // after confirmation, as it did before (not while the dialog is open).
-  VoidCallback? onConfirmed,
-}) async {
+  String repoUrl,
+) async {
   final messenger = ScaffoldMessenger.of(context);
   final l10n = context.l10n;
   final ok = await AppDialog.confirm(
@@ -573,7 +569,6 @@ Future<void> _uninstallCsPlugin(
     destructive: true,
   );
   if (ok != true || !context.mounted) return;
-  onConfirmed?.call();
   final successMessage = l10n.uninstalledName(plugin.name);
   try {
     await sl<CloudStreamManager>().uninstallPlugin(plugin, repoUrl: repoUrl);
@@ -1058,15 +1053,9 @@ class _CsScreenPluginRowState extends State<_CsScreenPluginRow> {
   }
 
   Future<void> _uninstall() async {
-    // Spinner only after the user confirms (phone behaviour from HEAD); a
-    // cancelled dialog or a row removed meanwhile leaves the row untouched.
+    setState(() => _busy = true);
     try {
-      await _uninstallCsPlugin(
-        context,
-        widget.plugin,
-        widget.repoUrl,
-        onConfirmed: () => setState(() => _busy = true),
-      );
+      await _uninstallCsPlugin(context, widget.plugin, widget.repoUrl);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

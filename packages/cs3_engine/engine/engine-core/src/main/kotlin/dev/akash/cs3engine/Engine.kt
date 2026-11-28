@@ -27,6 +27,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -59,6 +61,9 @@ import java.util.concurrent.TimeoutException
  * loadLinks's answer: links, subtitles, completed, error, and fullScreen: true when it ended with a full-screen window of
  * its extension, one that showed during it and still shows or went within [QUIET_END_MS] (a game: the app ends a Play
  * with no links quietly; a check the extension went on from doesn't count).
+ * loadLinks also takes tag? (any text the app picks): the call then sends link, subtitle and linksDone events carrying
+ * that tag while it runs (below), so the app can start playing on the first link. The answer is the same either way.
+ * cancelLinks{tag} stops that call; it then answers with the links found so far. hello's answer has linkEvents: true.
  * load's answer: the title (name, url, type, plot, posterUrl, backgroundPosterUrl, year, tags, duration), its score
  * (out of 10; none under 0.1), contentRating, logoUrl, posterHeaders, comingSoon, actors, trailers, recommendations
  * and syncIds (mal, anilist, kitsu, simkl, imdb, tmdb); a show's showStatus, nextAiring (unixTime in seconds) and
@@ -67,6 +72,10 @@ import java.util.concurrent.TimeoutException
  * Events go out unprompted, through [HostHooks.event], as they happen:
  *
  *     {"event": "repositoryAdded", "url": ..., "name": ..., "iconUrl": ..., "plugin": <the adding extension's path>}
+ *     {"event": "link", "tag": ..., "link": {...}}   a tagged loadLinks found a link (the same map its answer lists),
+ *         in the order the answer keeps them. {"event": "subtitle", "tag": ..., "subtitle": {...}} likewise a subtitle
+ *         (repeats included; the answer drops repeated addresses). {"event": "linksDone", "tag": ..., "completed",
+ *         "error", "count"} says no more come; it is sent just before the answer.
  *     {"event": "webRequest", "rid": ..., "op": ..., "url": ..., ...}   an extension needs the app's browser:
  *         op "solve" (failed?: {name: value}, the clearance the request met the check with, which has lapsed):
  *             a bot check to clear. webReply{rid, cookies, userAgent, earned?} (earned: the browser got it in this
@@ -136,6 +145,22 @@ class Engine(
     private val loadLock = Mutex()
     private val plugins = ConcurrentHashMap<String, LoadedPlugin>()
     private val providers = ConcurrentHashMap<String, MainAPI>()
+
+    /** Tagged links calls still running, by tag, so cancelLinks can stop one. */
+    private val linkCalls = ConcurrentHashMap<String, RunningLinks>()
+
+    /** One running tagged links call; [stopped] says the app stopped it (so its end is not an error). */
+    private class RunningLinks(val call: Deferred<*>) {
+        @Volatile
+        var stopped = false
+    }
+
+    /**
+     * Tags the app asked to stop before their links call got going (requests run side by side, so a cancelLinks can
+     * overtake its loadLinks while that one is still finding its provider). Kept with the time asked, so the call
+     * stops as soon as it starts; old entries (a tag whose call had already ended) are dropped after a while.
+     */
+    private val earlyCancels = ConcurrentHashMap<String, Long>()
 
     // Plugin code runs here, apart from the caller, so a call can give up on a plugin that blocks
     // its thread: a timeout only interrupts code that suspends.
@@ -234,10 +259,15 @@ class Engine(
         "loadLinks" -> timed {
             val api = provider(params)
             val plugin = pluginFile(api)
+            // The optional tag turns on the live link events (see the class comment); without one the call
+            // behaves exactly as it always did.
+            val tag = params.optText("tag")
             ui.call(plugin) {
-                ui.personCall(plugin) { loadLinks(api, params.text("data"), params.long("timeoutMs", 30_000), plugin) }
+                ui.personCall(plugin) { loadLinks(api, params.text("data"), params.long("timeoutMs", 30_000), plugin, tag) }
             }
         }
+        // Stops the tagged links call early: it then answers with the links it found so far.
+        "cancelLinks" -> cancelLinks(params.text("tag"))
         "setRepositories" -> setRepositories(params.path("repositories"))
         "setLanguage" -> setLanguage(params.text("language"))
         "setClearances" -> setClearances(params.path("sites"), params.path("moves"))
@@ -283,6 +313,9 @@ class Engine(
         "uptimeMs" to elapsedMs(startedAt),
         "plugins" to plugins.size,
         "providers" to providers.size,
+        // Tells the app this engine sends link, subtitle and linksDone events for a tagged loadLinks, and knows
+        // cancelLinks. An app that sees no such flag (an older engine) waits for the full answer instead.
+        "linkEvents" to true,
     )
 
     private fun provider(params: JsonNode): MainAPI {
@@ -453,24 +486,66 @@ class Engine(
      * app (Phase 7c's §4): the window was the call, a game. One the extension went on from, a check before its links,
      * leaves "No streams found" to say so.
      */
-    private suspend fun loadLinks(api: MainAPI, data: String, timeoutMs: Long, plugin: File?): Map<String, Any?> {
+    private suspend fun loadLinks(api: MainAPI, data: String, timeoutMs: Long, plugin: File?, tag: String? = null): Map<String, Any?> {
         val since = ui.now()
         val links = Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
         val subtitles = Collections.synchronizedList(mutableListOf<Map<String, Any?>>())
+        // Whether this call still sends live events. It is changed and read only while holding the links list's lock,
+        // so a late callback (from plugin code still running after the answer) never sends an event after linksDone,
+        // and the events go out in the same order the links are kept in.
+        var live = tag != null
         val call = pluginScope.async {
-            api.loadLinks(data, false, { subtitles += Mappers.subtitle(it) }, { links += Mappers.link(it) })
+            api.loadLinks(
+                data,
+                false,
+                { found ->
+                    val subtitle = Mappers.subtitle(found)
+                    synchronized(links) {
+                        subtitles += subtitle
+                        if (live) emit("subtitle", mapOf("tag" to tag, "subtitle" to subtitle))
+                    }
+                },
+                { found ->
+                    val link = Mappers.link(found)
+                    synchronized(links) {
+                        links += link
+                        if (live) emit("link", mapOf("tag" to tag, "link" to link))
+                    }
+                },
+            )
         }
+        // Says once that no more links come (linksDone), and stops the live events.
+        fun endEvents(completed: Boolean, error: String?) = synchronized(links) {
+            if (live) {
+                live = false
+                emit("linksDone", mapOf("tag" to tag, "completed" to completed, "error" to error, "count" to links.size))
+            }
+        }
+        // A tagged call can be stopped from the app (cancelLinks); remember it while it runs.
+        val running = tag?.let { RunningLinks(call).also { linkCalls[tag] = it } }
+        // The app may have asked to stop this tag before it was remembered just now: stop it at once then.
+        if (tag != null && earlyCancels.remove(tag) != null) cancelLinks(tag)
         var failure: Throwable? = null
         val finished = try {
             BrokerClock.shared.await(call, timeoutMs, standStill = standStill(plugin)).also { finished -> if (finished) call.await() }
         } catch (e: CancellationException) {
-            throw e
+            // Stopped by the app: answer with what was found, as a call that ran out of time does. Any other
+            // cancellation (the engine shutting down, or this request itself being cancelled, even when the app had
+            // also asked to stop it) still ends the call as before.
+            if (running?.stopped != true || !currentCoroutineContext().isActive) {
+                endEvents(completed = false, error = null)
+                throw e
+            }
+            false
         } catch (t: Throwable) {
             failure = t
             false
         } finally {
             call.cancel()
+            if (tag != null) linkCalls.remove(tag, running)
         }
+        // The app learns the links have ended before it gets the answer, which carries the same links.
+        endEvents(completed = finished, error = failure?.let { Json.rootCause(it).message ?: it.toString() })
         val found = synchronized(links) { links.toList() }
         if (failure != null && found.isEmpty()) throw failure
         val answer = mutableMapOf<String, Any?>(
@@ -481,6 +556,31 @@ class Engine(
         )
         if (plugin != null && ui.fullScreenEndedWith(plugin, since, quietEndMs)) answer["fullScreen"] = true
         return answer
+    }
+
+    /**
+     * Stops the running links call tagged [tag]: it answers at once with the links it found so far (completed false).
+     * True when such a call was running; false for an unknown or finished tag, which is not an error. An unknown tag
+     * is remembered for a while, in case its loadLinks has not got going yet (see [earlyCancels]).
+     */
+    private fun cancelLinks(tag: String): Boolean {
+        val running = linkCalls[tag]
+        if (running == null) {
+            val now = System.currentTimeMillis()
+            // Forget old requests first, so tags whose call had already ended do not pile up.
+            earlyCancels.entries.removeIf { now - it.value > EARLY_CANCEL_KEEP_MS }
+            earlyCancels[tag] = now
+            // The call may have been remembered between the look above and now; it would then have missed this
+            // request, so stop it here. Whoever takes the entry out stops the call (doing it twice does no harm).
+            val late = linkCalls[tag] ?: return false
+            if (earlyCancels.remove(tag) == null) return true
+            late.stopped = true
+            late.call.cancel()
+            return true
+        }
+        running.stopped = true
+        running.call.cancel()
+        return true
     }
 
     /**
@@ -514,6 +614,9 @@ class Engine(
         private const val CALL_TIMEOUT_MS = 60_000L
         private const val MAIN_PAGE_TIMEOUT_MS = 30_000L
         private const val LOAD_TIMEOUT_MS = 120_000L
+
+        /** How long a cancelLinks for a tag with no running call is kept, waiting for that call to start. */
+        private const val EARLY_CANCEL_KEEP_MS = 120_000L
 
         /** See [quietEndMs]. */
         const val QUIET_END_MS = 2_000L

@@ -26,16 +26,21 @@ import 'package:watch_app/features/backup/backup_screen.dart';
 class _FakeBackupService implements BackupService {
   Set<BackupBundle>? restored;
 
+  /// The Appearance choice passed by the last staged restore.
+  bool? includeAppearance;
+
   @override
   Future<void> authorize() async {}
 
   @override
-  Future<RestoreReport> restore(
+  Future<RestoreReport> restoreStaged(
     Map<String, dynamic> payload,
     Set<BackupBundle> bundles, {
     String? password,
+    required bool includeAppearance,
   }) async {
     restored = {...bundles};
+    this.includeAppearance = includeAppearance;
     await Hive.box('playback_prefs').put('speed', 2.0);
     await Hive.box('playback_prefs').put('added', true);
     return RestoreReport(restored: bundles, failures: const []);
@@ -192,12 +197,23 @@ void main() {
     expect(find.text('3 list items'), findsOneWidget);
     expect(find.text('Not in this backup'), findsOneWidget);
     expect(find.textContaining('settings will be replaced'), findsOneWidget);
+    // No device field: a phone/TV backup, so Appearance starts unticked.
+    expect(find.textContaining('Made on a phone or TV'), findsOneWidget);
+    expect(
+      tester
+          .widget<Checkbox>(
+            find.byKey(const ValueKey('restore-preview-appearance')),
+          )
+          .value,
+      isFalse,
+    );
 
     // Leave the library out; only settings are restored.
     await tester.tap(find.byKey(const ValueKey('restore-preview-library')));
     await tester.pump();
     await tapIo(tester, find.byKey(const ValueKey('restore-preview-confirm')));
     expect(service.restored, {BackupBundle.settings});
+    expect(service.includeAppearance, isFalse);
 
     // The safety copy was written next to the automatic backups.
     final safety = folder.listSync().where(

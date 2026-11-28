@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:zangetsu_source_bridge/zangetsu_source_bridge.dart';
 
@@ -220,9 +221,12 @@ SourceBuckets categorizedSources() {
     );
     if (p.providerType == ProviderType.anime) {
       anime.add(csRow);
-    }
-    // A mixed CloudStream provider belongs in both streaming groups.
-    if (p.supportsMovies) {
+      // Windows only: a mixed anime CloudStream provider also lists under
+      // movies. Phone and TV keep the single upstream group.
+      if (defaultTargetPlatform == TargetPlatform.windows && p.supportsMovies) {
+        movies.add(csRow);
+      }
+    } else {
       movies.add(csRow);
     }
   }
@@ -1350,19 +1354,24 @@ class _SourcePickerSheetState extends State<_SourcePickerSheet> {
                     onChanged: (q) => setState(() => _query = q),
                   ),
                 ),
-              TabBar(
-                isScrollable: true,
-                tabAlignment: TabAlignment.start,
-                padding: const EdgeInsetsDirectional.only(start: 16),
-                labelPadding: const EdgeInsetsDirectional.only(end: 24),
-                labelColor: AppColors.accent,
-                unselectedLabelColor: AppColors.textSecondary,
-                indicatorColor: AppColors.accent,
-                indicatorSize: TabBarIndicatorSize.label,
-                dividerColor: AppColors.hairline,
-                labelStyle: AppText.body.copyWith(fontWeight: FontWeight.w600),
-                tabs: [for (final t in tabs) Tab(text: t.title)],
-              ),
+              if (desktop)
+                SourcePickerDesktopTabs(tabs: [for (final t in tabs) t.title])
+              else
+                TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  padding: const EdgeInsetsDirectional.only(start: 16),
+                  labelPadding: const EdgeInsetsDirectional.only(end: 24),
+                  labelColor: AppColors.accent,
+                  unselectedLabelColor: AppColors.textSecondary,
+                  indicatorColor: AppColors.accent,
+                  indicatorSize: TabBarIndicatorSize.label,
+                  dividerColor: AppColors.hairline,
+                  labelStyle: AppText.body.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                  tabs: [for (final t in tabs) Tab(text: t.title)],
+                ),
               if (widget.onAutoResolve != null) ...[
                 _autoResolveRow(),
                 // A hairline, not a caption: "OR PICK ONE" cost a whole line
@@ -1408,6 +1417,62 @@ class _SourcePickerSheetState extends State<_SourcePickerSheet> {
       ),
     );
   }
+}
+
+/// The Select source sheet's ecosystem tabs (All / CloudStream / Aniyomi /
+/// ...) inside the Windows side panel.
+///
+/// The phone tab bar draws Material's square hover / focus overlay behind a
+/// tab, which looked like a grey block in the panel. Here the selected tab
+/// sits on a rounded accent pill, hover and focus get the same rounded
+/// shape in a fainter tint, and there is no splash. It drives the
+/// surrounding [DefaultTabController] like the phone bar does.
+class SourcePickerDesktopTabs extends StatelessWidget {
+  const SourcePickerDesktopTabs({super.key, required this.tabs});
+
+  /// Tab titles, in [DefaultTabController] order.
+  final List<String> tabs;
+
+  /// Fully rounded: the pill indicator and the hover overlay share it.
+  static final BorderRadius pillRadius = BorderRadius.circular(999);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+    child: TabBar(
+      key: const ValueKey('source-picker-desktop-tabs'),
+      isScrollable: true,
+      tabAlignment: TabAlignment.start,
+      padding: EdgeInsets.zero,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 14),
+      labelColor: AppColors.accent,
+      unselectedLabelColor: AppColors.textSecondary,
+      labelStyle: AppText.body.copyWith(fontWeight: FontWeight.w600),
+      unselectedLabelStyle: AppText.body.copyWith(fontWeight: FontWeight.w500),
+      indicatorSize: TabBarIndicatorSize.tab,
+      indicator: BoxDecoration(
+        color: AppColors.accent.withValues(alpha: 0.16),
+        borderRadius: pillRadius,
+      ),
+      dividerColor: Colors.transparent,
+      dividerHeight: 0,
+      splashFactory: NoSplash.splashFactory,
+      splashBorderRadius: pillRadius,
+      overlayColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.pressed)) {
+          return AppColors.accent.withValues(alpha: 0.12);
+        }
+        if (states.contains(WidgetState.focused)) {
+          return AppColors.accent.withValues(alpha: 0.10);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return AppColors.textPrimary.withValues(alpha: 0.06);
+        }
+        return Colors.transparent;
+      }),
+      tabs: [for (final t in tabs) Tab(height: 34, text: t)],
+    ),
+  );
 }
 
 /// Compact search field for the picker sheet (self-contained so `core/ui` does

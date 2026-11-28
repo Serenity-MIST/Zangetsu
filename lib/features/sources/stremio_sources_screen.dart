@@ -456,193 +456,213 @@ class _StremioSourcesScreenState extends State<StremioSourcesScreen> {
                   style: AppText.caption,
                 ),
               for (final installation in installations)
-                // Windows: hover highlight + right-click actions (src-13 B).
-                DesktopSourceRow(
+                // The gap below each card lives outside the hover wrapper, so
+                // the Windows hover highlight covers only the card itself
+                // (same spacing as before on every platform).
+                Padding(
                   // Keyed like the card so a reorder moves the whole row
                   // (TV keeps focus on the moved addon).
                   key: ValueKey('stremio-addon-row:${installation.id}'),
-                  items: () => _addonMenu(installation, all),
-                  child: Card(
-                    key: _isTv
-                        ? ValueKey('tv-stremio-addon:${installation.id}')
-                        : null,
-                    margin: const EdgeInsets.only(bottom: 12),
-                    color: AppColors.surface,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(28),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: AppColors.bg.withValues(alpha: .25),
-                                  borderRadius: BorderRadius.circular(18),
-                                ),
-                                child: StremioAddonIcon(
-                                  url: installation.logo,
-                                  size: 44,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      installation.name,
-                                      style: AppText.title,
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      'Version ${installation.version}',
-                                      style: AppText.caption,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Switch(
-                                value: installation.enabled,
-                                activeThumbColor: AppColors.accent,
-                                onChanged: _busy
-                                    ? null
-                                    : (enabled) => _run(
-                                        () => _manager.setEnabled(
-                                          installation.id,
-                                          enabled,
-                                        ),
-                                        enabled
-                                            ? 'Addon enabled'
-                                            : 'Addon disabled',
-                                      ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            alignment: WrapAlignment.end,
-                            children: [
-                              IconButton(
-                                tooltip: 'Move up',
-                                icon: const Icon(Icons.arrow_upward_rounded),
-                                onPressed:
-                                    _busy || all.first.id == installation.id
-                                    ? null
-                                    : () => _run(
-                                        () =>
-                                            _manager.move(installation.id, -1),
-                                        'Addon moved',
-                                      ),
-                              ),
-                              IconButton(
-                                tooltip: 'Move down',
-                                icon: const Icon(Icons.arrow_downward_rounded),
-                                onPressed:
-                                    _busy || all.last.id == installation.id
-                                    ? null
-                                    : () => _run(
-                                        () => _manager.move(installation.id, 1),
-                                        'Addon moved',
-                                      ),
-                              ),
-                              if (installation.configurable)
-                                IconButton(
-                                  tooltip: 'Configure addon',
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _openConfiguration(installation),
-                                  icon: const Icon(Icons.settings_outlined),
-                                ),
-                              IconButton(
-                                tooltip: 'Update URL',
-                                onPressed: _busy
-                                    ? null
-                                    : () => _configure(installation),
-                                icon: const Icon(Icons.edit_outlined),
-                              ),
-                              IconButton(
-                                tooltip: 'Remove',
-                                onPressed: _busy
-                                    ? null
-                                    : () => _remove(installation),
-                                icon: const Icon(Icons.delete_outline),
-                              ),
-                            ],
-                          ),
-                          const Divider(height: 28),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              _badge(
-                                installation.enabled ? 'Active' : 'Disabled',
-                              ),
-                              _badge(
-                                '${installation.resources.length} resources',
-                              ),
-                              _badge(
-                                '${installation.catalogs.length} catalogues',
-                              ),
-                              if (installation.configurable)
-                                _badge('Configurable'),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            _capabilities(installation),
-                            style: AppText.caption,
-                          ),
-                          if (installation.description?.isNotEmpty == true) ...[
-                            const SizedBox(height: 8),
-                            Text(
-                              installation.description!,
-                              style: AppText.caption,
-                            ),
-                          ],
-                          if (installation.catalogs.any(
-                            (c) => !c.extras.any((e) => e.isRequired),
-                          ))
-                            ExpansionTile(
-                              tilePadding: EdgeInsets.zero,
-                              title: const Text('Home rows'),
-                              subtitle: const Text(
-                                'Hide rows while keeping metadata available',
-                              ),
+                  padding: const EdgeInsets.only(bottom: 12),
+                  // Windows: hover highlight + right-click actions (src-13 B).
+                  child: DesktopSourceRow(
+                    items: () => _addonMenu(installation, all),
+                    // Same radius as the card below, so the hover outline
+                    // follows the card's rounded shape exactly.
+                    cardRadius: BorderRadius.circular(28),
+                    child: Card(
+                      key: _isTv
+                          ? ValueKey('tv-stremio-addon:${installation.id}')
+                          : null,
+                      margin: EdgeInsets.zero,
+                      color: AppColors.surface,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(28),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
                               children: [
-                                for (final catalog in installation.catalogs)
-                                  if (!catalog.extras.any((e) => e.isRequired))
-                                    SwitchListTile(
-                                      title: Text(
-                                        '${catalog.name} · ${catalog.type == 'series' ? 'Series' : 'Movies'}',
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.bg.withValues(alpha: .25),
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                  child: StremioAddonIcon(
+                                    url: installation.logo,
+                                    size: 44,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        installation.name,
+                                        style: AppText.title,
                                       ),
-                                      value: installation.isCatalogVisible(
-                                        catalog.type,
-                                        catalog.id,
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'Version ${installation.version}',
+                                        style: AppText.caption,
                                       ),
-                                      onChanged: _busy
-                                          ? null
-                                          : (visible) => _run(
-                                              () => _manager.setCatalogVisible(
-                                                installation.id,
-                                                catalog.type,
-                                                catalog.id,
-                                                visible,
-                                              ),
-                                              visible
-                                                  ? 'Home row shown'
-                                                  : 'Home row hidden',
-                                            ),
-                                    ),
+                                    ],
+                                  ),
+                                ),
+                                Switch(
+                                  value: installation.enabled,
+                                  activeThumbColor: AppColors.accent,
+                                  onChanged: _busy
+                                      ? null
+                                      : (enabled) => _run(
+                                          () => _manager.setEnabled(
+                                            installation.id,
+                                            enabled,
+                                          ),
+                                          enabled
+                                              ? 'Addon enabled'
+                                              : 'Addon disabled',
+                                        ),
+                                ),
                               ],
                             ),
-                          const SizedBox(height: 8),
-                        ],
+                            const SizedBox(height: 12),
+                            Wrap(
+                              alignment: WrapAlignment.end,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Move up',
+                                  icon: const Icon(Icons.arrow_upward_rounded),
+                                  onPressed:
+                                      _busy || all.first.id == installation.id
+                                      ? null
+                                      : () => _run(
+                                          () => _manager.move(
+                                            installation.id,
+                                            -1,
+                                          ),
+                                          'Addon moved',
+                                        ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Move down',
+                                  icon: const Icon(
+                                    Icons.arrow_downward_rounded,
+                                  ),
+                                  onPressed:
+                                      _busy || all.last.id == installation.id
+                                      ? null
+                                      : () => _run(
+                                          () =>
+                                              _manager.move(installation.id, 1),
+                                          'Addon moved',
+                                        ),
+                                ),
+                                if (installation.configurable)
+                                  IconButton(
+                                    tooltip: 'Configure addon',
+                                    onPressed: _busy
+                                        ? null
+                                        : () =>
+                                              _openConfiguration(installation),
+                                    icon: const Icon(Icons.settings_outlined),
+                                  ),
+                                IconButton(
+                                  tooltip: 'Update URL',
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _configure(installation),
+                                  icon: const Icon(Icons.edit_outlined),
+                                ),
+                                IconButton(
+                                  tooltip: 'Remove',
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _remove(installation),
+                                  icon: const Icon(Icons.delete_outline),
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 28),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                _badge(
+                                  installation.enabled ? 'Active' : 'Disabled',
+                                ),
+                                _badge(
+                                  '${installation.resources.length} resources',
+                                ),
+                                _badge(
+                                  '${installation.catalogs.length} catalogues',
+                                ),
+                                if (installation.configurable)
+                                  _badge('Configurable'),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _capabilities(installation),
+                              style: AppText.caption,
+                            ),
+                            if (installation.description?.isNotEmpty ==
+                                true) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                installation.description!,
+                                style: AppText.caption,
+                              ),
+                            ],
+                            if (installation.catalogs.any(
+                              (c) => !c.extras.any((e) => e.isRequired),
+                            ))
+                              ExpansionTile(
+                                tilePadding: EdgeInsets.zero,
+                                title: const Text('Home rows'),
+                                subtitle: const Text(
+                                  'Hide rows while keeping metadata available',
+                                ),
+                                children: [
+                                  for (final catalog in installation.catalogs)
+                                    if (!catalog.extras.any(
+                                      (e) => e.isRequired,
+                                    ))
+                                      SwitchListTile(
+                                        title: Text(
+                                          '${catalog.name} · ${catalog.type == 'series' ? 'Series' : 'Movies'}',
+                                        ),
+                                        value: installation.isCatalogVisible(
+                                          catalog.type,
+                                          catalog.id,
+                                        ),
+                                        onChanged: _busy
+                                            ? null
+                                            : (visible) => _run(
+                                                () =>
+                                                    _manager.setCatalogVisible(
+                                                      installation.id,
+                                                      catalog.type,
+                                                      catalog.id,
+                                                      visible,
+                                                    ),
+                                                visible
+                                                    ? 'Home row shown'
+                                                    : 'Home row hidden',
+                                              ),
+                                      ),
+                                ],
+                              ),
+                            const SizedBox(height: 8),
+                          ],
+                        ),
                       ),
                     ),
                   ),

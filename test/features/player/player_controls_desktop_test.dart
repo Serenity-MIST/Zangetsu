@@ -452,6 +452,9 @@ void main() {
               builder: (context) => TextButton(
                 onPressed: () => debugShowPlayerMorePanel(
                   context,
+                  // The player always passes its mini player action on
+                  // Windows; without one the row is left out.
+                  onPip: () {},
                   // Like the real decoder menu: a list body in a docked
                   // panel.
                   onDecoder: () => showDesktopPlayerPanel<void>(

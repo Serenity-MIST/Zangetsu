@@ -18,8 +18,6 @@ String _sourceName(AppLocalizations l10n, VideoSource s, int index) {
 // Server/mirror picker (CloudStream-style) — resolves the episode's sources
 // and lists them so the user downloads a specific, real link. Returns the
 // chosen VideoSource via pop. HLS sources are shown disabled (phase 2).
-// Merge note: the shared EpisodeDownloadSourceSheet (downloads/) replaces
-// the old in-file picker; it adds the sub/dub switch and returns the episode.
 typedef _SingleDownloadChoice = SingleEpisodeDownloadChoice;
 typedef _SourcePickerSheet = EpisodeDownloadSourceSheet;
 

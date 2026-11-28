@@ -10,6 +10,7 @@ import '../../core/ui/app_dialog.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import '../../core/ui/settings_widgets.dart';
 import '../../l10n/l10n.dart';
+import 'desktop_settings_workspace.dart';
 
 /// Section title for each shortcut scope (Settings page and help overlay).
 /// Uses appL10n (no context needed); it follows the app language.
@@ -43,7 +44,10 @@ class KeyboardShortcutsScreen extends StatelessWidget {
     // provide the desktop scope so it always renders the graphite design.
     if (defaultTargetPlatform == TargetPlatform.windows &&
         !DesktopSettingsScope.contains(context)) {
-      return const DesktopSettingsScope(child: _KeyboardShortcutsPage());
+      return const DesktopSettingsScope(
+        standalone: true,
+        child: _KeyboardShortcutsPage(),
+      );
     }
     return const _KeyboardShortcutsPage();
   }
@@ -74,7 +78,7 @@ class _KeyboardShortcutsPageState extends State<_KeyboardShortcutsPage> {
     final l10n = context.l10n;
     final hay =
         '${desktopShortcutLabel(l10n, s)} ${desktopShortcutDescription(l10n, s) ?? ''} '
-        '${s.label} ${s.description ?? ''} '
+                '${s.label} ${s.description ?? ''} '
                 '${DesktopShortcuts.describeAll(s.id)} '
                 '${keyboardShortcutScopeLabel(s.scope)}'
             .toLowerCase();
@@ -118,48 +122,52 @@ class _KeyboardShortcutsPageState extends State<_KeyboardShortcutsPage> {
           ),
         ],
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
-          child: ListenableBuilder(
-            listenable: DesktopShortcuts.changes,
-            builder: (context, _) {
-              final specs = DesktopShortcuts.all.where(_matches).toList();
-              return ListView(
-                padding: const EdgeInsets.only(top: 12, bottom: 28),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 22),
-                    child: _SearchField(
-                      controller: _search,
-                      onChanged: (v) =>
-                          setState(() => _query = v.trim().toLowerCase()),
+      // Laid out like the other settings pages (Reader, Playback): a plain
+      // list from the left edge whose cards cap themselves at the shared
+      // settings width, instead of a narrow centred column.
+      body: ListenableBuilder(
+        listenable: DesktopShortcuts.changes,
+        builder: (context, _) {
+          final specs = DesktopShortcuts.all.where(_matches).toList();
+          return ListView(
+            padding: DesktopSettingsScope.listPadding(
+              context,
+              top: 16,
+              bottom: 28,
+            ),
+            children: [
+              // Same left edge and width as the cards.
+              DesktopSettingsColumn(
+                child: _SearchField(
+                  controller: _search,
+                  onChanged: (v) =>
+                      setState(() => _query = v.trim().toLowerCase()),
+                ),
+              ),
+              if (specs.isEmpty)
+                DesktopSettingsColumn(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 32),
+                    child: Text(
+                      context.l10n.noShortcutsMatch,
+                      textAlign: TextAlign.center,
+                      style: AppText.caption,
                     ),
                   ),
-                  if (specs.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Text(
-                        context.l10n.noShortcutsMatch,
-                        textAlign: TextAlign.center,
-                        style: AppText.caption,
-                      ),
-                    ),
-                  for (final scope in DesktopShortcutScope.values)
-                    if (specs.any((s) => s.scope == scope)) ...[
-                      SettingsSectionLabel(keyboardShortcutScopeLabel(scope)),
-                      SettingsCard(
-                        children: [
-                          for (final s in specs.where((s) => s.scope == scope))
-                            _ShortcutRow(spec: s),
-                        ],
-                      ),
+                ),
+              for (final scope in DesktopShortcutScope.values)
+                if (specs.any((s) => s.scope == scope)) ...[
+                  SettingsSectionLabel(keyboardShortcutScopeLabel(scope)),
+                  SettingsCard(
+                    children: [
+                      for (final s in specs.where((s) => s.scope == scope))
+                        _ShortcutRow(spec: s),
                     ],
+                  ),
                 ],
-              );
-            },
-          ),
-        ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -272,6 +280,8 @@ class KeyboardShortcutKeys extends StatelessWidget {
     return Wrap(
       spacing: 4,
       runSpacing: 4,
+      // Keys that need a second line still end at the row's right edge.
+      alignment: WrapAlignment.end,
       children: [for (final l in labels) KeyCap(label: l)],
     );
   }
@@ -455,7 +465,9 @@ class _CaptureDialogState extends State<_CaptureDialog> {
               ),
               const SizedBox(height: 10),
               Text(
-                context.l10n.currentShortcut(DesktopShortcuts.describeAll(widget.spec.id)),
+                context.l10n.currentShortcut(
+                  DesktopShortcuts.describeAll(widget.spec.id),
+                ),
                 style: AppText.caption.copyWith(color: AppColors.textTertiary),
               ),
               if (conflict != null) ...[
@@ -473,7 +485,10 @@ class _CaptureDialogState extends State<_CaptureDialog> {
                       child: Text(
                         // Names the other action so the user knows what
                         // they would be shadowing.
-                        context.l10n.shortcutAlreadyUsedBy(desktopShortcutLabel(context.l10n, conflict), keyboardShortcutScopeLabel(conflict.scope)),
+                        context.l10n.shortcutAlreadyUsedBy(
+                          desktopShortcutLabel(context.l10n, conflict),
+                          keyboardShortcutScopeLabel(conflict.scope),
+                        ),
                         key: const ValueKey('shortcut-conflict'),
                         style: AppText.caption.copyWith(
                           color: const Color(0xFFF0B232),
@@ -578,9 +593,8 @@ Future<void> showKeyboardShortcutsHelp(
                       child: Text(context.l10n.customise),
                     ),
                     IconButton(
-                      tooltip: MaterialLocalizations.of(
-                        dialogContext,
-                      ).closeButtonTooltip,
+                      tooltip: MaterialLocalizations.of(dialogContext)
+                          .closeButtonTooltip,
                       onPressed: () => Navigator.of(dialogContext).pop(),
                       icon: const Icon(Icons.close_rounded),
                       color: AppColors.textSecondary,

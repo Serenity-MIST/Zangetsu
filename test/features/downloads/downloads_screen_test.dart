@@ -42,7 +42,7 @@ class _Manager extends ChangeNotifier implements DownloadManager {
   @override
   Future<void> pruneMissing() async {}
 
-  // The screen recovers app-owned files before pruning on open.
+  // On Windows the screen recovers app-owned files before pruning on open.
   @override
   Future<void> recoverLocalFiles() async {}
 

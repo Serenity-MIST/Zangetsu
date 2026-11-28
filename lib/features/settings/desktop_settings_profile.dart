@@ -4,6 +4,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import 'desktop_settings_motion.dart';
+import 'desktop_settings_workspace.dart';
 
 /// Desktop profile destination; live account/profile state is supplied by its
 /// owner, so presentation cannot modify or duplicate account persistence.
@@ -47,57 +48,60 @@ class DesktopSettingsProfile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-    child: DesktopSettingsMotion(
-      child: Semantics(
-        button: true,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            // set-9: accent-tinted card that follows Pure black / Background.
-            gradient: LinearGradient(colors: _gradient),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: _edge),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(20),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onOpen,
-              hoverColor: AppColors.accent.withValues(alpha: 0.06),
-              focusColor: AppColors.accent.withValues(alpha: 0.12),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 14,
-                ),
-                child: Row(
-                  children: [
-                    ExcludeSemantics(child: avatar),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            style: AppText.body.copyWith(
-                              color: AppColors.textPrimary,
-                              fontWeight: FontWeight.w600,
+    padding: const EdgeInsets.only(bottom: 10),
+    // Same left edge and width as the panels under it.
+    child: DesktopSettingsColumn(
+      child: DesktopSettingsMotion(
+        child: Semantics(
+          button: true,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              // set-9: accent-tinted card that follows Pure black / Background.
+              gradient: LinearGradient(colors: _gradient),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: _edge),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onOpen,
+                hoverColor: AppColors.accent.withValues(alpha: 0.06),
+                focusColor: AppColors.accent.withValues(alpha: 0.12),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      ExcludeSemantics(child: avatar),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: AppText.body.copyWith(
+                                color: AppColors.textPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            subtitle,
-                            style: AppText.caption.copyWith(
-                              color: AppColors.textSecondary,
-                              height: 1.4,
+                            const SizedBox(height: 4),
+                            Text(
+                              subtitle,
+                              style: AppText.caption.copyWith(
+                                color: AppColors.textSecondary,
+                                height: 1.4,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

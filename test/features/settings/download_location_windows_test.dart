@@ -72,14 +72,24 @@ void main() {
       expect(find.text(fallback), findsOneWidget);
       expect(find.text('Default folder'), findsOneWidget);
       // Already at the default: no dead Reset row, no phone-only rows.
-      expect(find.byKey(const ValueKey('download-location-reset')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('download-location-reset')),
+        findsNothing,
+      );
       expect(find.text('Keep downloads private'), findsNothing);
       expect(find.text('Available drives'), findsNothing);
-      // Rows stay readable on wide windows.
-      expect(
-        tester.getSize(find.byType(GraphiteSettingsPanel).first).width,
-        lessThanOrEqualTo(960),
+      // Opened outside Settings: the shared settings column, centred in
+      // the window.
+      final card = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(GraphiteSettingsPanel).first,
+              matching: find.byType(DecoratedBox),
+            )
+            .first,
       );
+      expect(card.width, kDesktopSettingsContentMaxWidth);
+      expect(card.left, (size.width - kDesktopSettingsContentMaxWidth) / 2);
       expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
     });
@@ -125,7 +135,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(prefs.locationUri, chosen);
     expect(find.text(chosen), findsWidgets);
-    expect(find.byKey(const ValueKey('download-location-reset')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('download-location-reset')),
+      findsOneWidget,
+    );
 
     final blocker = File('${dir.path}\\blocker')..writeAsStringSync('x');
     DownloadPrefs.debugPickDirectory = () async => '${blocker.path}\\sub';
@@ -147,7 +160,8 @@ void main() {
     if (!Platform.isWindows) return;
     final folder = Directory('${dir.path}\\Existing')..createSync();
     await tester.runAsync(
-      () => GetIt.instance<DownloadPrefs>().setLocation(folder.path, folder.path),
+      () =>
+          GetIt.instance<DownloadPrefs>().setLocation(folder.path, folder.path),
     );
     String? opened;
     bool? selected;

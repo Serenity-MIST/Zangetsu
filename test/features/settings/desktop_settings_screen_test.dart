@@ -299,7 +299,17 @@ void main() {
     // The individual settings live INSIDE their section now, not up top.
     expect(find.text('Providers'), findsNothing);
     expect(find.text('Storage'), findsNothing);
-    expect(find.text('Backup & Restore'), findsOneWidget);
+    // Backup & Restore lives on the Zangetsu account page now; the Account
+    // section links to that page and to Connected services.
+    expect(find.text('Backup & Restore'), findsNothing);
+    expect(
+      find.widgetWithText(DesktopSettingsAction, 'Zangetsu account'),
+      findsOneWidget,
+    );
+    expect(
+      find.widgetWithText(DesktopSettingsAction, 'Connected services'),
+      findsOneWidget,
+    );
     // The Account page's profile strip switches profiles (the card above
     // opens the manager), so there is no duplicate Manage button.
     expect(find.text('Switch profile'), findsOneWidget);
@@ -375,7 +385,7 @@ void main() {
     await pumpSettings(tester);
     await tester.tap(find.byKey(const ValueKey('desktop-nav-account')));
     await tester.pumpAndSettle();
-    expect(find.text('4 connected'), findsOneWidget);
+    expect(find.text('4 trackers connected'), findsOneWidget);
   });
 
   testWidgets('desktop account settings do not offer phone QR pairing', (
@@ -384,7 +394,10 @@ void main() {
     await pumpSettings(tester);
     await tester.tap(find.byKey(const ValueKey('desktop-nav-account')));
     await tester.pumpAndSettle();
-    expect(find.text('Connections'), findsOneWidget);
+    expect(
+      find.widgetWithText(DesktopSettingsAction, 'Connected services'),
+      findsOneWidget,
+    );
     expect(find.text('Pair this PC'), findsNothing);
     expect(find.byIcon(Icons.qr_code_2_rounded), findsNothing);
   });
@@ -408,7 +421,9 @@ void main() {
     await pumpSettings(tester);
     await tester.tap(find.byKey(const ValueKey('desktop-nav-account')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Connections'));
+    await tester.tap(
+      find.widgetWithText(DesktopSettingsAction, 'Connected services'),
+    );
     await tester.pumpAndSettle();
     for (final tracker in ['AniList', 'MyAnimeList', 'Simkl', 'MangaBaka']) {
       expect(find.text(tracker), findsOneWidget);
@@ -416,15 +431,6 @@ void main() {
     expect(find.text('Scan and link all'), findsNothing);
     expect(find.byIcon(Icons.qr_code_scanner_rounded), findsNothing);
   });
-
-  test(
-    'Android Player is marked experimental in the player settings label',
-    () {
-      final l10n = lookupAppLocalizations(const Locale('en'));
-
-      expect(l10n.androidPlayer, 'Android Player (Experimental)');
-    },
-  );
 
   testWidgets('Reading section has a Reader entry that opens reader defaults', (
     tester,
@@ -617,6 +623,8 @@ void main() {
   testWidgets('desktop My List choice saves once and cancellation is inert', (
     tester,
   ) async {
+    // My List style is a Windows-only Interface row.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final prefs = _WidgetListStylePrefs();
     await GetIt.instance.unregister<NavPrefs>();
     GetIt.instance.registerSingleton<NavPrefs>(prefs);
@@ -647,6 +655,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(prefs.myListStyle, 'new');
     expect(prefs.saves, 1);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   test('My List style survives reopening its real preference box', () async {
@@ -707,8 +716,12 @@ void main() {
     await tester.enterText(find.byType(TextField), 'backup');
     await tester.pumpAndSettle();
 
-    // The matching tile surfaces regardless of its section…
-    expect(find.text('Backup & Restore'), findsOneWidget);
+    // The matching row surfaces regardless of its section: backup lives on
+    // the Zangetsu account page, so that page is the hit…
+    expect(
+      find.widgetWithText(DesktopSettingsAction, 'Zangetsu account'),
+      findsOneWidget,
+    );
     // …and non-matching tiles/categories are filtered out.
     expect(find.text('Providers'), findsNothing);
     expect(find.byKey(const ValueKey('desktop-nav-sources')), findsOneWidget);

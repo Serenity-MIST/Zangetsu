@@ -269,7 +269,7 @@ class _PosterCardSettingsScreenState extends State<PosterCardSettingsScreen> {
                     ),
                     _switch(
                       Icons.title_rounded,
-                      'Title logo on cards',
+                      'Title artwork',
                       'Use the real logo when available; otherwise show text',
                       prefs.posterTitleStyle == PosterTitleStyle.artwork,
                       (enabled) => prefs.setPosterTitleStyle(

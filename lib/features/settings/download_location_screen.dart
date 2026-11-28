@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
@@ -13,6 +12,8 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/settings_widgets.dart';
+import '../../core/ui/settings_search_target.dart';
+import 'desktop_settings_workspace.dart' show DesktopSettingsColumn;
 
 /// A clear, human folder name derived from a SAF directory tree URI — the
 /// SAME uri downloads are written into — so the label can never misname the
@@ -57,7 +58,7 @@ class _DownloadLocationScreenState extends State<DownloadLocationScreen> {
   Future<void> _loadVolumes() async {
     // Only Android exposes its storage-volume API. Windows uses the native
     // directory picker and must not initialize download services to list it.
-    if (!Platform.isAndroid) return;
+    if (_isWindows) return;
     final v = await sl<DownloadManager>().listDownloadVolumes();
     if (mounted) setState(() => _volumes = v);
   }
@@ -69,9 +70,13 @@ class _DownloadLocationScreenState extends State<DownloadLocationScreen> {
   Widget build(BuildContext context) {
     // Windows reaches this page from the Downloads dock tab, Home and the
     // reader export too, all outside the settings workspace. Provide the
-    // desktop settings scope here so it always renders the graphite design.
+    // desktop settings scope here so it always renders the graphite design,
+    // with the column centred in the window since no sidebar stands beside it.
     if (_isWindows && !DesktopSettingsScope.contains(context)) {
-      return DesktopSettingsScope(child: Builder(builder: _page));
+      return DesktopSettingsScope(
+        standalone: true,
+        child: Builder(builder: _page),
+      );
     }
     return _page(context);
   }
@@ -86,10 +91,14 @@ class _DownloadLocationScreenState extends State<DownloadLocationScreen> {
     setState(() {});
     final error = prefs.lastFolderError;
     if (error != null) {
-      (messenger..hideCurrentSnackBar()).showSnackBar(SnackBar(content: Text(error)));
+      (messenger..hideCurrentSnackBar()).showSnackBar(
+        SnackBar(content: Text(error)),
+      );
     } else if (changed) {
       (messenger..hideCurrentSnackBar()).showSnackBar(
-        SnackBar(content: Text('New downloads will save to ${prefs.locationUri}')),
+        SnackBar(
+          content: Text('New downloads will save to ${prefs.locationUri}'),
+        ),
       );
     }
   }
@@ -102,7 +111,9 @@ class _DownloadLocationScreenState extends State<DownloadLocationScreen> {
     if (!mounted) return;
     setState(() {});
     (messenger..hideCurrentSnackBar()).showSnackBar(
-      SnackBar(content: Text('New downloads will save to ${prefs.locationUri}')),
+      SnackBar(
+        content: Text('New downloads will save to ${prefs.locationUri}'),
+      ),
     );
   }
 
@@ -122,77 +133,76 @@ class _DownloadLocationScreenState extends State<DownloadLocationScreen> {
     }
   }
 
-  /// Windows page body: the folder as a full path, open/choose/reset actions
-  /// and a width cap so rows stay readable on a 1920px window.
+  /// Windows page body: the folder as a full path and open/choose/reset
+  /// actions, laid out like the Reader page: a plain list from the left edge
+  /// whose cards cap themselves at the shared settings width.
   Widget _windowsPage(BuildContext context) {
     final prefs = sl<DownloadPrefs>();
     final current = prefs.locationUri;
-    final hasFolder = current != null && current.isNotEmpty && !isUriPath(current);
+    final hasFolder =
+        current != null && current.isNotEmpty && !isUriPath(current);
     final fallback = DownloadPrefs.windowsDefaultFolder;
     return Scaffold(
       backgroundColor: settingsPageBackground(context),
       appBar: settingsAppBar(context.l10n.downloadLocation),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 960),
-          child: ListView(
-            padding: const EdgeInsets.only(top: 4, bottom: 28),
+      body: ListView(
+        padding: DesktopSettingsScope.listPadding(context, top: 4, bottom: 28),
+        children: [
+          SettingsSectionLabel(context.l10n.currentLocation, first: true),
+          SettingsCard(
             children: [
-              SettingsSectionLabel(context.l10n.currentLocation, first: true),
-              SettingsCard(
-                children: [
-                  SettingsTile(
-                    key: const ValueKey('download-location-current'),
-                    icon: Icons.folder_rounded,
-                    title: hasFolder
-                        ? current
-                        : 'Choose a folder before your first download',
-                    subtitle: hasFolder && prefs.isDefaultLocation
-                        ? 'Default folder'
-                        : null,
-                  ),
-                  if (hasFolder)
-                    SettingsTile(
-                      key: const ValueKey('download-location-open'),
-                      icon: Icons.open_in_new_rounded,
-                      title: context.l10n.openInFileExplorer,
-                      onTap: () => _openWindowsFolder(current),
-                    ),
-                ],
+              SettingsTile(
+                key: const ValueKey('download-location-current'),
+                icon: Icons.folder_rounded,
+                title: hasFolder
+                    ? current
+                    : 'Choose a folder before your first download',
+                subtitle: hasFolder && prefs.isDefaultLocation
+                    ? 'Default folder'
+                    : null,
               ),
-              const SettingsSectionLabel('Change location'),
-              SettingsCard(
-                children: [
-                  SettingsTile(
-                    key: const ValueKey('download-location-choose'),
-                    icon: Icons.folder_open_outlined,
-                    title: context.l10n.chooseFolder,
-                    subtitle: 'Pick any folder or drive on this PC',
-                    onTap: _chooseWindowsFolder,
-                  ),
-                  // Hidden while the default is already in use: resetting
-                  // would change nothing.
-                  if (!prefs.isDefaultLocation && fallback != null)
-                    SettingsTile(
-                      key: const ValueKey('download-location-reset'),
-                      icon: Icons.restore_rounded,
-                      title: context.l10n.resetToDefault,
-                      subtitle: fallback,
-                      onTap: _resetWindowsFolder,
-                    ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-                child: Text(
-                  context.l10n.newDownloadsSaveHere,
-                  style: AppText.caption,
+              if (hasFolder)
+                SettingsTile(
+                  key: const ValueKey('download-location-open'),
+                  icon: Icons.open_in_new_rounded,
+                  title: context.l10n.openInFileExplorer,
+                  onTap: () => _openWindowsFolder(current),
                 ),
-              ),
             ],
           ),
-        ),
+          const SettingsSectionLabel('Change location'),
+          SettingsCard(
+            children: [
+              SettingsTile(
+                key: const ValueKey('download-location-choose'),
+                icon: Icons.folder_open_outlined,
+                title: context.l10n.chooseFolder,
+                subtitle: 'Pick any folder or drive on this PC',
+                onTap: _chooseWindowsFolder,
+              ),
+              // Hidden while the default is already in use: resetting
+              // would change nothing.
+              if (!prefs.isDefaultLocation && fallback != null)
+                SettingsTile(
+                  key: const ValueKey('download-location-reset'),
+                  icon: Icons.restore_rounded,
+                  title: context.l10n.resetToDefault,
+                  subtitle: fallback,
+                  onTap: _resetWindowsFolder,
+                ),
+            ],
+          ),
+          // Under the cards, starting where the section titles do.
+          DesktopSettingsColumn(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(2, 12, 2, 0),
+              child: Text(
+                context.l10n.newDownloadsSaveHere,
+                style: AppText.caption,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -204,7 +214,7 @@ class _DownloadLocationScreenState extends State<DownloadLocationScreen> {
     return Scaffold(
       backgroundColor: settingsPageBackground(context),
       appBar: settingsAppBar(context.l10n.downloadLocation),
-      body: ListView(
+      body: SettingsSearchList(
         padding: const EdgeInsets.only(top: 4, bottom: 28),
         children: [
           SettingsSectionLabel(context.l10n.currentLocation),

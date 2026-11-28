@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
 import 'package:json_annotation/json_annotation.dart';
 
 import 'media_detail.dart';
@@ -34,6 +35,12 @@ class MediaItem extends Equatable {
 
   @JsonKey(includeFromJson: false, includeToJson: false)
   final String? landscapePoster;
+
+  /// Short synopsis when the catalogue's list answer already carries one
+  /// (TMDB `overview`, AniList `description` on the Windows banner row).
+  /// A browse hint for the Home banner only: never saved, and null is normal.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  final String? description;
   final String url;
   final ProviderType type;
   final String sourceId;
@@ -133,6 +140,7 @@ class MediaItem extends Equatable {
     this.titleLogo,
     this.posterShape,
     this.landscapePoster,
+    this.description,
     required this.url,
     required this.type,
     required this.sourceId,
@@ -161,7 +169,10 @@ class MediaItem extends Equatable {
     String? id,
     String? url,
     ProviderType? type,
+    String? title,
     String? titleLogo,
+    String? posterShape,
+    String? landscapePoster,
     String? sourceId,
     int? subCount,
     int? dubCount,
@@ -173,14 +184,15 @@ class MediaItem extends Equatable {
     int? savedAtMs,
   }) => MediaItem(
     id: id ?? this.id,
-    title: title,
+    title: title ?? this.title,
     englishTitle: englishTitle,
     cover: cover,
     coverHeaders: coverHeaders,
     banner: banner,
     titleLogo: titleLogo ?? this.titleLogo,
-    posterShape: posterShape,
-    landscapePoster: landscapePoster,
+    posterShape: posterShape ?? this.posterShape,
+    landscapePoster: landscapePoster ?? this.landscapePoster,
+    description: description,
     url: url ?? this.url,
     type: type ?? this.type,
     sourceId: sourceId ?? this.sourceId,
@@ -217,6 +229,7 @@ class MediaItem extends Equatable {
     titleLogo,
     posterShape,
     landscapePoster,
+    description,
     url,
     type,
     sourceId,
@@ -359,11 +372,16 @@ MediaItem? bestTitleMatch(
       if (m.malId != null && m.malId == wantedMalId) return m;
     }
   }
-  // Prefer exact season/part identities before permissive alias matching.
-  for (final m in results) {
-    if (titleIdentityMatches(m, wanted) ||
-        (altTitle != null && titleIdentityMatches(m, altTitle)) ||
-        metadataAliases.any((alias) => titleIdentityMatches(m, alias))) return m;
+  // Windows: prefer exact season/part identities before permissive alias
+  // matching.
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    for (final m in results) {
+      if (titleIdentityMatches(m, wanted) ||
+          (altTitle != null && titleIdentityMatches(m, altTitle)) ||
+          metadataAliases.any((alias) => titleIdentityMatches(m, alias))) {
+        return m;
+      }
+    }
   }
   for (final m in results) {
     if (titleMatches(

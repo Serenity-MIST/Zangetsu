@@ -84,7 +84,10 @@ void main() {
           final card = tester.getSize(
             find.byKey(const ValueKey('desktop-home-resume-0')),
           );
-          expect(card.height, lessThan(card.width * .6));
+          // Continue watching stays a wide card, with a 16:9 art box (the
+          // shape of episode stills) above its two caption lines.
+          expect(card.height, lessThan(card.width * .8));
+          expect(card.height, greaterThan(card.width * 9 / 16));
           await tester.ensureVisible(find.text('Trending this week'));
           await tester.pumpAndSettle();
           final poster = tester.getSize(
@@ -93,7 +96,8 @@ void main() {
             ),
           );
           expect(poster.width, closeTo((1334 - 72) / 7, 1));
-          expect(poster.height / poster.width, inInclusiveRange(.9, 1.15));
+          // Poster shape: a 2:3 art box (1.5 x width) plus the caption.
+          expect(poster.height / poster.width, inInclusiveRange(1.5, 2));
           await tester.ensureVisible(find.text('Continue E7'));
           await tester.pumpAndSettle();
         }

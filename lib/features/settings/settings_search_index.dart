@@ -35,8 +35,8 @@ abstract final class LeafParent {
   static const storage = 'storage';
   static const downloads = 'downloads';
 
-  /// The Home rows editor. Its leaf used to name Theme & colour as its parent,
-  /// so the search hit opened the wrong page.
+  /// The Windows Home rows editor row. Only the Windows-only home rows leaf
+  /// points here; phone and TV reach Home rows through its own category row.
   static const homeRows = 'homeRows';
 
   /// The Download location page. Only Windows search points leaves here (via
@@ -44,11 +44,11 @@ abstract final class LeafParent {
   /// exist on Windows, or those leaves are left out of results.
   static const downloadLocation = 'downloadLocation';
 
-  /// Windows-only 'Window & system' page (set-7). Leaves reach it through
+  /// Windows-only 'Window & system' page. Leaves reach it through
   /// [SettingsLeaf.windowsParentId]; phone never shows them.
   static const windowSystem = 'windowSystem';
 
-  /// Windows-only Keyboard shortcuts page (set-8).
+  /// Windows-only Keyboard shortcuts page.
   static const keyboardShortcuts = 'keyboardShortcuts';
 }
 
@@ -74,17 +74,24 @@ bool _windowsOnly() => _onWindows();
 /// folder is known (the page hides the row while it is null).
 bool _appDataRowVisible() => _onWindows() && DesktopStorage.root != null;
 
-/// set-3: true when every word of [query] appears somewhere in [text], in any
-/// order ('intro skip' finds 'Skip intro'). [query] is already lower-cased.
-/// With [allWords] false the whole query must appear as one piece, which is
-/// how phone search has always matched.
+/// Spaces and hyphens, folded to one space before matching so "auto play"
+/// finds "Auto-play".
+final _spacing = RegExp(r'[\s-]+');
+
+/// True when [query] matches [text]. [query] is already lower-cased.
+///
+/// By default the whole query must appear as one piece, after spaces and
+/// hyphens are folded on both sides (how phone and TV search match). With
+/// [allWords] (Windows) every word of [query] must appear somewhere in
+/// [text], in any order ('intro skip' finds 'Skip intro').
 bool settingsQueryMatches(String text, String query, {bool allWords = false}) {
-  final haystack = text.toLowerCase();
-  if (!allWords) return haystack.contains(query);
-  final words = query.split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+  final haystack = text.toLowerCase().replaceAll(_spacing, ' ');
+  if (!allWords) return haystack.contains(query.replaceAll(_spacing, ' '));
+  final words = query.split(_spacing).where((w) => w.isNotEmpty);
   return words.every(haystack.contains);
 }
 
+/// One setting row rendered inside a settings sub-page, as search sees it.
 class SettingsLeaf {
   const SettingsLeaf(
     this._parentId,
@@ -96,9 +103,9 @@ class SettingsLeaf {
     this.visible,
   });
 
-  /// set-2: optional stable id of the row this leaf names. Windows search
-  /// passes it (with the title) to the page, which scrolls that row into view,
-  /// flashes it and focuses it. Needed only when the row's label differs from
+  /// Optional stable id of the row this leaf names. Windows search passes it
+  /// (with the title) to the page, which scrolls that row into view, flashes
+  /// it and focuses it. Needed only when the row's label differs from
   /// [title]; rows are otherwise found by their title.
   final String? id;
 
@@ -106,8 +113,7 @@ class SettingsLeaf {
 
   /// Which category row opens the page holding this setting. On Windows a
   /// [windowsParentId] wins, for rows that live on a different page there.
-  String get parentId =>
-      (_onWindows() ? windowsParentId : null) ?? _parentId;
+  String get parentId => (_onWindows() ? windowsParentId : null) ?? _parentId;
 
   /// Category row that opens the page holding this row on Windows, when it
   /// differs from the phone one. Null means the same page everywhere.
@@ -138,7 +144,9 @@ class SettingsLeaf {
   /// [allWords]: match each word of [q] anywhere, in any order (Windows).
   bool matches(String q, AppLocalizations l10n, {bool allWords = false}) =>
       settingsQueryMatches(
-        '${title(l10n)} $keywords ${_onWindows() ? windowsKeywords : ''}',
+        _onWindows() && windowsKeywords.isNotEmpty
+            ? '${title(l10n)} $keywords $windowsKeywords'
+            : '${title(l10n)} $keywords',
         q,
         allWords: allWords,
       );
@@ -146,25 +154,6 @@ class SettingsLeaf {
 
 /// Every setting reachable one level below the category rows.
 final settingsLeaves = <SettingsLeaf>[
-  // Keep newly merged sub-pages discoverable through the shared search entry.
-  SettingsLeaf(
-    LeafParent.playback,
-    (l) => l.tvDecoderMode,
-    keywords: 'decoder hardware software priority',
-    visible: _hiddenOnWindows,
-  ),
-  SettingsLeaf(
-    LeafParent.reader,
-    (l) => l.mangaTranslationSettings,
-    keywords: 'translate ocr language manga pages',
-    visible: _hiddenOnWindows,
-  ),
-  SettingsLeaf(
-    LeafParent.reader,
-    (l) => l.mangaTranslationAppearance,
-    keywords: 'translation font text overlay appearance',
-    visible: _hiddenOnWindows,
-  ),
   // Playback → PlaybackSettingsScreen
   SettingsLeaf(
     LeafParent.playback,
@@ -175,8 +164,6 @@ final settingsLeaves = <SettingsLeaf>[
     LeafParent.playback,
     (l) => l.defaultAudio,
     keywords: 'sub dub language',
-    // No row has this name; Windows search offers only the real
-    // "Default audio (anime sub/dub)" row below.
     visible: _hiddenOnWindows,
   ),
   SettingsLeaf(
@@ -255,7 +242,7 @@ final settingsLeaves = <SettingsLeaf>[
     (l) => l.autoTrack,
     keywords: 'scrobble anilist mal simkl',
   ),
-  // R5: auto Paused/Dropped rows. Hard-coded English titles matching the
+  // Auto Paused/Dropped rows. Hard-coded English titles matching the
   // Windows-only rows in settings_playback.dart; indexed for Windows only.
   SettingsLeaf(
     LeafParent.playback,
@@ -281,8 +268,7 @@ final settingsLeaves = <SettingsLeaf>[
     (l) => l.closeConfirmation,
     keywords: 'exit confirm',
   ),
-  // Playback behaviour row with a hard-coded (untranslated) title. Indexed
-  // for Windows only so phone search results stay unchanged.
+  // Windows-only Playback behaviour row.
   SettingsLeaf(
     LeafParent.playback,
     (l) => l.playDownloadedCopyIfFails,
@@ -297,7 +283,7 @@ final settingsLeaves = <SettingsLeaf>[
   SettingsLeaf(
     LeafParent.playback,
     (l) => l.autoSkipFillerEpisodes,
-    keywords: 'filler jikan',
+    keywords: 'filler tenrai',
   ),
   SettingsLeaf(
     LeafParent.playback,
@@ -358,6 +344,12 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.playback,
+    (l) => l.inAppMiniPlayer,
+    keywords: 'minimize dock pinch resize',
+    visible: _hiddenOnWindows,
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
     (l) => l.autoPictureInPicture,
     keywords: 'pip floating window',
     visible: _hiddenOnWindows,
@@ -372,23 +364,11 @@ final settingsLeaves = <SettingsLeaf>[
     (l) => l.showQualityLabel,
     keywords: 'resolution badge 1080p',
   ),
-  // Phone orientation row (upstream title and keywords, unchanged).
   SettingsLeaf(
     LeafParent.playback,
     (l) => l.orientationLock,
     keywords: 'rotate portrait landscape default player',
     visible: _hiddenOnWindows,
-  ),
-  // The same stored setting as Windows shows it: "Player opens in" (watch
-  // page or full window). Separate leaf so Windows search carries no
-  // rotate/portrait/landscape words and phone keywords stay as they were.
-  SettingsLeaf(
-    LeafParent.playback,
-    (l) => l.playerOpensIn,
-    keywords:
-        'player opens in full window watch page theater fullscreen '
-        'default player orientation',
-    visible: _windowsOnly,
   ),
   SettingsLeaf(
     LeafParent.playback,
@@ -465,11 +445,26 @@ final settingsLeaves = <SettingsLeaf>[
     keywords: 'subs language translate',
   ),
 
-  // Android/TV-only rows (Playback hides them on Windows). The duplicate
-  // TV decoder leaf merged from upstream is dropped; the one above stays.
+  SettingsLeaf(
+    LeafParent.playback,
+    (l) => l.tvDecoderMode,
+    visible: _hiddenOnWindows,
+  ),
   SettingsLeaf(
     LeafParent.playback,
     (l) => l.autoPlayerFallback,
+    visible: _hiddenOnWindows,
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
+    (l) => l.portraitVideoEdgeToEdge,
+    keywords: 'portrait video full width mini player',
+    visible: _hiddenOnWindows,
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
+    (l) => l.ambientPlayer,
+    keywords: 'glow portrait',
     visible: _hiddenOnWindows,
   ),
   SettingsLeaf(
@@ -585,14 +580,19 @@ final settingsLeaves = <SettingsLeaf>[
   ),
 
   SettingsLeaf(LeafParent.reader, (l) => l.showPageNumber),
+  SettingsLeaf(
+    LeafParent.reader,
+    (l) => l.mangaTranslationSettings,
+    visible: _hiddenOnWindows,
+  ),
+  SettingsLeaf(
+    LeafParent.reader,
+    (l) => l.mangaTranslationAppearance,
+    visible: _hiddenOnWindows,
+  ),
 
   // Interface → AppearanceScreen
-  // Custom colour is a real nested control; retain its route in settings search.
-  SettingsLeaf(
-    LeafParent.appearance,
-    (l) => l.customColour,
-    keywords: 'accent color colour wheel palette',
-  ),
+  SettingsLeaf(LeafParent.appearance, (l) => l.customColour),
   SettingsLeaf(
     LeafParent.appearance,
     (l) => l.materialYou,
@@ -606,12 +606,11 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.appearance,
-    (l) => l.adaptiveColour,
+    (_) => 'Adaptive colour',
     keywords: 'poster background tint color theme',
   ),
-  // Theme & colour rows with hard-coded English titles, indexed for Windows
-  // only (phone search results stay unchanged). Titles match the Windows
-  // page, which names the logo row "Title logo on Detail".
+  // Theme & colour rows only the Windows page renders, indexed for Windows
+  // only so phone search results stay unchanged.
   SettingsLeaf(
     LeafParent.appearance,
     (l) => l.appBackgroundColour,
@@ -646,13 +645,14 @@ final settingsLeaves = <SettingsLeaf>[
     (l) => l.animationStyle,
     keywords: 'transition motion',
   ),
-  // Home rows has its own page; it is not part of Theme & colour.
+  // Windows: Home rows is its own row in the Settings sidebar.
   SettingsLeaf(
     LeafParent.homeRows,
     (l) => l.homeRows,
     keywords:
         'home screen rows reorder hide customize arrangement sections '
         'discover tracker continue watching',
+    visible: _windowsOnly,
   ),
 
   // Advanced → PrivacySettingsScreen
@@ -677,9 +677,6 @@ final settingsLeaves = <SettingsLeaf>[
     (l) => l.adultCatalogue,
     keywords: 'adult 18+ nsfw anilist mal tmdb catalogue hentai',
   ),
-  // The next three are the confirm dialogs' titles ("…?"), not rows. Windows
-  // search leaves them out: each would repeat a row above under a name the
-  // Privacy page does not show.
   SettingsLeaf(
     LeafParent.privacy,
     (l) => l.enableAdultCatalogue,
@@ -710,7 +707,7 @@ final settingsLeaves = <SettingsLeaf>[
     (l) => l.clearProviderCache,
     keywords: 'free space js sources',
   ),
-  // Windows-only Storage row (hard-coded title on the page).
+  // Windows-only Storage row.
   SettingsLeaf(
     LeafParent.storage,
     (l) => l.openAppDataFolder,
@@ -718,8 +715,7 @@ final settingsLeaves = <SettingsLeaf>[
     visible: _appDataRowVisible,
   ),
 
-  // Downloads → DownloadLocationScreen. Phone reaches it through Downloads;
-  // Windows opens the Download location page itself.
+  // Downloads → DownloadLocationScreen
   SettingsLeaf(
     LeafParent.downloads,
     (l) => l.chooseFolder,
@@ -734,7 +730,7 @@ final settingsLeaves = <SettingsLeaf>[
     windowsKeywords: 'download location default folder',
     windowsParentId: LeafParent.downloadLocation,
   ),
-  // Windows-only Download location row (hard-coded title on the page).
+  // Windows-only Download location row.
   SettingsLeaf(
     LeafParent.downloads,
     (l) => l.openInFileExplorer,
@@ -767,8 +763,9 @@ final settingsLeaves = <SettingsLeaf>[
     keywords: 'cache storage clear size disk',
     visible: _windowsOnly,
   ),
-  // Windows-only 'Window & system' page (set-7). The phone parent is never
-  // used (the leaves are hidden off Windows) but must name a real category.
+  // Windows-only 'Window & system' and Keyboard shortcuts pages. The phone
+  // parent is never used (the leaves are hidden off Windows) but must name a
+  // real category.
   ..._windowSystemLeaves,
 ];
 
@@ -786,8 +783,8 @@ SettingsLeaf _windowsLeaf(
   visible: _windowsOnly,
 );
 
-// Rows rendered by window_system_settings_screen.dart and
-// keyboard_shortcuts_screen.dart (same translation keys as those pages).
+/// Rows rendered by window_system_settings_screen.dart and
+/// keyboard_shortcuts_screen.dart (same translation keys as those pages).
 final _windowSystemLeaves = <SettingsLeaf>[
   _windowsLeaf(
     LeafParent.windowSystem,

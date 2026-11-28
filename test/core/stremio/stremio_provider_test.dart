@@ -7,6 +7,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:watch_app/core/models/provider_info.dart';
+import 'package:watch_app/core/models/home_section.dart';
 import 'package:watch_app/core/models/media_item.dart';
 import 'package:watch_app/core/stremio/stremio_manager.dart';
 import 'package:watch_app/core/stremio/stremio_provider.dart';
@@ -81,6 +82,44 @@ const _movieMeta = {
   },
 };
 
+/// A live TV channel: no videos array by design (a channel IS the stream,
+/// played via stream/tv/{id}), no defaultVideoId.
+const _channelMeta = {
+  'meta': {
+    'id': 'tt9000001',
+    'type': 'tv',
+    'name': 'Example Live',
+    'poster': 'https://img.example/live.jpg',
+  },
+};
+
+/// A series the addon knows but hasn't released: no videos YET.
+const _scheduledMeta = {
+  'meta': {
+    'id': 'tt9999999',
+    'type': 'series',
+    'name': 'Coming Eventually',
+    'behaviorHints': {'hasScheduledVideos': true},
+  },
+};
+
+Map<String, Object?> _tvManifest() => {
+  ..._manifest,
+  'id': 'org.test.tv',
+  'types': ['tv'],
+  'catalogs': [
+    {
+      'type': 'tv',
+      'id': 'channels',
+      'name': 'Channels',
+      'extra': [
+        {'name': 'search'},
+        {'name': 'skip'},
+      ],
+    },
+  ],
+};
+
 const _streams = {
   'streams': [
     {
@@ -119,6 +158,8 @@ class _Server {
   final requests = <Uri>[];
   final failMetadataHosts = <String>{};
   final failCatalogHosts = <String>{};
+  final holdCatalogHosts = <String, Completer<void>>{};
+  final holdMetadataHosts = <String, Completer<void>>{};
 
   Future<http.Response> handle(http.Request request) async {
     requests.add(request.url);
@@ -168,11 +209,15 @@ class _Server {
           ],
         });
       }
+      if (request.url.host == 'tv.example') return _json(_tvManifest());
       return _json(
         request.url.host == 'unique.example'
             ? {..._manifest, 'id': 'org.unique.catalogue'}
             : _manifest,
       );
+    }
+    if (path.contains('/meta/')) {
+      await holdMetadataHosts[request.url.host]?.future;
     }
     if (path.contains('/meta/') &&
         (request.url.host == 'catalog.example' ||
@@ -180,6 +225,7 @@ class _Server {
       return http.Response('', 404);
     }
     if (path.contains('/catalog/')) {
+      await holdCatalogHosts[request.url.host]?.future;
       if (failCatalogHosts.contains(request.url.host)) {
         return http.Response('', 503);
       }
@@ -204,14 +250,31 @@ class _Server {
         ],
       });
     }
+    if (path.contains('tt9999999')) return _json(_scheduledMeta);
     if (path.contains('/meta/series/')) return _json(_seriesMeta);
     if (path.contains('/meta/movie/')) return _json(_movieMeta);
+    if (path.contains('/meta/tv/')) return _json(_channelMeta);
     if (path.contains('/stream/')) return _json(_streams);
     return _json({'metas': []});
   }
 
   http.Response _json(Object body) =>
       http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
+}
+
+class _BrokenMetadataManager extends StremioManager {
+  _BrokenMetadataManager({required super.client, required super.secrets});
+  String? brokenId;
+
+  @override
+  Future<StremioMeta?> meta(
+    String id, {
+    required String type,
+    required String itemId,
+  }) async {
+    if (id == brokenId) throw StateError('invalid metadata');
+    return super.meta(id, type: type, itemId: itemId);
+  }
 }
 
 void main() {
@@ -250,6 +313,177 @@ void main() {
     final installation = await manager.install('https://addon.example/addon');
     return (manager, StremioProvider(manager), installation);
   }
+
+  test(
+    'ready rows are published before a slow catalogue in stable order',
+    () async {
+      final gate = Completer<void>();
+      final server = _Server()..holdCatalogHosts['slow.example'] = gate;
+      final manager = makeManager(server);
+      await manager.install('https://slow.example');
+      final ready = await manager.install('https://ready.example');
+      final snapshots = <List<HomeSection>>[];
+      var completed = false;
+      final loading = StremioProvider(manager)
+          .getHome(onSections: snapshots.add)
+          .then((rows) {
+            completed = true;
+            return rows;
+          });
+      try {
+        for (var i = 0; i < 20; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(completed, isFalse);
+        expect(snapshots, isNotEmpty);
+        expect(
+          jsonDecode(snapshots.first.single.more!.categoryId!)['i'],
+          ready.id,
+        );
+        expect(() => snapshots.first.clear(), throwsUnsupportedError);
+      } finally {
+        gate.complete();
+      }
+      final rows = (await loading)!;
+      expect(rows.map((row) => row.title), [
+        'Top Movies',
+        'Shows',
+        'Top Movies',
+        'Shows',
+      ]);
+      expect(snapshots.first, hasLength(1));
+      expect(
+        snapshots.last.map((row) => row.more!.categoryId),
+        rows.map((row) => row.more!.categoryId),
+      );
+    },
+  );
+
+  test('one slow catalogue does not hold back later ready jobs', () async {
+    final gate = Completer<void>();
+    final server = _Server()..holdCatalogHosts['slow.example'] = gate;
+    final manager = makeManager(server);
+    for (final host in ['slow', 'second', 'third']) {
+      await manager.install('https://$host.example');
+    }
+    final loading = StremioProvider(manager).getHome();
+    try {
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(
+        server.requests.any(
+          (u) => u.host == 'third.example' && u.path.contains('/catalog/'),
+        ),
+        isTrue,
+      );
+    } finally {
+      gate.complete();
+      await loading;
+    }
+  });
+
+  test(
+    'an unused metadata fallback failure cannot escape the request',
+    () async {
+      final server = _Server();
+      final manager = _BrokenMetadataManager(
+        client: StremioClient(httpClient: MockClient(server.handle)),
+        secrets: secrets,
+      );
+      final origin = await manager.install('https://origin.example');
+      manager.brokenId = (await manager.install('https://broken.example')).id;
+      final detail = await StremioProvider(manager).getDetail(
+        StremioRef(
+          installationId: origin.id,
+          type: 'series',
+          itemId: 'tt0944947',
+        ).encode(),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(detail.title, 'Game of Thrones');
+    },
+  );
+
+  test('an unexpected preferred metadata error still propagates', () async {
+    final server = _Server();
+    final manager = _BrokenMetadataManager(
+      client: StremioClient(httpClient: MockClient(server.handle)),
+      secrets: secrets,
+    );
+    final origin = await manager.install('https://origin.example');
+    await manager.install('https://fallback.example');
+    manager.brokenId = origin.id;
+    await expectLater(
+      StremioProvider(manager).getDetail(
+        StremioRef(
+          installationId: origin.id,
+          type: 'series',
+          itemId: 'tt0944947',
+        ).encode(),
+      ),
+      throwsStateError,
+    );
+  });
+
+  test(
+    'Home reports failed catalogue handles separately from ready rows',
+    () async {
+      final server = _Server()..failCatalogHosts.add('broken.example');
+      final manager = makeManager(server);
+      final broken = await manager.install('https://broken.example');
+      final good = await manager.install('https://good.example');
+      final failed = <String>[];
+      final rows = (await StremioProvider(
+        manager,
+      ).getHome(onFailure: failed.add))!;
+      expect(failed, hasLength(2));
+      expect(failed.map((id) => jsonDecode(id)['i']), everyElement(broken.id));
+      expect(
+        rows.map((row) => jsonDecode(row.more!.categoryId!)['i']),
+        everyElement(good.id),
+      );
+    },
+  );
+
+  test(
+    'metadata fallbacks start early but origin priority still wins',
+    () async {
+      final gate = Completer<void>();
+      final server = _Server()..holdMetadataHosts['origin.example'] = gate;
+      final manager = makeManager(server);
+      final origin = await manager.install('https://origin.example');
+      await manager.install('https://fallback.example');
+      var completed = false;
+      final loading = StremioProvider(manager)
+          .getDetail(
+            StremioRef(
+              installationId: origin.id,
+              type: 'series',
+              itemId: 'tt0944947',
+            ).encode(),
+          )
+          .then((detail) {
+            completed = true;
+            return detail;
+          });
+      try {
+        for (var i = 0; i < 20; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(
+          server.requests.any(
+            (u) => u.host == 'fallback.example' && u.path.contains('/meta/'),
+          ),
+          isTrue,
+        );
+        expect(completed, isFalse);
+      } finally {
+        gate.complete();
+        expect((await loading).title, 'Game of Thrones');
+      }
+    },
+  );
 
   test(
     'MPV episode resolution keeps torrent file selection for the correct episode',
@@ -799,6 +1033,43 @@ void main() {
     expect(detail.id, 'movie:tt0372784');
     expect(detail.episodes.single.url, ref.encode());
     expect(StremioRef.parse(detail.episodes.single.url).videoId, isNull);
+  });
+
+  test('a scheduled series reports not-yet-aired with no episodes', () async {
+    final server = _Server();
+    final manager = makeManager(server);
+    final installation = await manager.install('https://addon.example/addon');
+    final provider = StremioProvider(manager);
+    final detail = await provider.getDetail(
+      StremioRef(
+        installationId: installation.id,
+        type: 'series',
+        itemId: 'tt9999999',
+      ).encode(),
+    );
+    expect(detail.hasScheduledVideos, isTrue);
+    expect(detail.episodes, isEmpty);
+  });
+
+  test('a live channel without videos gets one playable Live entry', () async {
+    final server = _Server();
+    final manager = makeManager(server);
+    final installation = await manager.install('https://tv.example/addon');
+    final provider = StremioProvider(manager);
+    final ref = StremioRef(
+      installationId: installation.id,
+      type: 'tv',
+      itemId: 'tt9000001',
+    );
+    final detail = await provider.getDetail(ref.encode());
+
+    expect(detail.episodes, hasLength(1));
+    final live = detail.episodes.single;
+    // No video id: streams resolve via stream/tv/{itemId}.
+    expect(StremioRef.parse(live.url).videoId, isNull);
+    final sources = await provider.getVideoSources(live.url);
+    expect(sources, isNotEmpty);
+    expect(server.requests.any((u) => u.path.contains('/stream/')), isTrue);
   });
 
   test('removed origin installation falls back for a verified id', () async {

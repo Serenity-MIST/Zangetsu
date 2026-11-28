@@ -55,6 +55,16 @@ void main() {
     });
   }
 
+  /// Waits (up to 5 s of real time) until the mocked browser launch has been
+  /// recorded, so a check never races real file I/O done before it.
+  Future<void> waitForLaunch() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (!calls.any((c) => c.startsWith('launch:')) &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
   setUp(() async {
     calls = [];
     DesktopOAuth.debugIsWindowsHost = true;
@@ -252,7 +262,9 @@ void main() {
       final rpc = DiscordRpc(Dio());
       onLaunch(null);
       final result = rpc.connect();
-      await pumpEventQueue();
+      // connect() writes its verifier/state to Hive on disk first, which can
+      // outlast a single pumpEventQueue on a slow CI runner.
+      await waitForLaunch();
       // Windows target has no Discord-app URI hop: straight to the browser.
       expect(calls, [
         'register:discord-${DiscordConfig.applicationId}',

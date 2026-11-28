@@ -594,9 +594,18 @@ class DesktopSourceRow extends StatefulWidget {
     required this.child,
     this.items,
     this.tooltip,
+    this.cardRadius,
   });
 
   final Widget child;
+
+  /// For rows whose child is an opaque rounded card (e.g. Stremio addon
+  /// cards): the card's corner radius. When set, the hover highlight is
+  /// painted on top of the card with exactly this radius (a soft tint plus a
+  /// thin accent outline), instead of a fill behind it. A fill behind an
+  /// opaque card only peeks out at the corners and margins, which looked
+  /// like an outline shifted off the card. Null keeps the plain row look.
+  final BorderRadius? cardRadius;
 
   /// Right-click (and Menu key / Shift+F10) actions; null = no menu.
   final List<DesktopMenuItem<Object?>> Function()? items;
@@ -614,21 +623,46 @@ class _DesktopSourceRowState extends State<DesktopSourceRow> {
   @override
   Widget build(BuildContext context) {
     if (!desktopPanelsEnabled) return widget.child;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 120);
+    final cardRadius = widget.cardRadius;
     Widget row = MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: AnimatedContainer(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 120),
-        decoration: BoxDecoration(
-          color: _hover
-              ? DesktopChrome.selectedFill(AppColors.accent, strength: .08)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: widget.child,
-      ),
+      child: cardRadius == null
+          ? AnimatedContainer(
+              duration: duration,
+              decoration: BoxDecoration(
+                color: _hover
+                    ? DesktopChrome.selectedFill(
+                        AppColors.accent,
+                        strength: .08,
+                      )
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: widget.child,
+            )
+          // Card rows: the highlight sits on top of the card and uses the
+          // card's own radius, so it lines up with the card edge exactly.
+          : AnimatedContainer(
+              key: const ValueKey('desktop-source-row-card-highlight'),
+              duration: duration,
+              foregroundDecoration: BoxDecoration(
+                color: _hover
+                    ? AppColors.accent.withValues(alpha: .06)
+                    : Colors.transparent,
+                borderRadius: cardRadius,
+                border: Border.all(
+                  color: _hover
+                      ? AppColors.accent.withValues(alpha: .55)
+                      : Colors.transparent,
+                  width: 1.5,
+                ),
+              ),
+              child: widget.child,
+            ),
     );
     final tip = widget.tooltip;
     if (tip != null && tip.isNotEmpty) {

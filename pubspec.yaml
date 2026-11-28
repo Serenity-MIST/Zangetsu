@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.3.6+23639
+version: 2.3.7-beta.2+23702
 
 environment:
   sdk: ^3.11.5
@@ -28,9 +28,6 @@ environment:
 # the latest version available on pub.dev. To see which dependencies have newer
 # versions available, run `flutter pub outdated`.
 dependencies:
-  # Pinned Mangayomi bridge with desktop isolate session transport.
-  zangetsu_source_bridge:
-    path: third_party/zangetsu_source_bridge
   flutter_svg: ^2.3.0
   cs3_engine:
     path: packages/cs3_engine
@@ -39,6 +36,10 @@ dependencies:
     sdk: flutter
   cue: ^0.4.0
   liquid_glass_widgets: ^1.15.0
+  zangetsu_source_bridge:
+    git:
+      url: https://github.com/Spyou/Zangetsu-Source-Bridge.git
+      ref: 9e72a71c68f0d0bfb806477d0dd764519f4cae68
   flutter_localizations:
     sdk: flutter
   intl: any
@@ -203,12 +204,18 @@ dev_dependencies:
 
 # Keep the player runtime and native libraries on the same fork revision.
 dependency_overrides:
+  # d4rt currently declares analyzer <9, while this app already resolves 10.0.1.
+  analyzer: 10.0.1
+  # Vendored copy of the bridge with the Windows root-isolate session-header
+  # transport (Cloudflare-verified headers for desktop source requests). The
+  # original mobile MethodChannel path stays the fallback.
+  # See third_party/zangetsu_source_bridge/PATCHES.txt for provenance.
+  zangetsu_source_bridge:
+    path: third_party/zangetsu_source_bridge
   # D4rt continuation fixes preserve awaited source expressions and cleanup.
   d4rt:
     path: third_party/d4rt
-  # Match the bridge API to the analyzer version verified by compatibility tests.
-  analyzer: 10.0.1
-  # Pinned upstream9.5.5 runtime with the desktop parallel-resume race fixed.
+  # Pinned upstream 9.5.5 runtime with the desktop parallel-resume race fixed.
   # See third_party/background_downloader/PATCHES.txt for provenance.
   background_downloader:
     path: third_party/background_downloader
@@ -228,11 +235,11 @@ dependency_overrides:
       url: https://github.com/Predidit/media-kit.git
       ref: 11d02cb804b8faf944137834a1b0ac80880a4079
       path: ./media_kit
+  # Local copy of the same fork and ref as media_kit above, with one Windows-only
+  # fix for the software-render black screen. See
+  # packages/media_kit_video/PATCHES.txt.
   media_kit_video:
-    git:
-      url: https://github.com/Predidit/media-kit.git
-      ref: 11d02cb804b8faf944137834a1b0ac80880a4079
-      path: ./media_kit_video
+    path: packages/media_kit_video
   media_kit_libs_video:
     git:
       url: https://github.com/Predidit/media-kit.git
@@ -330,6 +337,8 @@ flutter:
     - assets/icon/providers/mal.png
     - assets/icon/providers/tmdb.png
     - assets/icon/providers/simkl.png
+    - assets/icon/providers/mangabaka.png
+    - assets/icon/providers/discord.png
     - assets/icon/providers/stremio.png
 
   fonts:

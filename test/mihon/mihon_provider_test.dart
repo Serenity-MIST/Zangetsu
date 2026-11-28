@@ -372,4 +372,75 @@ void main() {
       expect(items.single.coverHeaders, isNull);
     });
   });
+
+  group('Cloudflare challenge URL', () {
+    test('uses the message URL Android\'s MihonBridge sends', () async {
+      install(
+        (call) async => throw PlatformException(
+          code: 'CLOUDFLARE',
+          message: 'https://m.example.com/challenge',
+        ),
+      );
+      final p = MihonProvider(info: srcInfo());
+      await expectLater(
+        p.search('luffy', 1),
+        throwsA(
+          isA<CloudflareRequiredException>().having(
+            (e) => e.url,
+            'url',
+            'https://m.example.com/challenge',
+          ),
+        ),
+      );
+    });
+
+    test('prefers a details URL, as the Windows runtime sends', () async {
+      install(
+        (call) async => throw PlatformException(
+          code: 'CLOUDFLARE',
+          message: 'challenge',
+          details: 'https://m.example.com/solve',
+        ),
+      );
+      final p = MihonProvider(info: srcInfo());
+      await expectLater(
+        p.search('luffy', 1),
+        throwsA(
+          isA<CloudflareRequiredException>().having(
+            (e) => e.url,
+            'url',
+            'https://m.example.com/solve',
+          ),
+        ),
+      );
+    });
+
+    test('falls back to the source base URL', () async {
+      install((call) async => throw PlatformException(code: 'CLOUDFLARE'));
+      final p = MihonProvider(info: srcInfo());
+      await expectLater(
+        p.search('luffy', 1),
+        throwsA(
+          isA<CloudflareRequiredException>().having(
+            (e) => e.url,
+            'url',
+            'https://m.example.com',
+          ),
+        ),
+      );
+    });
+
+    test(
+      'getPages keeps the ProviderException path off Windows',
+      () async {
+        install((call) async => throw PlatformException(code: 'CLOUDFLARE'));
+        final p = MihonProvider(info: srcInfo());
+        await expectLater(
+          p.getPages('/c1'),
+          throwsA(isA<ProviderException>()),
+        );
+      },
+      skip: Platform.isWindows ? 'Windows surfaces the challenge' : false,
+    );
+  });
 }

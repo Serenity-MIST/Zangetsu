@@ -61,6 +61,7 @@ import '../aniyomi/aniyomi_filter_sheet.dart';
 import '../mihon/mihon_filter_sheet.dart';
 import '../auth/auth_screens.dart';
 import '../detail/detail_screen.dart';
+import '../player/episode_player_route.dart';
 import '../player/player_screen.dart';
 import '../sources/zangetsu_sources_screen.dart';
 import 'search_screen_tv.dart';
@@ -894,7 +895,7 @@ class _SearchViewState extends State<_SearchView>
         sl<PlaybackPrefs>().defaultCategory;
     await Navigator.push(
       context,
-      MaterialPageRoute(
+      episodePlayerRoute(
         builder: (_) => PlayerScreen(
           sourceId: item.sourceId,
           episodesResolver: () =>
@@ -2482,6 +2483,35 @@ class _SearchViewState extends State<_SearchView>
       );
     }
 
+    if (_stremioSearch) {
+      final addons = <String, List<SourceResultGroup>>{};
+      for (final group in groups) {
+        addons.putIfAbsent(group.sourceId, () => []).add(group);
+      }
+      final showAddonName = state.sourceFilter == kAllSources;
+      return ListView(
+        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        children: [
+          for (final addon in addons.values) ...[
+            if (showAddonName)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(
+                  addon.first.addonName ?? '',
+                  style: AppText.headline,
+                ),
+              ),
+            for (var i = 0; i < addon.length; i++) ...[
+              _sourceRow(addon[i], cellW),
+              if (i < addon.length - 1) const SizedBox(height: 12),
+            ],
+            const SizedBox(height: 20),
+          ],
+        ],
+      );
+    }
+
     final sections = <Widget>[
       for (final g in groups)
         if (_stremioSearch || layout == SearchLayout.horizontal)
@@ -3038,6 +3068,9 @@ class _SearchViewState extends State<_SearchView>
       // Same cells as the GridView below, as a sliver so the footer can sit
       // under the grid in one scroll.
       return CustomScrollView(
+        // Windows: same build-ahead as the GridView below.
+        // ignore: deprecated_member_use
+        cacheExtent: _windowsField ? 800 : null,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
           SliverPadding(
@@ -4638,6 +4671,11 @@ class _StremioDiscoverGridState extends State<_StremioDiscoverGrid> {
               16,
               MediaQuery.paddingOf(context).bottom + 36,
             ),
+            // Windows: rows are built before they scroll into view.
+            // ignore: deprecated_member_use
+            cacheExtent: defaultTargetPlatform == TargetPlatform.windows
+                ? 800
+                : null,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: posterGridColumns(context),

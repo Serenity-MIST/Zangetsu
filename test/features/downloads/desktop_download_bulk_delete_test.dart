@@ -44,7 +44,7 @@ ChapterDownload _chapter(
 
 void main() {
   group('planBulkDelete', () {
-    test('counts every download in the chosen shows, saved or not', () {
+    test('counts what the library shows; failed ones still go along', () {
       final shows = desktopDownloadCollections(
         videos: [
           _video('a1', show: 'a', title: 'A', bytes: 100),
@@ -55,9 +55,25 @@ void main() {
       );
       final plan = planBulkDelete(shows);
       expect(plan.shows, 3);
-      expect(plan.videos, hasLength(3));
+      expect(plan.videos, hasLength(2));
+      expect(plan.failedVideos.single.id, 'a2');
       expect(plan.chapters, hasLength(2));
-      expect(plan.items, 5);
+      expect(plan.items, 4);
+    });
+
+    test('a failed entry that still owns a saved file is counted', () {
+      final plan = planBulkDelete(desktopDownloadCollections(
+        videos: [
+          _video('a1'),
+          _video('a2', status: DownloadStatus.failed),
+          DownloadRecord.fromMap({
+            ..._video('a3', status: DownloadStatus.unsupported).toMap(),
+            'retainedMediaPaths': [r'D:\old.mp4'],
+          }),
+        ],
+        chapters: const [],
+      ));
+      expect(plan.items, 2);
     });
 
     test('counts running downloads, which would be canceled', () {
@@ -160,6 +176,23 @@ void main() {
       expect(failed, 0);
       expect(deletedVideos, ['1', '2']);
       expect(deletedChapters, ['m1', 'm2']);
+    });
+
+    test('failed entries of the show are deleted with it', () async {
+      final plan = BulkDeletePlan(
+        shows: 1,
+        videos: [_video('1')],
+        chapters: [_chapter('m1')],
+        failedVideos: [_video('bad', status: DownloadStatus.failed)],
+        failedChapters: [_chapter('m2')],
+      );
+      final deleted = <String>[];
+      await executeBulkDelete(
+        plan,
+        deleteVideos: (v) async => deleted.addAll(v.map((r) => r.id)),
+        deleteChapter: (c) async => deleted.add(c.id),
+      );
+      expect(deleted, ['1', 'bad', 'm1', 'm2']);
     });
 
     test('one failing chapter never stops the rest', () async {

@@ -15,10 +15,15 @@ import 'desktop_settings_surface.dart';
 /// [_showDesktopSubtitleLanguagePicker]); the result contract is the same.
 Future<String?> showSubtitleLanguagePicker(
   BuildContext context,
-  String current,
-) {
+  String current, {
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
   if (defaultTargetPlatform == TargetPlatform.windows) {
-    return _showDesktopSubtitleLanguagePicker(context, current);
+    return _showDesktopSubtitleLanguagePicker(
+      context,
+      current,
+      onRoute: onRoute,
+    );
   }
   Widget row(String label, String value) => ListTile(
     onTap: () => Navigator.pop(context, value),
@@ -40,54 +45,58 @@ Future<String?> showSubtitleLanguagePicker(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            margin: const EdgeInsets.only(top: 12, bottom: 8),
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppColors.textTertiary.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(2),
+    builder: (ctx) {
+      onRoute?.call(ModalRoute.of(ctx));
+      return SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              margin: const EdgeInsets.only(top: 12, bottom: 8),
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.textTertiary.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Text('Subtitle language', style: AppText.headline),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text('Subtitle language', style: AppText.headline),
+              ),
             ),
-          ),
-          const Divider(color: AppColors.hairline, height: 1),
-          Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              padding: EdgeInsets.zero,
-              children: [
-                row('Auto', ''),
-                row('Off', 'off'),
-                for (final lang in kSubtitleLanguages)
-                  row(lang.name, lang.iso1),
-              ],
+            const Divider(color: AppColors.hairline, height: 1),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                children: [
+                  row('Auto', ''),
+                  row('Off', 'off'),
+                  for (final lang in kSubtitleLanguages)
+                    row(lang.name, lang.iso1),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-        ],
-      ),
-    ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      );
+    },
   );
 }
 
 /// Windows: centred graphite dialog (same surface as the other desktop
 /// settings pickers) with a filter field, since the language list is long
 /// and a PC has a keyboard. Auto and Off stay pinned above the filter
-/// results.
+/// results. [onRoute] receives the dialog's route, like the bottom sheet's.
 Future<String?> _showDesktopSubtitleLanguagePicker(
   BuildContext context,
-  String current,
-) {
+  String current, {
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
   final options = <(String, String)>[
     ('', 'Auto'),
     ('off', 'Off'),
@@ -99,6 +108,7 @@ Future<String?> _showDesktopSubtitleLanguagePicker(
     useRootNavigator: false,
     builder: (dialogContext) => StatefulBuilder(
       builder: (context, update) {
+        onRoute?.call(ModalRoute.of(dialogContext));
         final q = query.trim().toLowerCase();
         final shown = [
           for (final o in options)

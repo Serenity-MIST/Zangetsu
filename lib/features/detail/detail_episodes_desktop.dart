@@ -50,6 +50,7 @@ class EpisodeFilterField extends StatelessWidget {
 
   /// Second Esc (box already empty): give focus back to the list.
   final VoidCallback onClose;
+
   /// Placeholder text; null shows [episodeHint] ("Search episodes").
   final String? hint;
   final double width;
@@ -164,7 +165,10 @@ class EpisodeSelectButton extends StatelessWidget {
         ),
         icon: const Icon(Icons.checklist_rounded, size: 18),
         // Short translated label (the tooltip carries the full hint).
-        label: Text(l10n.selectShort, style: AppText.body.copyWith(fontSize: 13)),
+        label: Text(
+          l10n.selectShort,
+          style: AppText.body.copyWith(fontSize: 13),
+        ),
       ),
     );
   }
@@ -207,21 +211,25 @@ class EpisodeSelectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = AppColors.accent;
-    // Text buttons in the graphite style; disabled while nothing is picked.
-    Widget action(String label, IconData icon, VoidCallback onTap) =>
-        TextButton.icon(
-          onPressed: count == 0 ? null : onTap,
-          style: TextButton.styleFrom(
-            foregroundColor: AppColors.textPrimary,
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-          ),
-          icon: Icon(icon, size: 18),
-          label: Text(label, style: AppText.body.copyWith(fontSize: 13)),
-        );
+    // Text buttons in the graphite style. The actions on the picked
+    // episodes are disabled while nothing is picked; Select all is not,
+    // because that is exactly when it is needed.
+    Widget action(
+      String label,
+      IconData icon,
+      VoidCallback onTap, {
+      bool needsSelection = true,
+    }) => TextButton.icon(
+      onPressed: needsSelection && count == 0 ? null : onTap,
+      style: TextButton.styleFrom(
+        foregroundColor: AppColors.textPrimary,
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+      icon: Icon(icon, size: 18),
+      label: Text(label, style: AppText.body.copyWith(fontSize: 13)),
+    );
 
     return Container(
       key: barKey,
@@ -266,6 +274,7 @@ class EpisodeSelectionBar extends StatelessWidget {
                     context.l10n.selectAll,
                     Icons.select_all_rounded,
                     onSelectAll,
+                    needsSelection: false,
                   ),
                   action(
                     isReading

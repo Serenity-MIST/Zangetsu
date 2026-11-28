@@ -23,8 +23,60 @@ class _PluginDownload implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// The Java major version [executable] reports with `-version` (8 for the
+/// old `1.8` scheme), or null when it cannot be started.
+int? _javaMajor(String executable) {
+  try {
+    final result = Process.runSync(executable, ['-version']);
+    if (result.exitCode != 0) return null;
+    final match = RegExp(
+      r'version "(\d+)(?:\.(\d+))?',
+    ).firstMatch('${result.stderr}${result.stdout}');
+    if (match == null) return null;
+    final first = int.parse(match.group(1)!);
+    return first == 1 ? int.tryParse(match.group(2) ?? '') : first;
+  } on ProcessException {
+    return null;
+  }
+}
+
+/// The first Java 17 or newer this machine offers for the real CS3 engine:
+/// an explicit override, the Windows build's bundled runtime from a local
+/// package, the runners' versioned JAVA_HOME_* folders, JAVA_HOME, then
+/// `java` on PATH. Null when none works, so the test is skipped instead of
+/// failing on machines without Java.
+String? _findTestJava(String work) {
+  final env = Platform.environment;
+  final exe = Platform.isWindows ? 'java.exe' : 'java';
+  String inHome(String? home) => home == null || home.isEmpty
+      ? ''
+      : '$home${Platform.pathSeparator}bin${Platform.pathSeparator}$exe';
+  final candidates = [
+    env['ZANGETSU_TEST_JAVA'] ?? '',
+    env['CS3_JAVA'] ?? '',
+    '$work/outputs/Zangetsu-Windows-upstream-update/extension-engine/runtime/bin/javaw.exe',
+    for (final version in ['25', '21', '17'])
+      for (final arch in ['X64', 'ARM64'])
+        inHome(env['JAVA_HOME_${version}_$arch']),
+    inHome(env['JAVA_HOME']),
+    'java',
+  ];
+  for (final candidate in candidates) {
+    if (candidate.isEmpty) continue;
+    if (candidate != 'java' && !File(candidate).existsSync()) continue;
+    // javaw has no console output, so its sibling java reports the version.
+    final probe = candidate.endsWith('javaw.exe')
+        ? candidate.replaceFirst(RegExp(r'javaw\.exe$'), 'java.exe')
+        : candidate;
+    final major = _javaMajor(File(probe).existsSync() ? probe : candidate);
+    if (major != null && major >= 17) return candidate;
+  }
+  return null;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final testJava = _findTestJava(Directory.current.absolute.path);
   test(
     'CS3 install, restart, details, failed update and repo-scoped uninstall',
     () async {
@@ -43,8 +95,7 @@ void main() {
         repositoryClient: CloudStreamCatalog(client: dio),
         engineFactory: (path) => Cs3Engine.start(
           dataDir: path,
-          java: Platform.environment['ZANGETSU_TEST_JAVA'] ??
-              '$work/outputs/Zangetsu-Windows-upstream-update/extension-engine/runtime/bin/javaw.exe',
+          java: testJava,
           assetsDirectory: '$work/packages/cs3_engine/assets',
         ),
       );
@@ -116,5 +167,6 @@ void main() {
       );
     },
     timeout: const Timeout(Duration(minutes: 3)),
+    skip: testJava == null ? 'Java 17 or newer not found' : false,
   );
 }

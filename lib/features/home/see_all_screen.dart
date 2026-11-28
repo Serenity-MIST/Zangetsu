@@ -34,6 +34,7 @@ class SeeAllScreen extends StatefulWidget {
     this.onLongPress,
     this.tagsFor,
     this.onLoadMore,
+    this.lazyFixedList = false,
     this.onSearch,
     this.filterKind,
     this.initialFilters = const MetaFilters(),
@@ -53,6 +54,11 @@ class SeeAllScreen extends StatefulWidget {
   /// empty list (or only already-seen items) ends pagination. Null → fixed list.
   final Future<List<MediaItem>> Function(int page)? onLoadMore;
 
+  /// For rows that have no server-side paging (legacy JS providers): reveal
+  /// [items] in batches on scroll. No extra network — the provider already
+  /// returned the whole row — but the grid behaves like an infinite list.
+  final bool lazyFixedList;
+
   /// Optional query/filter fetcher. When set, the app bar exposes search and
   /// filters and the grid can be refreshed without leaving this page.
   final Future<MediaItemPage> Function(
@@ -69,7 +75,13 @@ class SeeAllScreen extends StatefulWidget {
 }
 
 class _SeeAllScreenState extends State<SeeAllScreen> {
-  late final List<MediaItem> _items = [...widget.items];
+  static const _lazyBatch = 24;
+
+  late final List<MediaItem> _items = [
+    ...widget.items.take(
+      widget.lazyFixedList ? _lazyBatch : widget.items.length,
+    ),
+  ];
   final Set<String> _seen = {};
   final ScrollController _controller = ScrollController();
 
@@ -104,7 +116,12 @@ class _SeeAllScreenState extends State<SeeAllScreen> {
   /// New desktop behaviour is Windows-only; phone keeps today's flow.
   bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
 
-  bool get _paginating => widget.onLoadMore != null || widget.onSearch != null;
+  /// Whether the grid grows on scroll: a pager, a search, or a fixed row
+  /// revealed in batches.
+  bool get _paginating =>
+      widget.onLoadMore != null ||
+      widget.onSearch != null ||
+      widget.lazyFixedList;
 
   @override
   void initState() {
@@ -155,7 +172,9 @@ class _SeeAllScreenState extends State<SeeAllScreen> {
 
   Future<void> _loadMore() async {
     final loader = widget.onLoadMore;
-    if ((loader == null && widget.onSearch == null) || _loading || _end) {
+    if ((loader == null && widget.onSearch == null && !widget.lazyFixedList) ||
+        _loading ||
+        _end) {
       return;
     }
     final generation = _queryGeneration;
@@ -174,15 +193,25 @@ class _SeeAllScreenState extends State<SeeAllScreen> {
           _page + 1,
         );
         next = searchPage.items;
-      } else {
-        next = await loader!(_page + 1);
+      } else if (loader != null) {
+        next = await loader(_page + 1);
+      } else if (widget.lazyFixedList) {
+        next = widget.items.skip(_items.length).take(_lazyBatch).toList();
       }
     } catch (_) {
-      if (!mounted || generation != _queryGeneration) return;
-      // A failed request is not a successful empty page. Keep the same page
-      // number and expose a retry instead of permanently ending the list.
-      setState(() { _loading = false; _pageFailed = true; _showNextPage = true; });
-      return;
+      if (!_windows) {
+        next = const [];
+      } else {
+        if (!mounted || generation != _queryGeneration) return;
+        // Windows: a failed request is not a successful empty page. Keep the
+        // same page number and expose a retry instead of ending the list.
+        setState(() {
+          _loading = false;
+          _pageFailed = true;
+          _showNextPage = true;
+        });
+        return;
+      }
     }
     if (!mounted || generation != _queryGeneration) return;
     final fresh = <MediaItem>[];

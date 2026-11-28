@@ -127,6 +127,43 @@ InitialWindowRect ComputeInitialWindowRect() {
   return saved;
 }
 
+bool LoadPictureInPictureFrame(RECT* frame) {
+  if (!frame) return false;
+  DWORD left, top, right, bottom;
+  if (!ReadDword(kWindowKey, L"PipLeft", &left) ||
+      !ReadDword(kWindowKey, L"PipTop", &top) ||
+      !ReadDword(kWindowKey, L"PipRight", &right) ||
+      !ReadDword(kWindowKey, L"PipBottom", &bottom)) {
+    return false;
+  }
+  // Stored as signed values, like the main window frame.
+  const RECT saved = {static_cast<LONG>(left), static_cast<LONG>(top),
+                      static_cast<LONG>(right), static_cast<LONG>(bottom)};
+  // Reject nonsense sizes from a damaged key.
+  if (saved.right - saved.left < 100 || saved.bottom - saved.top < 56) {
+    return false;
+  }
+  // Its monitor may be unplugged: then the caller uses the default corner.
+  if (::MonitorFromRect(&saved, MONITOR_DEFAULTTONULL) == nullptr) {
+    return false;
+  }
+  *frame = saved;
+  return true;
+}
+
+void SavePictureInPictureFrame(const RECT& frame) {
+  HKEY key = nullptr;
+  if (::RegCreateKeyExW(HKEY_CURRENT_USER, kWindowKey, 0, nullptr, 0,
+                        KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+    return;
+  }
+  WriteDword(key, L"PipLeft", static_cast<DWORD>(frame.left));
+  WriteDword(key, L"PipTop", static_cast<DWORD>(frame.top));
+  WriteDword(key, L"PipRight", static_cast<DWORD>(frame.right));
+  WriteDword(key, L"PipBottom", static_cast<DWORD>(frame.bottom));
+  ::RegCloseKey(key);
+}
+
 void SaveWindowPlacement(const WINDOWPLACEMENT& placement) {
   if (!IsRememberWindowPlacementEnabled()) return;
   HKEY key = nullptr;

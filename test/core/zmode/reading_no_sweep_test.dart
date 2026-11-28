@@ -1,8 +1,10 @@
 // Reading Auto Resolve prioritizes the last good source and validates chapters.
-// Manual pins remain fixed; an automatic miss can try another installed source.
+// Manual pins remain fixed. On Windows an automatic miss can try another
+// installed source; on phone and TV reading does not sweep (upstream rule).
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/models/media_item.dart';
@@ -59,6 +61,13 @@ MediaItem _hit(String src, String title) => MediaItem(
   type: ProviderType.manga,
   sourceId: src,
 );
+
+/// Runs the current test as the Windows desktop app, where a reading miss
+/// falls through to the sweep and manga keeps the Auto Resolve label.
+void _onWindows() {
+  debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+  addTearDown(() => debugDefaultTargetPlatformOverride = null);
+}
 
 void main() {
   late Directory dir;
@@ -124,8 +133,27 @@ void main() {
   });
 
   test(
+    'phone/TV: a title the reading source lacks is a miss, not another source',
+    () async {
+      // The honest answer. Reaching for MangaDex here would hand the reader a
+      // different numbering under the source name they picked.
+      src = _Src({
+        'mihon:asura': [_hit('mihon:asura', a)],
+        'mihon:dex': [_hit('mihon:dex', b)],
+      });
+      final m = build();
+      await m.resolve(one, title: a); // remembers asura
+      src.searched.clear();
+
+      expect(await m.resolve(two, title: b), isNull);
+      expect(src.searched, ['mihon:asura']);
+    },
+  );
+
+  test(
     'an automatic reading miss falls through to another usable source',
     () async {
+      _onWindows();
       // This is an automatic hint, not an explicit source choice.
       src = _Src({
         'mihon:asura': [_hit('mihon:asura', a)],
@@ -188,8 +216,26 @@ void main() {
 
   group('the row names what actually serves the chapters', () {
     test(
+      'phone/TV: a reading title reads as its source, not "Auto Resolve"',
+      () async {
+        // sourceForTitle is what the Detail row shows, what the Cloudflare
+        // shield acts on, and what "Wrong title?" compares against.
+        src = _Src({
+          'mihon:asura': [_hit('mihon:asura', a)],
+        });
+        final m = build();
+        expect(m.sourceForTitle(one), isNull, reason: 'nothing chosen yet');
+
+        await m.resolve(one, title: a);
+
+        expect(m.sourceForTitle(two), 'mihon:asura');
+      },
+    );
+
+    test(
       'a remembered automatic manga source keeps the Auto Resolve label',
       () async {
+        _onWindows();
         src = _Src({
           'mihon:asura': [_hit('mihon:asura', a)],
         });

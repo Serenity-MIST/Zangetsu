@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/provider/provider_registry.dart';
@@ -70,6 +71,10 @@ void main() {
   });
 
   test('mixed CloudStream providers survive the automatic movie filter', () {
+    // Listing a mixed anime provider under movies too is Windows-only (see
+    // categorizedSources); phone and TV keep upstream's single anime group.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final manager = sl<CloudStreamManager>();
     manager.rebuildFromForTest([
       {

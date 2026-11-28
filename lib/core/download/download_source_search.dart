@@ -34,6 +34,8 @@ class DownloadSourceCandidate {
     required this.budget,
     this.serial = false,
     this.skipReason,
+    this.freeWorkerAfter,
+    this.extendIf,
   });
   final String id;
   final String name;
@@ -48,6 +50,17 @@ class DownloadSourceCandidate {
   /// Non-null when the source is not asked at all (e.g. Cloudflare check
   /// pending); reported so "not asked" never reads as "has nothing".
   final String? skipReason;
+
+  /// When set (shorter than [budget]), the search stops holding a worker for
+  /// this source after this long and moves on to the next one, while still
+  /// listening for this source's answer until [budget]. A source that waits
+  /// a long time in a queue then does not keep every other source waiting.
+  final Duration? freeWorkerAfter;
+
+  /// Asked once when [budget] runs out, with the time this source was asked.
+  /// True gives the source one more [budget] (still within the whole
+  /// search's limit), for time it spent waiting rather than working.
+  final bool Function(DateTime askedAt)? extendIf;
 }
 
 /// One row of a download search snapshot.
@@ -97,14 +110,21 @@ class DownloadSourceStatus {
 /// Every attempt is bounded by its candidate's budget and the whole search by
 /// [wallClock]; the stream always ends, with every row settled. Native sources
 /// run [parallel] at a time; [DownloadSourceCandidate.serial] ones run one at
-/// a time in their own lane. Cancelling the subscription stops new attempts
+/// a time in their own lane. A candidate with
+/// [DownloadSourceCandidate.freeWorkerAfter] gives its worker back early and
+/// keeps listening in the background. Cancelling the subscription stops new attempts
 /// and cancels every timer (in-flight provider calls cannot be recalled; their
 /// late answers are dropped).
+///
+/// [onSettled], when given, hears each asked source once as it settles, with
+/// how long it took from being asked (for the log). A source still open when
+/// the whole search ends is reported as timed out at that point.
 Stream<List<DownloadSourceStatus>> searchDownloadSources({
   required List<DownloadSourceCandidate> candidates,
   required Future<DownloadSourceHit?> Function(String sourceId) attempt,
   int parallel = 3,
   Duration wallClock = const Duration(seconds: 90),
+  void Function(DownloadSourceStatus row, Duration elapsed)? onSettled,
 }) {
   final rows = [
     for (final c in candidates)
@@ -122,11 +142,19 @@ Stream<List<DownloadSourceStatus>> searchDownloadSources({
             ),
   ];
   final timers = <Timer>{};
+  // When each asked source was asked, for [onSettled].
+  final askedAt = <int, Stopwatch>{};
   var stopped = false;
   late final StreamController<List<DownloadSourceStatus>> out;
 
   void emit() {
     if (!out.isClosed) out.add(List.unmodifiable(rows));
+  }
+
+  void settled(int index) {
+    final clock = askedAt.remove(index);
+    if (clock == null || onSettled == null) return;
+    onSettled(rows[index], clock.elapsed);
   }
 
   void finish() {
@@ -138,27 +166,47 @@ Stream<List<DownloadSourceStatus>> searchDownloadSources({
     timers.clear();
     // Anything still unanswered when the search ends is reported as timed out.
     for (var i = 0; i < rows.length; i++) {
-      if (!rows[i].settled) rows[i] = rows[i]._as(DownloadSourcePhase.timedOut);
+      if (!rows[i].settled) {
+        rows[i] = rows[i]._as(DownloadSourcePhase.timedOut);
+        settled(i);
+      }
     }
     emit();
     if (!out.isClosed) out.close();
   }
+
+  // Sources still being listened to after their worker moved on.
+  final listening = <Future<void>>[];
 
   /// One source, bounded by its own budget via a cancellable timer.
   Future<void> ask(int index) async {
     if (stopped) return;
     final c = candidates[index];
     rows[index] = rows[index]._as(DownloadSourcePhase.trying);
+    askedAt[index] = Stopwatch()..start();
+    final askedWhen = DateTime.now();
     emit();
     final done = Completer<void>();
-    late final Timer timer;
-    timer = Timer(c.budget, () {
+    var extended = false;
+    late Timer timer;
+    void onBudget() {
       timers.remove(timer);
       if (done.isCompleted || stopped) return;
+      final extend = c.extendIf;
+      if (!extended && extend != null && extend(askedWhen)) {
+        // Its time went on waiting, not working: one more budget.
+        extended = true;
+        timer = Timer(c.budget, onBudget);
+        timers.add(timer);
+        return;
+      }
       rows[index] = rows[index]._as(DownloadSourcePhase.timedOut);
+      settled(index);
       emit();
       done.complete();
-    });
+    }
+
+    timer = Timer(c.budget, onBudget);
     timers.add(timer);
     unawaited(
       Future<DownloadSourceHit?>.sync(() => attempt(c.id)).then(
@@ -168,6 +216,7 @@ Stream<List<DownloadSourceStatus>> searchDownloadSources({
           rows[index] = streams.isEmpty
               ? rows[index]._as(DownloadSourcePhase.empty)
               : rows[index]._as(DownloadSourcePhase.found, hit: hit);
+          settled(index);
           emit();
           done.complete();
         },
@@ -177,14 +226,39 @@ Stream<List<DownloadSourceStatus>> searchDownloadSources({
             DownloadSourcePhase.failed,
             detail: '$e',
           );
+          settled(index);
           emit();
           done.complete();
         },
       ),
     );
-    await done.future;
-    timer.cancel();
-    timers.remove(timer);
+    Future<void> cleanUp() async {
+      await done.future;
+      timer.cancel();
+      timers.remove(timer);
+    }
+
+    final free = c.freeWorkerAfter;
+    if (free == null || free >= c.budget) {
+      await cleanUp();
+      return;
+    }
+    // Hand the worker back after [free], or sooner if the source settles;
+    // the answer is still taken until its budget runs out.
+    listening.add(cleanUp());
+    final released = Completer<void>();
+    final freeTimer = Timer(free, () {
+      if (!released.isCompleted) released.complete();
+    });
+    timers.add(freeTimer);
+    unawaited(
+      done.future.then((_) {
+        if (!released.isCompleted) released.complete();
+      }),
+    );
+    await released.future;
+    freeTimer.cancel();
+    timers.remove(freeTimer);
   }
 
   Future<void> run() async {
@@ -213,6 +287,12 @@ Stream<List<DownloadSourceStatus>> searchDownloadSources({
       for (var i = 0; i < parallel; i++) worker(),
       serialLane(),
     ]);
+    // Workers that moved on early: wait for those sources to settle too.
+    while (listening.isNotEmpty && !stopped) {
+      final pending = List.of(listening);
+      listening.clear();
+      await Future.wait(pending);
+    }
   }
 
   out = StreamController<List<DownloadSourceStatus>>(

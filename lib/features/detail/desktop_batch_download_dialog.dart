@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../core/download/dash_manifest.dart';
 import '../../core/download/download_link_label.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/download/download_size_estimate.dart';
@@ -16,6 +19,8 @@ import '../../core/playback/source_selection.dart'
     show resolutionPx, sortByQuality;
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/ui/artwork_quality.dart';
+import '../../core/ui/progressive_artwork.dart';
 import '../../core/ui/desktop_settings_surface.dart'
     show GraphiteSettingsColors;
 import '../../l10n/l10n.dart';
@@ -62,6 +67,37 @@ String? _resolutionOption(VideoSource s) {
   return px == null ? null : '${px}p';
 }
 
+/// How many episodes a season map holds in total.
+int batchEpisodeCount(Map<int, List<Episode>> bySeason) =>
+    bySeason.values.fold(0, (a, b) => a + b.length);
+
+/// Ids to tick when the page's episode list grows from [before] to [after]
+/// while the batch dialog is open (B3). A season counts as "all ticked" when
+/// every one of its old episodes that is not already downloaded is in
+/// [selected]; only then are its new episodes ticked too. Seasons that were
+/// empty or absent before are left unticked (the dialog preselects only the
+/// season it opened on), and a hand-made selection is never widened.
+Set<String> batchNewlySelectedIds({
+  required Map<int, List<Episode>> before,
+  required Map<int, List<Episode>> after,
+  required Set<String> selected,
+  required Set<String> downloaded,
+}) {
+  final out = <String>{};
+  for (final entry in after.entries) {
+    final old = before[entry.key] ?? const <Episode>[];
+    final pickable = old.where((e) => !downloaded.contains(e.id));
+    if (pickable.isEmpty || !pickable.every((e) => selected.contains(e.id))) {
+      continue;
+    }
+    final known = {for (final e in old) e.id};
+    for (final e in entry.value) {
+      if (!known.contains(e.id)) out.add(e.id);
+    }
+  }
+  return out;
+}
+
 /// Windows batch download chooser: season, sub/dub, episode grid, quality,
 /// server and size estimate in one centered dialog. Phone and TV keep the
 /// bottom sheet; this returns the identical record so enqueueing is shared.
@@ -77,11 +113,21 @@ class DesktopBatchDownloadDialog extends StatefulWidget {
     required this.resolveEpisodes,
     this.coverUrl = '',
     this.coverHeaders,
+    this.wideCoverUrl,
     this.downloadedIds,
     this.estimateSize,
     this.readFreeBytes,
     this.searchSources,
+    this.readDashManifest,
+    this.liveEpisodesBySeason,
   });
+
+  /// The show page's own episode list, kept up to date while the dialog is
+  /// open. A long show loads its list in pages (56 first, 104 later); without
+  /// this the dialog kept the list it was opened with and episodes 57+ could
+  /// never be picked. Only growth of the page's cut is applied. Null = the
+  /// list is fixed ([episodesBySeason] only).
+  final ValueListenable<Map<int, List<Episode>>>? liveEpisodesBySeason;
 
   final String title;
   final Map<int, List<Episode>> episodesBySeason;
@@ -97,6 +143,11 @@ class DesktopBatchDownloadDialog extends StatefulWidget {
   resolveEpisodes;
   final String coverUrl;
   final Map<String, String>? coverHeaders;
+
+  /// The show's wide picture (landscape poster or banner), used for an
+  /// episode tile that has no still of its own before the portrait poster.
+  /// It comes from a public artwork site, so the cover headers are not sent.
+  final String? wideCoverUrl;
 
   /// Ids of [episodes] already saved locally for [category]; null skips marks.
   final Future<Set<String>> Function(String category, List<Episode> episodes)?
@@ -117,6 +168,10 @@ class DesktopBatchDownloadDialog extends StatefulWidget {
   /// progress per source). When null, [resolve] is asked once, bounded.
   final Stream<List<DownloadSourceStatus>> Function(Episode, String category)?
   searchSources;
+
+  /// Reads a DASH server's manifest for its quality list. Null = fetch the
+  /// link's `.mpd` directly with its own headers (tests pass a fake).
+  final Future<DashManifest?> Function(VideoSource source)? readDashManifest;
 
   @override
   State<DesktopBatchDownloadDialog> createState() =>
@@ -141,12 +196,25 @@ class _DesktopBatchDownloadDialogState
   String? _serverKeyPick;
   String _quality = 'best';
 
+  // Manifest of the picked DASH server (first episode); null otherwise.
+  DashManifest? _dash;
+  bool _dashLoading = false;
+  int _dashRequest = 0;
+
   // Per-source probe progress and which answering source the links are from.
   List<DownloadSourceStatus> _searchRows = const [];
   StreamSubscription<List<DownloadSourceStatus>>? _searchSub;
   bool _searching = false;
   String? _sourcePick;
   bool _sourcePickedByUser = false;
+
+  // Windows: a search that came up empty while the window was minimized or
+  // behind another window is asked once more when the window comes back,
+  // instead of leaving "No source had this episode" up.
+  AppLifecycleListener? _lifecycle;
+  bool _awayDuringSearch = false;
+  bool _retryOnResume = false;
+  bool _autoRetryUsed = false;
 
   // Size estimate for one episode of the picked stream; totals scale by count.
   int? _perEpisode;
@@ -179,17 +247,68 @@ class _DesktopBatchDownloadDialogState
     // Whole current season preselected, like the phone sheet's default.
     _selectedIds.addAll(_seasonEps.map((e) => e.id));
     _resetRangeFields();
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      _lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
+    }
     _resolveSources();
     _loadDownloaded();
     _loadFreeBytes();
+    widget.liveEpisodesBySeason?.addListener(_onLiveEpisodes);
+    // The page may already have grown between the click and this frame.
+    _onLiveEpisodes();
+  }
+
+  @override
+  void didUpdateWidget(DesktopBatchDownloadDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.liveEpisodesBySeason != widget.liveEpisodesBySeason) {
+      oldWidget.liveEpisodesBySeason?.removeListener(_onLiveEpisodes);
+      widget.liveEpisodesBySeason?.addListener(_onLiveEpisodes);
+    }
+  }
+
+  /// The page's episode list grew (B3): take the longer list while the
+  /// dialog still shows the page's cut. Picks survive; new episodes are
+  /// ticked only in a season whose episodes were all ticked (the default),
+  /// so a hand-made selection is never widened behind the user's back.
+  void _onLiveEpisodes() {
+    final live = widget.liveEpisodesBySeason?.value;
+    if (live == null || !mounted || _submitting || _episodesLoading) return;
+    // After a Sub/Dub switch the dialog shows another cut's list.
+    if (_category != widget.initialCategory) return;
+    if (batchEpisodeCount(live) <= batchEpisodeCount(_episodesBySeason)) {
+      return;
+    }
+    final oldSeasonEps = _seasonEps;
+    final oldLast = oldSeasonEps.isEmpty ? null : _epNum(oldSeasonEps.last);
+    final toWasDefault = oldLast == null || _toCtrl.text.trim() == '$oldLast';
+    final fromWasDefault =
+        oldSeasonEps.isEmpty ||
+        _fromCtrl.text.trim() == '${_epNum(oldSeasonEps.first)}';
+    final addSelected = batchNewlySelectedIds(
+      before: _episodesBySeason,
+      after: live,
+      selected: _selectedIds,
+      downloaded: _downloaded,
+    );
+    setState(() {
+      _applyEpisodes(live);
+      _selectedIds.addAll(addSelected);
+      if (toWasDefault && fromWasDefault) _resetRangeFields();
+    });
+    // Marks for the new episodes of the visible season.
+    _loadDownloaded();
   }
 
   @override
   void dispose() {
+    widget.liveEpisodesBySeason?.removeListener(_onLiveEpisodes);
     _categoryRequest++;
     _sourceRequest++;
     _estimateRequest++;
     _downloadedRequest++;
+    _dashRequest++;
+    _lifecycle?.dispose();
     _searchSub?.cancel();
     _searchCtrl.dispose();
     _searchFocus.dispose();
@@ -206,8 +325,7 @@ class _DesktopBatchDownloadDialogState
   List<int> get _seasons => _episodesBySeason.keys.toList()..sort();
   List<Episode> get _seasonEps => _episodesBySeason[_season] ?? const [];
   List<Episode> get _filtered => filterEpisodes(_seasonEps, _query);
-  int get _totalEpisodes =>
-      _episodesBySeason.values.fold(0, (a, b) => a + b.length);
+  int get _totalEpisodes => batchEpisodeCount(_episodesBySeason);
 
   /// Downloaded episodes are skipped by the enqueue path, so they never count.
   List<Episode> get _selectedEpisodes =>
@@ -252,6 +370,12 @@ class _DesktopBatchDownloadDialogState
   /// a server name kept in `quality` ("HD - 1 - 1080p") belongs to the
   /// Server menu, not here.
   List<String> get _qualities {
+    // A DASH server lists every height its manifest carries (same list as
+    // the player's Quality sheet), not just the one its link is labelled.
+    final dash = _serverIsDash ? _dash : null;
+    if (dash != null) {
+      return ['best', for (final h in dash.heights) '${h}p'];
+    }
     final seen = <String>{};
     return [
       'best',
@@ -304,9 +428,16 @@ class _DesktopBatchDownloadDialogState
   /// Runs as a bounded per-source search: links appear as soon as any source
   /// answers, the footer says which source is being asked, and the search
   /// always ends (links, or "No source had this episode" with Retry).
-  Future<void> _resolveSources() async {
+  ///
+  /// [auto] is the one quiet retry after the window comes back (see
+  /// [_onLifecycle]); any other search, Retry included, allows that retry
+  /// again.
+  Future<void> _resolveSources({bool auto = false}) async {
     final request = ++_sourceRequest;
     final eps = _seasonEps;
+    if (!auto) _autoRetryUsed = false;
+    _retryOnResume = false;
+    _awayDuringSearch = _windowAway(WidgetsBinding.instance.lifecycleState);
     unawaited(_searchSub?.cancel());
     _searchSub = null;
     setState(() {
@@ -351,8 +482,46 @@ class _DesktopBatchDownloadDialogState
             _sourcesFailed = true;
           }
         });
+        if (_sourcesFailed && _awayDuringSearch && !_autoRetryUsed) {
+          // The window was away for part of this search: ask once more when
+          // it is back. Nothing runs while it stays away.
+          if (WidgetsBinding.instance.lifecycleState ==
+              AppLifecycleState.resumed) {
+            _autoRetry();
+          } else {
+            _retryOnResume = true;
+          }
+        }
       },
     );
+  }
+
+  /// Minimized, hidden, or behind another window. On Windows "inactive" is
+  /// any loss of focus (Alt-Tab, a folder picker, a Cloudflare window), and
+  /// it counts on purpose: the logged Re:ZERO failure was inactive, never
+  /// hidden. The retry still runs at most once, and only when back in front.
+  static bool _windowAway(AppLifecycleState? state) =>
+      state != null && state != AppLifecycleState.resumed;
+
+  void _onLifecycle(AppLifecycleState state) {
+    if (!mounted) return;
+    if (_windowAway(state)) {
+      if (_searching) _awayDuringSearch = true;
+      return;
+    }
+    if (state == AppLifecycleState.resumed && _retryOnResume) _autoRetry();
+  }
+
+  /// The one quiet retry for a search that failed while the window was away.
+  void _autoRetry() {
+    if (!mounted || _submitting) return;
+    _retryOnResume = false;
+    _autoRetryUsed = true;
+    debugPrint(
+      '[download-search] nothing found while the window was away; '
+      'asking again',
+    );
+    _resolveSources(auto: true);
   }
 
   /// Sources that answered with links, in priority order. Every link is kept,
@@ -385,7 +554,10 @@ class _DesktopBatchDownloadDialogState
     _onCategoryMaybeChanged(previousCategory);
     // After this frame: the estimate reads the state just set.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _refreshEstimate();
+      if (!mounted) return;
+      _refreshEstimate();
+      // The preselected server may be DASH: read its qualities too.
+      _loadDashQualities();
     });
   }
 
@@ -452,6 +624,19 @@ class _DesktopBatchDownloadDialogState
       _solid = false;
       _estimating = source != null && episode != null && estimate != null;
     });
+    // DASH: the manifest declares each rendition's bitrate and the episode
+    // length, so the size is worked out here (an estimate, never "solid").
+    final dash = _serverIsDash ? _dash : null;
+    if (dash != null) {
+      final video = dash.videoIndexFor(dashWantedHeight(_quality));
+      final audio = dash.audioIndexFor(_server?.audioLang);
+      setState(() {
+        _perEpisode = dash.estimateBytes(video, audio);
+        _solid = false;
+        _estimating = false;
+      });
+      return;
+    }
     if (source == null || episode == null || estimate == null) return;
     DownloadSizeEstimate? est;
     try {
@@ -475,6 +660,7 @@ class _DesktopBatchDownloadDialogState
     if ((category == _category && !force) || _submitting) return;
     final request = ++_categoryRequest;
     _sourceRequest++;
+    _retryOnResume = false;
     _estimateRequest++;
     // The old cut's probe must not keep its "Trying X..." line alive.
     unawaited(_searchSub?.cancel());
@@ -547,6 +733,8 @@ class _DesktopBatchDownloadDialogState
     final previousCategory = _effectiveCategory;
     setState(() {
       _serverKeyPick = key;
+      // The old server's manifest heights no longer apply.
+      _dash = null;
       // A resolution the new server lacks moves to that server's best one.
       if (!_qualities.contains(_quality)) {
         final top = sortByQuality(_scopedSources).firstOrNull;
@@ -555,6 +743,8 @@ class _DesktopBatchDownloadDialogState
     });
     _onCategoryMaybeChanged(previousCategory);
     _refreshEstimate();
+    // A DASH server's real qualities come from its manifest.
+    _loadDashQualities();
   }
 
   /// A server pick of the other kind (SUB <-> DUB) changes which saved
@@ -570,6 +760,55 @@ class _DesktopBatchDownloadDialogState
 
   void _setQuality(String quality) {
     setState(() => _quality = quality);
+    _refreshEstimate();
+  }
+
+  // ── DASH qualities ──────────────────────────────────────────────────────
+
+  /// True when the picked server streams DASH (`.mpd`): its qualities live
+  /// inside the manifest, not in the link list. Encrypted (DRM) DASH is not
+  /// counted: the downloader cannot save it, so it keeps the old list.
+  bool get _serverIsDash {
+    final server = _server;
+    return server != null && DownloadManager.isDash(server) && !server.isDrm;
+  }
+
+  /// Reads the picked DASH server's manifest (the first episode's link) so
+  /// the Quality menu lists every height the stream really has, the same
+  /// 1080p / 720p / 480p the player offers. The chosen height then applies
+  /// to every episode (nearest lower one when an episode lacks it).
+  Future<void> _loadDashQualities() async {
+    final request = ++_dashRequest;
+    final server = _serverIsDash ? _server : null;
+    if (server == null) {
+      if (_dash != null || _dashLoading) {
+        setState(() {
+          _dash = null;
+          _dashLoading = false;
+        });
+      }
+      return;
+    }
+    setState(() {
+      _dash = null;
+      _dashLoading = true;
+    });
+    DashManifest? manifest;
+    try {
+      final read = widget.readDashManifest;
+      manifest = read != null
+          ? await read(server)
+          : await fetchDashManifest(server.url, server.headers);
+    } catch (_) {
+      manifest = null; // unreadable: the link's own quality stays listed
+    }
+    if (!mounted || request != _dashRequest) return;
+    setState(() {
+      _dashLoading = false;
+      _dash = (manifest?.heights.isNotEmpty ?? false) ? manifest : null;
+      // Keep the viewer's height when the manifest has it, else Best.
+      if (!_qualities.contains(_quality)) _quality = 'best';
+    });
     _refreshEstimate();
   }
 
@@ -1081,14 +1320,28 @@ class _DesktopBatchDownloadDialogState
             itemCount: visible.length,
             itemBuilder: (context, i) {
               final ep = visible[i];
-              final thumb = (ep.thumbnail?.isNotEmpty ?? false)
-                  ? ep.thumbnail!
+              // Episode still, then the show's wide picture, then the whole
+              // portrait poster over a soft fill (never cropped to 16:9).
+              final still = ep.thumbnail?.trim() ?? '';
+              final wide = widget.wideCoverUrl?.trim() ?? '';
+              final usePoster = still.isEmpty && wide.isEmpty;
+              final thumb = still.isNotEmpty
+                  ? still
+                  : wide.isNotEmpty
+                  ? wide
                   : widget.coverUrl;
               return _EpisodeTile(
                 key: ValueKey('batch-ep-${ep.id}'),
                 number: _epNum(ep),
                 title: ep.title.trim(),
-                image: _image(thumb, 360),
+                // 16:9 tiles: TMDB stills use the wide-image sizes.
+                image: _image(
+                  thumb,
+                  360,
+                  backdrop: !usePoster,
+                  whole: usePoster,
+                  noHeaders: still.isEmpty && wide.isNotEmpty,
+                ),
                 selected:
                     _selectedIds.contains(ep.id) &&
                     !_downloaded.contains(ep.id),
@@ -1103,7 +1356,20 @@ class _DesktopBatchDownloadDialogState
   }
 
   /// Network art with a quiet placeholder; empty urls never hit the network.
-  Widget _image(String url, int cacheWidth) {
+  /// Decoded at the tile's real screen pixels (width x display scale) so it
+  /// stays sharp on high-DPI monitors; [cacheWidth] is only used when the
+  /// tile has no fixed width. Known CDNs are asked for a size that covers it.
+  /// [backdrop] marks a wide (16:9) tile so TMDB is asked for its wide-image
+  /// sizes instead of the poster ones. [whole] shows the picture uncropped
+  /// over a soft fill (a portrait poster in a 16:9 tile). [noHeaders] skips
+  /// the cover headers for art that is not the source's own cover.
+  Widget _image(
+    String url,
+    int cacheWidth, {
+    bool backdrop = false,
+    bool whole = false,
+    bool noHeaders = false,
+  }) {
     final placeholder = ColoredBox(
       color: AppColors.surface2,
       child: Center(
@@ -1111,13 +1377,41 @@ class _DesktopBatchDownloadDialogState
       ),
     );
     if (url.isEmpty) return placeholder;
-    return CachedNetworkImage(
-      imageUrl: url,
-      httpHeaders: widget.coverHeaders,
-      fit: BoxFit.cover,
-      memCacheWidth: cacheWidth,
-      placeholder: (_, _) => placeholder,
-      errorWidget: (_, _, _) => placeholder,
+    return LayoutBuilder(
+      builder: (context, box) {
+        final decode = box.hasBoundedWidth
+            ? desktopArtworkDecodeWidth(
+                box.maxWidth,
+                MediaQuery.devicePixelRatioOf(context),
+              )
+            : cacheWidth;
+        final headers = noHeaders ? null : widget.coverHeaders;
+        final sharp = desktopArtworkUrl(
+          url,
+          targetWidth: decode,
+          backdrop: backdrop,
+        );
+        if (whole) {
+          return ProgressiveArtwork(
+            preview: ResizeImage(
+              CachedNetworkImageProvider(sharp, headers: headers),
+              width: decode,
+            ),
+            fitWhole: true,
+            fallback: placeholder,
+          );
+        }
+        return CachedNetworkImage(
+          imageUrl: sharp,
+          httpHeaders: headers,
+          fit: BoxFit.cover,
+          memCacheWidth: decode,
+          // Smoother downscaling than the package default, at no memory cost.
+          filterQuality: FilterQuality.medium,
+          placeholder: (_, _) => placeholder,
+          errorWidget: (_, _, _) => placeholder,
+        );
+      },
     );
   }
 
@@ -1276,12 +1570,18 @@ class _DesktopBatchDownloadDialogState
               key: const ValueKey('batch-quality'),
               caption: l10n.quality,
               tooltip: l10n.quality,
-              valueLabel: _quality == 'best' ? l10n.best : _quality,
+              // While a DASH server's manifest is being read the pill says
+              // so and waits: its real qualities are about to replace these.
+              valueLabel: _dashLoading
+                  ? l10n.loading
+                  : _quality == 'best'
+                  ? l10n.best
+                  : _quality,
               selected: _quality,
               options: [
                 for (final q in _qualities) (q, q == 'best' ? l10n.best : q),
               ],
-              onSelected: _submitting ? null : _setQuality,
+              onSelected: _submitting || _dashLoading ? null : _setQuality,
             ),
           ),
         ),

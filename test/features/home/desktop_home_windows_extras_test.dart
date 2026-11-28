@@ -163,7 +163,8 @@ void main() {
     final opacities = [
       for (final e in arrows.evaluate()) (e.widget as AnimatedOpacity).opacity,
     ];
-    expect(opacities, [0, 1]);
+    // A hidden arrow is not built at all.
+    expect(opacities, [1]);
     await mouse.removePointer();
     await tester.pumpWidget(const SizedBox());
   }, variant: _windows);
@@ -172,6 +173,29 @@ void main() {
     await tester.pumpWidget(_home());
     await tester.pumpAndSettle();
     expect(find.byType(DesktopRowScroller), findsNothing);
+  });
+
+  // Windows builds shelves further ahead, so their artwork is decoded
+  // before it scrolls into view; phone keeps Flutter's default.
+  testWidgets('Windows Home builds shelves further ahead', (tester) async {
+    await tester.pumpWidget(_home());
+    await tester.pumpAndSettle();
+    final page = tester.widget<CustomScrollView>(
+      find.byKey(const PageStorageKey('desktop-reference-home')),
+    );
+    // ignore: deprecated_member_use
+    expect(page.cacheExtent, desktopHomeCacheExtent);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: _windows);
+
+  testWidgets('phone Home keeps the default build-ahead', (tester) async {
+    await tester.pumpWidget(_home());
+    await tester.pumpAndSettle();
+    final page = tester.widget<CustomScrollView>(
+      find.byKey(const PageStorageKey('desktop-reference-home')),
+    );
+    // ignore: deprecated_member_use
+    expect(page.cacheExtent, isNull);
   });
 
   testWidgets('home-5: Previous, Next and dots step through features', (

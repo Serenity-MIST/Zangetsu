@@ -2,27 +2,54 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/backup/backup_payload.dart';
+import '../../core/backup/device_settings.dart';
+import '../../core/backup/source_install_runner.dart';
 import '../../core/desktop/desktop_chrome_colors.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/desktop_docked_panel.dart';
 import '../../l10n/l10n.dart';
 
-/// Windows restore preview (acct-4 Option A): shows when the backup was made
-/// and what is inside it with counts, lets the user tick which parts to
-/// restore, and warns that settings will be replaced. Returns the ticked
-/// bundles, or null when cancelled.
+/// What the user picked in the Windows restore preview.
+class RestoreChoice {
+  /// Creates a choice of [bundles], with appearance settings applied only
+  /// when [includeAppearance].
+  const RestoreChoice({required this.bundles, required this.includeAppearance});
+
+  /// The ticked parts.
+  final Set<BackupBundle> bundles;
+
+  /// Whether the backup's appearance settings (theme, font, poster style,
+  /// home rows, tabs, active source) replace this PC's.
+  final bool includeAppearance;
+}
+
+/// Windows restore preview (acct-4 Option A): shows when and on which kind of
+/// device the backup was made and what is inside it with counts, lets the
+/// user tick which parts to restore (and whether to take its appearance),
+/// and warns that settings will be replaced. Returns the choice, or null when
+/// cancelled.
 ///
 /// [payload] is the raw backup map (as read from a file or the cloud).
-Future<Set<BackupBundle>?> showRestorePreview(
+Future<RestoreChoice?> showRestorePreview(
   BuildContext context, {
   required Map<String, dynamic> payload,
   required String sourceLabel,
-}) => showDialog<Set<BackupBundle>>(
+}) => showDialog<RestoreChoice>(
   context: context,
   builder: (_) =>
       RestorePreviewDialog(payload: payload, sourceLabel: sourceLabel),
 );
+
+/// 'Made on: …' line for the device type saved in a backup.
+String backupDeviceText(Map<String, dynamic> payload) {
+  final device = backupDevice(payload);
+  return switch (device) {
+    kBackupDeviceWindows => 'Made on a Windows PC',
+    null => 'Made on a phone or TV (or an older Zangetsu version)',
+    _ => 'Made on: $device',
+  };
+}
 
 /// Display name of a bundle in the preview.
 /// Uses appL10n (no context needed); it follows the app language.
@@ -61,6 +88,7 @@ Future<RestoreResultAction> showRestoreResult(
   required List<String> failures,
   required bool canUndo,
   String? safetyCopyPath,
+  SourceInstallSummary? installs,
 }) async {
   final action = await showDialog<RestoreResultAction>(
     context: context,
@@ -97,14 +125,33 @@ Future<RestoreResultAction> showRestoreResult(
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  dialogContext.l10n.restoredParts(restored.map(restoreBundleLabel).join(', ')),
+                  dialogContext.l10n.restoredParts(
+                    restored.map(restoreBundleLabel).join(', '),
+                  ),
                   style: AppText.body.copyWith(color: AppColors.textPrimary),
                 ),
-                if (failures.isNotEmpty) ...[
+                if (installs != null && installs.total > 0) ...[
                   const SizedBox(height: 8),
                   Text(
-                    dialogContext.l10n.couldntReinstall(failures.join('\n')),
-                    style: AppText.caption,
+                    installSummaryText(installs),
+                    key: const ValueKey('restore-result-installs'),
+                    style: AppText.body.copyWith(color: AppColors.textPrimary),
+                  ),
+                ],
+                if (failures.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  // A long list (a cancelled restore of 30 sources) scrolls
+                  // inside the dialog instead of overflowing it.
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Text(
+                        dialogContext.l10n.couldntReinstall(
+                          failures.join('\n'),
+                        ),
+                        key: const ValueKey('restore-result-failures'),
+                        style: AppText.caption,
+                      ),
+                    ),
                   ),
                 ],
                 if (safetyCopyPath != null) ...[
@@ -167,6 +214,12 @@ Future<RestoreResultAction> showRestoreResult(
   return action ?? RestoreResultAction.later;
 }
 
+/// One line about the source installs of a restore, e.g. 'Installed 25 of
+/// 32 sources.' or 'Installed 7 of 32 sources before you cancelled.'
+String installSummaryText(SourceInstallSummary s) => s.cancelled
+    ? 'Installed ${s.installed} of ${s.total} sources before you cancelled.'
+    : 'Installed ${s.installed} of ${s.total} sources.';
+
 /// The rounded graphite dialog frame (radius 20, panel surface and edge),
 /// the same look as the desktop confirm and settings-choice dialogs.
 Widget _graphiteFrame(
@@ -227,9 +280,20 @@ class _RestorePreviewDialogState extends State<RestorePreviewDialog> {
   /// Parts to restore; starts as everything the backup holds.
   late final Set<BackupBundle> _ticked = {..._summary.keys};
 
+  /// Whether the backup's appearance settings are applied. On by default
+  /// only for a backup made on a Windows PC: a phone's poster style, font,
+  /// tabs and home rows don't fit the desktop app.
+  late bool _appearance = backupMadeOnWindows(widget.payload);
+
   void _confirm() {
     if (_ticked.isEmpty) return;
-    Navigator.of(context).pop({..._ticked});
+    Navigator.of(context).pop(
+      RestoreChoice(
+        bundles: {..._ticked},
+        includeAppearance:
+            _ticked.contains(BackupBundle.settings) && _appearance,
+      ),
+    );
   }
 
   /// '120 list items · 34 in Continue Watching', skipping zero counts.
@@ -238,9 +302,7 @@ class _RestorePreviewDialogState extends State<RestorePreviewDialog> {
       for (final c in counts)
         if (c.count > 0) backupCountText(context.l10n, c),
     ];
-    return parts.isEmpty
-        ? context.l10n.nothingSavedInPart
-        : parts.join(' · ');
+    return parts.isEmpty ? context.l10n.nothingSavedInPart : parts.join(' · ');
   }
 
   @override
@@ -275,8 +337,17 @@ class _RestorePreviewDialogState extends State<RestorePreviewDialog> {
               Text(
                 created == null
                     ? context.l10n.backupSourceDateUnknown(widget.sourceLabel)
-                    : context.l10n.backupSourceMadeOn(widget.sourceLabel, formatBackupDate(created)),
+                    : context.l10n.backupSourceMadeOn(
+                        widget.sourceLabel,
+                        formatBackupDate(created),
+                      ),
                 key: const ValueKey('restore-preview-date'),
+                style: AppText.caption,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                backupDeviceText(widget.payload),
+                key: const ValueKey('restore-preview-device'),
                 style: AppText.caption,
               ),
               const SizedBox(height: 14),
@@ -289,7 +360,14 @@ class _RestorePreviewDialogState extends State<RestorePreviewDialog> {
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
-                    children: [for (final b in BackupBundle.values) _row(b)],
+                    children: [
+                      for (final b in BackupBundle.values) ...[
+                        _row(b),
+                        if (b == BackupBundle.settings &&
+                            _summary.containsKey(BackupBundle.settings))
+                          _appearanceRow(),
+                      ],
+                    ],
                   ),
                 ),
               ),
@@ -378,6 +456,59 @@ class _RestorePreviewDialogState extends State<RestorePreviewDialog> {
                     present
                         ? _countsLine(counts)
                         : context.l10n.notInThisBackup,
+                    style: AppText.caption,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The 'Appearance' choice, indented under App settings: whether the
+  /// backup's look (theme, font, poster style, home rows, tabs, active
+  /// source) replaces this PC's. Disabled while App settings is unticked.
+  /// Phone-only settings such as the Android player are never applied,
+  /// whatever this says.
+  Widget _appearanceRow() {
+    final enabled = _ticked.contains(BackupBundle.settings);
+    void toggle() => setState(() => _appearance = !_appearance);
+    final fromPc = backupMadeOnWindows(widget.payload);
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: enabled ? toggle : null,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 34, top: 2, bottom: 6),
+        child: Row(
+          children: [
+            Checkbox(
+              key: const ValueKey('restore-preview-appearance'),
+              value: enabled && _appearance,
+              activeColor: AppColors.accent,
+              onChanged: enabled ? (_) => toggle() : null,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Appearance',
+                    style: AppText.body.copyWith(
+                      color: enabled
+                          ? AppColors.textPrimary
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                  Text(
+                    fromPc
+                        ? 'Theme, font, poster style, home rows, tabs and '
+                              'active source'
+                        : 'Theme, font, poster style, home rows, tabs and '
+                              'active source. Off because this backup was not '
+                              'made on a PC.',
                     style: AppText.caption,
                   ),
                 ],

@@ -41,6 +41,8 @@
 	"skip": "Skip",
 	"later": "Later",
 	"dismiss": "Dismiss",
+	"dragDownToDismiss": "Drag down to dismiss",
+	"releaseToDismiss": "Release to dismiss",
 	"refresh": "Refresh",
 	"more": "More",
 	"info": "Info",
@@ -557,6 +559,8 @@
 	"softwareAudioDolbyDTS": "Software audio (Dolby/DTS)",
 	"seekPreviewOnline": "Seek preview (online)",
 	"thumbnailsWhileScrubbingStreamsCostsExtraData": "Thumbnails while scrubbing streams — costs extra data",
+	"inAppMiniPlayer": "In-app mini-player",
+	"inAppMiniPlayerSubtitle": "Keep watching while browsing Zangetsu. Pinch to resize.",
 	"autoPictureInPicture": "Auto picture-in-picture",
 	"shrinkToAFloatingWindowWhenYouLeaveTheApp": "Shrink to a floating window when you leave the app",
 	"showQualityLabel": "Show quality label",
@@ -620,6 +624,8 @@
 	"seeAll": "See all",
 	"libraryLabel": "Library",
 	"sortBy": "Sort by",
+	"newEpisodeBadges": "New episode badges",
+	"comingSoonShort": "Soon",
 	"newCategory": "New category",
 	"personaGym": "Persona, Gym, …",
 	"deleteCategory": "Delete category",
@@ -688,6 +694,7 @@
 	"snapshot": "Snapshot",
 	"sleepTimer": "Sleep timer",
 	"pictureInPicture": "Picture-in-picture",
+	"switchPlayer": "Switch Player",
 	"cast": "Cast",
 	"playbackStats": "Playback stats",
 	"sleepTimerOn": "Sleep timer on",
@@ -715,7 +722,7 @@
 	"tapToUnlock": "Tap to unlock",
 	"subtitleDelay": "Subtitle delay",
 	"audioDelay": "Audio delay",
-	"androidPlayer": "Android Player (Experimental)",
+	"androidPlayer": "Android Player",
 	"androidPlayerUnavailable": "Android Player could not start",
 	"audioNormalization": "Audio normalization",
 	"searchSubtitlesOnline": "Search subtitles online",
@@ -762,7 +769,7 @@
 	"changeStatus": "Change status",
 	"tracking": "Tracking",
 	"noEpisodesAvailableFromThisSource": "No episodes available from this source",
-	"noChaptersAvailableFromThisSource": "No chapters available from this source",
+	"episodesNotYetAired": "Episodes not yet aired — check back later",
 	"noEpisodesMatchYourSearch": "No episodes match your search",
 	"everyChapterIsAlreadyDownloaded": "Every chapter is already downloaded",
 	"downloadChapters": "Download chapters",
@@ -791,7 +798,6 @@
 	"audio": "Audio",
 	"noEpisodesMatch": "No episodes match",
 	"selectEpisodes": "Select episodes",
-	"selectShort": "Select",
 	"startFrom": "Start from",
 	"jumpToEpisode2": "Jump to episode",
 	"downloadEpisodes": "Download episodes",
@@ -1011,6 +1017,7 @@
 	"markThisAndAllAboveAsWatched": "Mark this and all above as watched",
 	"playThisEpisodeWith": "Play this episode with",
 	"builtInPlayer": "Built-in player",
+	"mpvPlayer": "mpv",
 	"otherApps": "Other apps",
 	"seeAll2": "See All",
 	"webView": "WebView",
@@ -1024,6 +1031,11 @@
 	"addToYourList": "Add to your list",
 	"removeFromList": "Remove from list",
 	"customLists": "Custom lists",
+	"addToSeries": "Add to series",
+	"noSeries": "No series",
+	"newSeries": "New series",
+	"deleteSeries": "Delete series",
+	"deleteSeriesConfirm": "Delete this series? Your titles stay on My List.",
 	"notInAny": "Not in any",
 	"status2": "STATUS",
 	"applyChanges": "Apply changes",
@@ -1184,6 +1196,9 @@
 	"mangaYouAddAppearHere": "Manga you add appear here",
 	"novelsYouAddAppearHere": "Novels you add appear here",
 	"relations": "Relations",
+	"overview": "Overview",
+	"director": "Director",
+	"writer": "Writer",
 	"characters": "Characters",
 	"noCastInformation": "No cast information",
 	"noRelatedTitles": "No related titles",
@@ -1829,7 +1844,7 @@
 	"externalApp": "External app",
 	"noSubsResumeSuffix": " ·  no subs/resume",
 	"pickWhatShowsOverVideo": "Pick what shows over the video (appears with the controls). Like YouTube's \"Stats for nerds\".",
-	"styledSubtitlesLibassSubtitlePlayback": "Real .ass styling — fonts, positions, karaoke, signs. Best for anime. Applies from the next episode.",
+	"styledSubtitlesLibassSubtitlePlayback": "Real .ass styling — fonts, positions, karaoke, signs. Only mpv renders it fully; the Android player uses your style settings instead.",
 	"subtitleStyleSubtitle": "Font, colour, outline, opacity, size, position — with live preview",
 	"keySavedOnlineSearchEnabled": "Key saved — online search enabled",
 	"incognitoModeBlurb": "While on, searches, watch history, tracker scrobbling and Discord presence are paused — nothing is recorded until you turn it off.",
@@ -3185,6 +3200,11 @@
 	"androidCacheUnavailable": "Could not read the playback cache. Try opening this page again.",
 	"autoPlayerFallback": "Auto-switch player",
 	"autoPlayerFallbackDescription": "Experimental · Retry failed playback",
+	"ambientPlayer": "Ambient player screen",
+	"ambientPlayerDescription": "Tinted glow behind the portrait player, matched to the video",
+	"portraitVideoEdgeToEdge": "Edge-to-edge portrait video",
+	"noChaptersAvailableFromThisSource": "No chapters available from this source",
+	"selectShort": "Select",
 	"cloudStreamEngine": "CloudStream engine",
 	"trayStillRunningTitle": "Zangetsu is still running",
 	"trayStillRunningBusy": "Downloads keep going in the background. Open the app again from the tray icon.",
@@ -4008,6 +4028,8 @@
 	"notifyDownloadsSubtitle": "A Windows notification when a batch completes or something goes wrong.",
 	"taskbarProgressTitle": "Show download progress on the taskbar button",
 	"taskbarProgressSubtitle": "Fills the Zangetsu taskbar button and turns red if a download fails.",
+	"desktopParallelDownloadsNote": "Applies right away: raising it starts waiting episodes now, and the rest of a season joins as each episode's source is found. Lowering it lets running downloads finish first.",
+	"desktopConnectionsPerDownloadNote": "Direct-file and HLS episodes and manga pages use it. Hosts that can't split a file, DASH episodes and novel chapter images use one. Applies to downloads that start after the change.",
 	"dropFolderToImport": "Drop a folder to import downloads from it.",
 	"scanningEllipsis": "Scanning…",
 	"scanningNFolders": "Scanning {count} folders…",
@@ -4885,6 +4907,9 @@
 	"openTheShowPage": "Open the show page",
 	"fullPlayer": "Full player",
 	"fullPlayerDoubleClick": "Full player · double-click",
+	"theatreMode": "Theatre mode",
+	"exitTheatreMode": "Exit theatre mode",
+	"fullScreenMode": "Full screen",
 	"episodeRangeText": "Episode range",
 	"searchTitlesEllipsis": "Search titles...",
 	"checkingExtensionsForUpdates": "Checking extensions for updates…",
@@ -4939,5 +4964,75 @@
 	"desktopSearchTitlesInSources": "Search titles in these sources",
 	"desktopSourceHasNoSettings": "{name} has no settings",
 	"desktopPopularOn": "Popular on {source}",
-	"desktopCouldntLoadRepository": "Couldn't load this repository."
+	"desktopCouldntLoadRepository": "Couldn't load this repository.",
+	"playerHardwareDecodeRetrying": "Hardware decoding failed. Retrying in software.",
+	"floatingPlayerExpand": "Open the full player",
+	"floatingPlayerClose": "Close the mini player",
+	"desktopSourceLacksTitleStayAuto": "{source} doesn't have this title, so it stays on Auto Resolve",
+	"@desktopSourceLacksTitleStayAuto": {
+		"placeholders": {
+			"source": {
+				"type": "String"
+			}
+		}
+	},
+	"desktopDownloadedCut": "Downloaded · {cut}",
+	"@desktopDownloadedCut": {
+		"placeholders": {
+			"cut": {
+				"type": "String"
+			}
+		}
+	},
+	"desktopPlayingDownloadedCut": "Playing your downloaded {cut} copy",
+	"@desktopPlayingDownloadedCut": {
+		"placeholders": {
+			"cut": {
+				"type": "String"
+			}
+		}
+	},
+	"desktopSliderDefaultValue": "Default: {value}",
+	"@desktopSliderDefaultValue": {
+		"placeholders": {
+			"value": {
+				"type": "String"
+			}
+		}
+	},
+	"desktopDownloadsAtOnceUnit": "at once",
+	"desktopConnectionsUnit": "{count, plural, =1{connection} other{connections}}",
+	"@desktopConnectionsUnit": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"desktopPagesAheadUnit": "{count, plural, =1{page ahead} other{pages ahead}}",
+	"@desktopPagesAheadUnit": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"desktopSecondsUnit": "{count, plural, =1{second} other{seconds}}",
+	"@desktopSecondsUnit": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"desktopSourcesUnit": "{count, plural, =1{source} other{sources}}",
+	"@desktopSourcesUnit": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"desktopEpisodesAlreadyDownloaded": "These episodes are already downloaded.",
+	"desktopApproveInBrowserHint": "Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel."
 }

@@ -1,10 +1,14 @@
+import 'package:flutter/foundation.dart';
+
 import '../../core/di/injector.dart';
 import '../../core/download/download_source_search.dart';
+import '../../core/logging/lifecycle_label.dart';
 import '../../core/models/episode.dart';
 import '../../core/repository/catalogue_repository.dart';
 import '../../core/repository/source_repository.dart';
 import '../../core/zmode/match_store.dart';
 import '../../core/zmode/metadata_repository.dart';
+import '../../core/zmode/playback_resolver.dart';
 import '../../core/zmode/zmode_ids.dart';
 
 /// [id] when it names a real source rather than the catalogue pseudo-source.
@@ -34,6 +38,10 @@ String? _matchedSource(String zmEpisodeUrl) {
 /// pin / last played / kind default / Source Priority order — so a preferred
 /// source that hangs or has nothing no longer ends the download. Ordinary
 /// source episodes have one source to ask; that ask is bounded too.
+///
+/// Each source's outcome goes to the log as it settles, with the window's
+/// state at that moment, so a report of "no source" after minimizing can be
+/// checked against what each source really did.
 Stream<List<DownloadSourceStatus>> episodeDownloadSourceSearch({
   required Episode episode,
   required String category,
@@ -53,6 +61,14 @@ Stream<List<DownloadSourceStatus>> episodeDownloadSourceSearch({
       preferred: _realSource(preferredSourceId) ?? _matchedSource(episode.url),
     );
     if (candidates.isNotEmpty) {
+      // Windows: Aniyomi sources may wait their turn in the call gate (up to
+      // two of their budgets), so the whole search gets longer than its
+      // usual 90 s (see [PlaybackResolver.downloadAniyomiWallClock]).
+      final gated = candidates.any(
+        (c) =>
+            c.skipReason == null &&
+            PlaybackResolver.usesDownloadAniyomiBudget(c.id),
+      );
       return searchDownloadSources(
         candidates: [
           for (final c in candidates)
@@ -62,8 +78,14 @@ Stream<List<DownloadSourceStatus>> episodeDownloadSourceSearch({
               budget: c.budget,
               serial: c.serial,
               skipReason: c.skipReason,
+              freeWorkerAfter: c.freeWorkerAfter,
+              extendIf: c.extendIf,
             ),
         ],
+        wallClock: gated
+            ? PlaybackResolver.downloadAniyomiWallClock
+            : const Duration(seconds: 90),
+        onSettled: _logSettled,
         attempt: (id) async {
           final a = await resolver.attemptForDownload(
             episode.url,
@@ -92,5 +114,14 @@ Stream<List<DownloadSourceStatus>> episodeDownloadSourceSearch({
     resolve: () => metadata != null
         ? metadata.sources(episode.url, sourceId: sourceId, category: category)
         : repo.sources(episode.url, sourceId: sourceId),
+  );
+}
+
+/// One log line per source as the download search settles it.
+void _logSettled(DownloadSourceStatus row, Duration elapsed) {
+  final detail = row.detail == null ? '' : ' (${row.detail})';
+  debugPrint(
+    '[download-search] ${row.sourceId} ${row.phase.name} '
+    '${elapsed.inMilliseconds}ms lifecycle=${lifecycleLabel()}$detail',
   );
 }

@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:io';
-import 'package:watch_app/core/ui/nav_prefs.dart';
 
+import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -11,7 +12,11 @@ import 'package:get_it/get_it.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/anilist/anilist_service.dart';
 import 'package:watch_app/core/app_mode.dart';
+import 'package:watch_app/core/desktop/desktop_reveal.dart';
+import 'package:watch_app/core/discord/discord_rpc.dart';
 import 'package:watch_app/core/download/download_prefs.dart';
+import 'package:watch_app/core/logging/app_logger.dart';
+import 'package:watch_app/core/logging/log_report_service.dart';
 import 'package:watch_app/core/playback/playback_prefs.dart';
 import 'package:watch_app/core/playback/search_prefs.dart';
 import 'package:watch_app/core/profiles/viewer_profile.dart';
@@ -21,11 +26,9 @@ import 'package:watch_app/core/torrent/torrent_prefs.dart';
 import 'package:watch_app/core/provider/provider_registry.dart';
 import 'package:watch_app/core/state/active_source_cubit.dart';
 import 'package:watch_app/core/supabase/supabase_service.dart';
-import 'package:watch_app/core/desktop/desktop_reveal.dart';
 import 'package:watch_app/core/locale/locale_controller.dart';
-import 'package:watch_app/core/logging/app_logger.dart';
-import 'package:watch_app/core/logging/log_report_service.dart';
 import 'package:watch_app/core/theme/theme_controller.dart';
+import 'package:watch_app/core/ui/nav_prefs.dart';
 import 'package:watch_app/core/tracker/mal_service.dart';
 import 'package:watch_app/core/tracker/simkl_service.dart';
 import 'package:watch_app/features/auth/auth_cubit.dart';
@@ -218,9 +221,9 @@ void main() {
   });
 
   tearDown(() async {
+    await activeCubit.close();
     SettingsScreen.debugDesktopWorkspaceOverride = null;
     debugRevealOverride = null;
-    await activeCubit.close();
     await GetIt.instance.reset();
     await Hive.deleteFromDisk();
     if (hiveDir.existsSync()) await hiveDir.delete(recursive: true);
@@ -258,13 +261,13 @@ void main() {
   }
 
   testWidgets(
-    'top level shows one combined profile row and one row per section',
+    'top level shows separate profile and account rows and one row per section',
     (tester) async {
       await pumpSettings(tester);
 
       // Each section is now a single drill-down row.
       for (final section in const [
-        'Account & sync',
+        'Connected services',
         'Sources',
         'Playback',
         'Downloads',
@@ -278,9 +281,11 @@ void main() {
           reason: 'category: $section',
         );
       }
-      expect(find.text('Profiles & account'), findsOneWidget);
-      expect(find.text('Watching as Home · Not signed in'), findsOneWidget);
-      expect(find.text('Profiles'), findsNothing);
+      // Profile and login are two separate rows.
+      expect(find.text('Watching as Home'), findsOneWidget);
+      expect(find.text('Zangetsu account'), findsOneWidget);
+      expect(find.text('Sign in to sync'), findsOneWidget);
+      expect(find.text('Profiles'), findsOneWidget);
       // Notifications is Android-only (its sole entry), so its category is absent
       // on the non-Android test host.
       expect(find.text('Notifications'), findsNothing);
@@ -294,30 +299,103 @@ void main() {
   testWidgets('route-pushed Settings shows a visible back button', (
     tester,
   ) async {
+    GetIt.instance.registerSingleton<DiscordRpc>(DiscordRpc(Dio()));
     await pumpSettings(tester, openFromProfile: true);
-    await tester.tap(find.byTooltip('Profile menu'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('App settings'));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
 
     expect(find.byType(AppBar), findsOneWidget);
     expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Settings.'), findsNothing);
+
+    await tester.tap(find.text('Connected services'));
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsNothing);
+    expect(find.text('Connected services'), findsOneWidget);
+    expect(find.text('WATCH TRACKING'), findsOneWidget);
+    expect(find.text('AniList'), findsOneWidget);
+    expect(find.text('Not connected'), findsNWidgets(3));
+    expect(find.text('ACTIVITY SHARING'), findsOneWidget);
+    expect(find.text('Discord'), findsOneWidget);
+    expect(find.text('Off'), findsOneWidget);
+    expect(find.text('Connections'), findsNothing);
+    expect(find.text('Backup & Restore'), findsNothing);
+    expect(find.text('Sync library to cloud'), findsNothing);
   });
 
   testWidgets(
-    'combined profile row opens viewer manager and keeps sign-in available',
+    'profile row opens the viewer manager, Account row keeps sign-in available',
     (tester) async {
       await pumpSettings(tester);
 
-      await tester.tap(find.text('Profiles & account'));
+      await tester.tap(find.text('Profiles'));
       await tester.pumpAndSettle();
 
       expect(find.text('Profiles'), findsOneWidget);
-      expect(find.text('Ask who is watching on launch'), findsOneWidget);
+      expect(find.text('Ask on launch'), findsOneWidget);
+      expect(find.text('Current profile'), findsOneWidget);
+      expect(find.text('Edit profile'), findsOneWidget);
+      expect(find.text('Switch profile'), findsOneWidget);
+      // Login no longer lives on the Profiles screen.
+      expect(find.text('Sign in'), findsNothing);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Zangetsu account'));
+      await tester.pumpAndSettle();
+
       expect(find.text('Not signed in'), findsOneWidget);
       expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Backup & Restore'), findsOneWidget);
+      expect(find.text('Sync library to cloud'), findsNothing);
     },
   );
+
+  testWidgets('switching from Profiles reuses the viewer picker', (
+    tester,
+  ) async {
+    final profiles = GetIt.instance<ViewerProfileStore>();
+    final leo = await tester.runAsync(() async {
+      await profiles.loadForUser();
+      return profiles.create('Leo', isKids: true);
+    });
+    await pumpSettings(tester);
+
+    await tester.tap(find.text('Profiles'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Switch profile'));
+    await tester.pumpAndSettle();
+
+    expect(find.text("Who's watching?"), findsOneWidget);
+    await tester.runAsync(() async {
+      final switched = Completer<void>();
+      void onRevision() => switched.complete();
+      profiles.revision.addListener(onRevision);
+      try {
+        await tester.tap(find.text('Leo').first);
+        await switched.future.timeout(const Duration(seconds: 3));
+      } finally {
+        profiles.revision.removeListener(onRevision);
+      }
+    });
+    await tester.pumpAndSettle();
+
+    expect(profiles.activeId, leo!.id);
+    expect(find.text('Current profile · Kids profile'), findsOneWidget);
+    expect(find.byTooltip('Edit Home'), findsOneWidget);
+    expect(find.byIcon(Icons.more_horiz_rounded), findsNothing);
+    expect(find.text('Switch profile'), findsOneWidget);
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete profile'), findsOneWidget);
+    await tester.tap(find.text('Delete profile'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete profile?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+    await tester.pumpAndSettle();
+    expect(profiles.activeId, leo.id);
+  });
 
   testWidgets('tapping a category drills into its settings', (tester) async {
     await pumpSettings(tester);
@@ -335,14 +413,11 @@ void main() {
     expect(find.text('About'), findsNothing);
   });
 
-  test(
-    'Android Player is marked experimental in the player settings label',
-    () {
-      final l10n = lookupAppLocalizations(const Locale('en'));
+  test('Android Player uses its shipping label', () {
+    final l10n = lookupAppLocalizations(const Locale('en'));
 
-      expect(l10n.androidPlayer, 'Android Player (Experimental)');
-    },
-  );
+    expect(l10n.androidPlayer, 'Android Player');
+  });
 
   testWidgets('Reading section has a Reader entry that opens reader defaults', (
     tester,
@@ -455,6 +530,40 @@ void main() {
     );
   });
 
+  testWidgets('a leaf opens, scrolls to the match, and highlights it', (
+    tester,
+  ) async {
+    await pumpSettings(tester);
+    await tester.binding.setSurfaceSize(const Size(390, 740));
+    await tester.pumpAndSettle();
+    final prefs = GetIt.instance<PlaybackPrefs>();
+    final original = prefs.autoSkipEd;
+
+    await tester.enterText(find.byType(TextField), 'auto skip ending');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Auto-skip ending'));
+    await tester.pumpAndSettle();
+
+    final target = find.byKey(const ValueKey('settings-search-highlight'));
+    expect(target, findsOneWidget);
+    expect(tester.getRect(target).bottom, lessThanOrEqualTo(740));
+    expect(tester.getRect(target).top, greaterThan(56));
+    final decoration =
+        tester.widget<AnimatedContainer>(target).foregroundDecoration
+            as BoxDecoration;
+    expect(decoration.color, isNot(Colors.transparent));
+    expect(prefs.autoSkipEd, original);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(
+      (tester.widget<AnimatedContainer>(target).foregroundDecoration
+              as BoxDecoration)
+          .color,
+      Colors.transparent,
+    );
+  });
+
   testWidgets('search cuts across every section (flat filtered list)', (
     tester,
   ) async {
@@ -463,37 +572,13 @@ void main() {
     await tester.enterText(find.byType(TextField), 'backup');
     await tester.pumpAndSettle();
 
-    // The matching tile surfaces regardless of its section…
-    expect(find.text('Backup & Restore'), findsOneWidget);
-    // …and non-matching tiles/categories are filtered out.
+    expect(find.text('Backup & Restore'), findsNothing);
     expect(find.text('Providers'), findsNothing);
     expect(find.text('Sources'), findsNothing);
-  });
 
-  group('sync library partial failure message', () {
-    test('names what synced, what failed and how to retry', () {
-      expect(
-        syncPartialFailureMessage(pushed: 12, failed: 3),
-        "Synced 12 items, but 3 items couldn't be uploaded. "
-        'Run Sync library again to retry.',
-      );
-    });
-
-    test('uses singular wording for one item', () {
-      expect(
-        syncPartialFailureMessage(pushed: 1, failed: 1),
-        "Synced 1 item, but 1 item couldn't be uploaded. "
-        'Run Sync library again to retry.',
-      );
-    });
-
-    test('does not claim anything synced when nothing did', () {
-      expect(
-        syncPartialFailureMessage(pushed: 0, failed: 2),
-        "Couldn't sync your library: 2 items couldn't be uploaded. "
-        'Check your connection and try again.',
-      );
-    });
+    await tester.tap(find.text('Zangetsu account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Backup & Restore'), findsOneWidget);
   });
 
   test('Windows log file name is stamped to the minute', () {
@@ -550,9 +635,9 @@ void main() {
       // export and the fallback copy.
       final temp = Directory('${ioRoot.path}${Platform.pathSeparator}temp')
         ..createSync();
-      final support =
-          Directory('${ioRoot.path}${Platform.pathSeparator}support')
-            ..createSync();
+      final support = Directory(
+        '${ioRoot.path}${Platform.pathSeparator}support',
+      )..createSync();
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/path_provider'),
         (call) async => call.method == 'getApplicationSupportDirectory'

@@ -153,7 +153,24 @@ void main() {
   });
 
   group('Player opens in (Windows orientation pref)', () {
-    test('stored values open the matching layout', () {
+    test('Windows opens the watch page for every stored value', () {
+      for (final v in ['portrait', 'landscape', 'system']) {
+        for (final wide in [true, false]) {
+          expect(
+            initialPresentation(
+              isTv: false,
+              orientation: v,
+              isLandscape: wide,
+              windows: true,
+            ),
+            PlayerPresentation.watchPage,
+            reason: '$v wide=$wide',
+          );
+        }
+      }
+    });
+
+    test('phone still follows the stored value', () {
       PlayerPresentation open(String v, {bool wide = true}) =>
           initialPresentation(isTv: false, orientation: v, isLandscape: wide);
       expect(open('portrait'), PlayerPresentation.watchPage);

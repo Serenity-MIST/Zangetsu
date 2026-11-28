@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -98,28 +100,190 @@ void main() {
       expect(fake.log, ['tray']);
     });
 
-    test('a second request while the dialog is open is ignored', () async {
-      final fake = _FakeClose();
-      final first = DesktopCloseGuard.handleCloseRequest(
+    group('a second request while the question is open', () {
+      late DateTime now;
+      late _FakeClose fake;
+      late Completer<DesktopCloseChoice?> answer;
+
+      // Starts a first close that asks and waits for [answer].
+      Future<void> askFirst({Future<void> Function()? quit}) {
+        return DesktopCloseGuard.handleCloseRequest(
+          actions: DesktopCloseActions(
+            quit: quit ?? fake.actions.quit,
+            hideToTray: fake.actions.hideToTray,
+            confirm: (count) {
+              fake.log.add('confirm');
+              return answer.future;
+            },
+            // The real dialog closes itself without an answer.
+            dismiss: () {
+              fake.log.add('dismiss');
+              if (!answer.isCompleted) answer.complete(null);
+            },
+          ),
+          behaviour: 'ask',
+          activeCount: 1,
+        );
+      }
+
+      // A repeated close; its own actions must never run.
+      Future<void> closeAgain() => DesktopCloseGuard.handleCloseRequest(
         actions: DesktopCloseActions(
-          quit: fake.actions.quit,
-          hideToTray: fake.actions.hideToTray,
-          // Never answers during the second request.
-          confirm: (count) async {
-            fake.log.add('confirm');
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-            return DesktopCloseChoice.cancel;
-          },
+          quit: () async => fake.log.add('wrong-quit'),
+          hideToTray: () async => fake.log.add('wrong-tray'),
+          confirm: (_) async => null,
         ),
         behaviour: 'ask',
         activeCount: 1,
       );
-      await DesktopCloseGuard.handleCloseRequest(
-        actions: fake.actions,
+
+      setUp(() {
+        now = DateTime(2026, 1, 1, 12);
+        DesktopCloseGuard.debugNow = () => now;
+        fake = _FakeClose();
+        answer = Completer<DesktopCloseChoice?>();
+      });
+
+      test('quits when it comes a moment after the first', () async {
+        final first = askFirst();
+        now = now.add(const Duration(milliseconds: 1500));
+        await closeAgain();
+        expect(fake.log, ['confirm', 'dismiss', 'quit']);
+        // A third click while quitting does nothing more.
+        now = now.add(const Duration(seconds: 2));
+        await closeAgain();
+        await first;
+        expect(fake.log, ['confirm', 'dismiss', 'quit']);
+      });
+
+      test('is ignored as a double-click when it comes too soon', () async {
+        final first = askFirst();
+        now = now.add(const Duration(milliseconds: 200));
+        await closeAgain();
+        expect(fake.log, ['confirm']);
+        // A later, deliberate click still quits.
+        now = now.add(DesktopCloseGuard.secondRequestGap);
+        await closeAgain();
+        expect(fake.log, ['confirm', 'dismiss', 'quit']);
+        await first;
+      });
+
+      // Reported: a quick second click on the app's X was ignored as a
+      // double-click and the app looked stuck.
+      test('a click on the X quits at once, however soon', () async {
+        final first = askFirst();
+        now = now.add(const Duration(milliseconds: 150));
+        await DesktopCloseGuard.closeButtonPressed(
+          requestClose: () async => fake.log.add('wrong-request'),
+        );
+        expect(fake.log, ['confirm', 'dismiss', 'quit']);
+        await first;
+      });
+
+      test('the X asks normally when no question is open', () async {
+        await DesktopCloseGuard.closeButtonPressed(
+          requestClose: () async => fake.log.add('request'),
+        );
+        expect(fake.log, ['request']);
+      });
+
+      test('Cancel still cancels and a new close asks again', () async {
+        final first = askFirst();
+        answer.complete(DesktopCloseChoice.cancel);
+        await first;
+        expect(fake.log, ['confirm']);
+        answer = Completer<DesktopCloseChoice?>();
+        final second = askFirst();
+        answer.complete(DesktopCloseChoice.tray);
+        await second;
+        expect(fake.log, ['confirm', 'confirm', 'tray']);
+      });
+
+      test('a fresh close after a forced quit is handled normally', () async {
+        final first = askFirst();
+        now = now.add(const Duration(seconds: 2));
+        await closeAgain();
+        await first;
+        answer = Completer<DesktopCloseChoice?>();
+        final next = askFirst();
+        answer.complete(DesktopCloseChoice.tray);
+        await next;
+        expect(fake.log, ['confirm', 'dismiss', 'quit', 'confirm', 'tray']);
+      });
+
+      test('holding Alt+F4 down does not quit', () async {
+        final first = askFirst();
+        // Key repeat: a first repeat after the longest delay (1 s), then a
+        // stream at the slowest repeat rate (400 ms) for five seconds.
+        now = now.add(const Duration(milliseconds: 1000));
+        await closeAgain();
+        for (var i = 0; i < 12; i++) {
+          now = now.add(const Duration(milliseconds: 400));
+          await closeAgain();
+        }
+        // ... and at the fast rate too.
+        for (var i = 0; i < 30; i++) {
+          now = now.add(const Duration(milliseconds: 33));
+          await closeAgain();
+        }
+        expect(fake.log, ['confirm']);
+        // After letting go, a deliberate new click quits.
+        now = now.add(const Duration(milliseconds: 800));
+        await closeAgain();
+        expect(fake.log, ['confirm', 'dismiss', 'quit']);
+        await first;
+      });
+
+      test('the question stays busy until the forced quit is done', () async {
+        final quitting = Completer<void>();
+        var finished = false;
+        final first = askFirst(
+          quit: () {
+            fake.log.add('quit');
+            return quitting.future;
+          },
+        ).then((_) => finished = true);
+        now = now.add(const Duration(seconds: 2));
+        final forced = closeAgain();
+        await Future<void>.delayed(Duration.zero);
+        expect(fake.log, ['confirm', 'dismiss', 'quit']);
+        // The dialog is gone, but a new close while quitting asks nothing.
+        now = now.add(const Duration(seconds: 2));
+        await closeAgain();
+        expect(fake.log, ['confirm', 'dismiss', 'quit']);
+        expect(finished, isFalse);
+        quitting.complete();
+        await forced;
+        await first;
+        expect(finished, isTrue);
+      });
+    });
+
+    test('a repeated request while quitting is ignored', () async {
+      final quitting = Completer<void>();
+      final log = <String>[];
+      final first = DesktopCloseGuard.handleCloseRequest(
+        actions: DesktopCloseActions(
+          quit: () {
+            log.add('quit');
+            return quitting.future;
+          },
+          hideToTray: () async => log.add('tray'),
+          confirm: (_) async => null,
+        ),
         behaviour: 'quit',
       );
+      await DesktopCloseGuard.handleCloseRequest(
+        actions: DesktopCloseActions(
+          quit: () async => log.add('second-quit'),
+          hideToTray: () async => log.add('second-tray'),
+          confirm: (_) async => null,
+        ),
+        behaviour: 'quit',
+      );
+      quitting.complete();
       await first;
-      expect(fake.log, ['confirm']);
+      expect(log, ['quit']);
     });
   });
 
@@ -188,6 +352,30 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('close-guard-tray')));
     await tester.pumpAndSettle();
     expect(picked, DesktopCloseChoice.tray);
+  });
+
+  testWidgets('close dialog text for one download', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: DesktopCloseDialog(activeCount: 1)),
+    );
+    expect(find.text('1 download in progress'), findsOneWidget);
+    expect(find.textContaining('Quitting stops them.'), findsOneWidget);
+  });
+
+  test('running work of one source alone', () {
+    DesktopBackgroundWork.register('other', label: 'S', activeCount: () => 1);
+    DesktopBackgroundWork.register(
+      'downloads',
+      label: 'D',
+      activeCount: () => 2,
+    );
+    addTearDown(() {
+      DesktopBackgroundWork.unregister('other');
+      DesktopBackgroundWork.unregister('downloads');
+    });
+    expect(DesktopBackgroundWork.activeCountOf('other'), 1);
+    expect(DesktopBackgroundWork.activeCountOf('missing'), 0);
+    expect(DesktopBackgroundWork.activeCount, 3);
   });
 
   group('native events', () {

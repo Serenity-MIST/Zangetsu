@@ -170,7 +170,8 @@ class MangaBakaService extends ChangeNotifier implements Tracker {
     _pending = pending;
     // Older builds discarded expired access tokens without trying their saved
     // refresh token. Recover that existing approval before opening a browser.
-    if (await _refreshSession()) {
+    // Windows only: phone and TV keep the upstream drop-and-reconnect flow.
+    if (_renewsSessions && await _refreshSession()) {
       await _fetchUserInfo();
       await _fetchViewer();
       notifyListeners();
@@ -539,6 +540,9 @@ class MangaBakaService extends ChangeNotifier implements Tracker {
         '${Environment.mangabakaApi}/v1/my/library',
       );
       if (res.statusCode == 401) {
+        // Phone/TV: the upstream drop-the-token handling (Windows already
+        // tried a refresh inside [_authenticated]).
+        if (!_renewsSessions) await _onUnauthorized();
         return const [];
       }
       final d = res.data;
@@ -639,6 +643,20 @@ class MangaBakaService extends ChangeNotifier implements Tracker {
     return id is int ? id : int.tryParse('$id');
   }
 
+  /// True when an expired or rejected token is renewed with the saved refresh
+  /// token. Windows only (target platform, so tests can override it); phone
+  /// and TV keep the upstream behaviour of dropping the token on a 401.
+  static bool get _renewsSessions =>
+      defaultTargetPlatform == TargetPlatform.windows;
+
+  /// Upstream phone/TV 401 handling: the token died (revoked, or expired), so
+  /// drop it and let the UI offer Connect again rather than failing silently
+  /// on every call from here on.
+  Future<void> _onUnauthorized() async {
+    await _box.delete('accessToken');
+    notifyListeners();
+  }
+
   /// Serializes token rotation: concurrent library reads must not reuse the
   /// same one-time refresh token. Transient failures preserve the saved session.
   Future<bool> _refreshSession() async {
@@ -694,11 +712,24 @@ class MangaBakaService extends ChangeNotifier implements Tracker {
 
   /// Retries an authenticated API operation once after renewing its token.
   /// Public metadata and OAuth exchanges never pass through this helper.
+  /// Off Windows it is the plain upstream request: no refresh, and callers
+  /// handle a 401 with [_onUnauthorized] exactly as upstream did.
   Future<Response<dynamic>> _authenticated(
     String method,
     String url, {
     dynamic data,
   }) async {
+    if (!_renewsSessions) {
+      return _dio.request<dynamic>(
+        url,
+        data: data,
+        options: Options(
+          method: method,
+          headers: _headers,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      );
+    }
     final expires = _box.get('expiresAt');
     if (expires is int &&
         expires <= DateTime.now().millisecondsSinceEpoch + 30000) {
@@ -918,6 +949,7 @@ class MangaBakaService extends ChangeNotifier implements Tracker {
         '${Environment.mangabakaApi}/v1/my/library/$seriesId',
         data: body,
       );
+      if (!_renewsSessions && r.statusCode == 401) await _onUnauthorized();
       if (r.statusCode != 404) {
         // track-2: tell the sync outbox whether the edit landed, so a
         // failed one is queued and retried (no-op outside a watched write).

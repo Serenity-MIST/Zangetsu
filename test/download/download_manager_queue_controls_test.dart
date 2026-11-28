@@ -10,6 +10,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:watch_app/core/desktop/desktop_native.dart';
 import 'package:watch_app/core/desktop/desktop_recycle_bin.dart';
@@ -62,6 +63,12 @@ class _NativeDownloads implements FileDownloader {
 
   @override
   Future<bool> cancelTaskWithId(String taskId) async => true;
+
+  /// Ids whose partial bytes the native downloader still holds.
+  final resumable = <String>{};
+  @override
+  Future<bool> taskCanResume(Task task) async =>
+      resumable.contains(task.taskId);
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
@@ -317,6 +324,50 @@ void main() {
       expect(manager.all, isEmpty);
     }, skip: !Platform.isWindows);
 
+    // A re-download that failed still owns the older, complete episode; the
+    // same goes for a finished file that was away or lacks its audio choice.
+    test('a whole file of a failed entry goes to the Recycle Bin', () async {
+      final base = await enqueue('kept');
+      for (final (name, change) in <(String, Map<String, Object?>)>[
+        ('superseded', {'status': 'unsupported', 'supersededPath': 'x'}),
+        ('retained', {'status': 'failed', 'retainedMediaPaths': ['x']}),
+        ('away', {
+          'status': 'failed',
+          'error': missingSavedDownloadMessage,
+          'filePath': 'x',
+        }),
+        ('audio', {
+          'status': 'failed',
+          'pendingAudioFinalization': true,
+          'filePath': 'x',
+        }),
+      ]) {
+        recycled.clear();
+        final media = File('${root.path}/$name.mp4');
+        await media.writeAsBytes([1, 2, 3]);
+        Object? own(Object? value) => value == 'x' ? media.path : value;
+        await Hive.box<Map>(DownloadManager.boxName).put(base.id, {
+          ...base.toMap(),
+          for (final e in change.entries)
+            e.key: e.value is List
+                ? [for (final v in e.value! as List) own(v)]
+                : own(e.value),
+        });
+        manager.dispose();
+        manager = DownloadManager(
+          _Catalogue(),
+          DownloadPrefs(),
+          null,
+          Dio()..httpClientAdapter = _PlainHost(),
+          native,
+        )..setup();
+        await manager.retiredCleanupCompleted;
+        await manager.delete(manager.all.single);
+        expect(recycled, [media.path], reason: name);
+        expect(manager.all, isEmpty, reason: name);
+      }
+    }, skip: !Platform.isWindows);
+
     test('an unfinished download is deleted for good', () async {
       final base = await enqueue('partial');
       final media = File('${root.path}/partial.mp4');
@@ -340,6 +391,263 @@ void main() {
       expect(await media.exists(), isFalse);
     }, skip: !Platform.isWindows);
   });
+
+  group('dead downloads remove themselves at start-up', () {
+    /// Restarts the manager over [records] and waits for the clean-up.
+    Future<void> restart(List<DownloadRecord> records) async {
+      final box = Hive.box<Map>(DownloadManager.boxName);
+      await box.clear();
+      for (final r in records) {
+        await box.put(r.id, r.toMap());
+      }
+      manager.dispose();
+      manager = DownloadManager(
+        _Catalogue(),
+        DownloadPrefs(),
+        null,
+        Dio()..httpClientAdapter = _PlainHost(),
+        native,
+      )..setup();
+      await manager.retiredCleanupCompleted;
+      await settle();
+    }
+
+    DownloadRecord rec(
+      String id,
+      DownloadStatus status, {
+      String? error,
+      Map<String, Object?> more = const {},
+    }) => DownloadRecord.fromMap({
+      'id': id,
+      'sourceId': 'zm',
+      'showId': 'frieren',
+      'showTitle': 'Frieren',
+      'showUrl': '/frieren',
+      'episodeId': id,
+      'episodeUrl': '/$id',
+      'episodeTitle': id,
+      'storageKey': 'key-$id',
+      'downloadRoot': root.path,
+      'category': 'dub',
+      'quality': 'best',
+      'status': status.name,
+      'error': error,
+      'createdAt': 1,
+      ...more,
+    });
+
+    Set<String> ids() => manager.all.map((r) => r.id).toSet();
+
+    test('unsupported and empty failed entries go, for good', () async {
+      // A subtitle saved for the dead episode goes with it.
+      final sub = File('${root.path}/dead.vtt');
+      await sub.writeAsString('WEBVTT');
+      await restart([
+        rec('e8', DownloadStatus.unsupported,
+            error: 'No downloadable stream for the selected dub audio'),
+        rec('e10', DownloadStatus.failed, error: 'Resolve failed', more: {
+          'subtitles': [
+            {'lang': 'en', 'path': sub.path},
+          ],
+        }),
+        rec('e9', DownloadStatus.paused),
+      ]);
+      expect(ids(), {'e9'});
+      expect(Hive.box<Map>(DownloadManager.boxName).keys, ['e9']);
+      expect(await sub.exists(), isFalse);
+      expect(manager.queueItems.map((r) => r.id), ['e9']);
+    });
+
+    test('anything with a file, partial data or a future stays', () async {
+      final media = File('${root.path}/media.mp4');
+      await media.writeAsBytes([1, 2, 3]);
+      native.resumable.add('bytes');
+      await restart([
+        rec('file', DownloadStatus.failed, more: {'filePath': media.path}),
+        rec('older-copy', DownloadStatus.unsupported, more: {
+          'retainedMediaPaths': [media.path],
+        }),
+        rec('replaced', DownloadStatus.failed,
+            more: {'supersededPath': media.path}),
+        rec('bytes', DownloadStatus.failed, more: {'progress': .4}),
+        rec('audio', DownloadStatus.failed, more: {
+          'pendingAudioFinalization': true,
+          'filePath': '${root.path}/audio.mp4',
+        }),
+        rec('away', DownloadStatus.failed, error: missingSavedDownloadMessage,
+            more: {'filePath': '${root.path}/away.mp4', 'progress': 1.0}),
+        rec('disk', DownloadStatus.failed, more: {'recoveredFromDisk': true}),
+        rec('torrent', DownloadStatus.failed,
+            more: {'isTorrent': true, 'progress': .2}),
+        rec('unplugged', DownloadStatus.failed, more: {
+          'retainedMediaPaths': [r'Q:\no-such-drive\x.mp4'],
+        }),
+        rec('done', DownloadStatus.done, more: {'filePath': media.path}),
+      ]);
+      expect(ids(), {
+        'file', 'older-copy', 'replaced', 'bytes', 'audio', 'away', 'disk',
+        'torrent', 'unplugged', 'done',
+      });
+    });
+
+    test('a partial file in the show folder keeps the entry', () async {
+      // Let the manager name the file itself: a HLS / DASH transfer writes it
+      // as the native one does, in Videos/<show>.
+      await enqueue('partial');
+      final path = await taskFor('partial').filePath();
+      final base = byEpisode('partial');
+      await File(path).parent.create(recursive: true);
+      await File('$path.part').writeAsBytes([1, 2, 3]);
+      final failed = base.copyWith(
+        status: DownloadStatus.failed,
+        error: () => 'The download engine could not finish',
+      );
+      await restart([failed]);
+      expect(ids(), {failed.id});
+      // Once the bytes are gone, only a subtitle beside it, it goes too.
+      await File('$path.part').delete();
+      await File(p.setExtension(path, '.vtt')).writeAsString('WEBVTT');
+      await restart([failed]);
+      expect(ids(), isEmpty);
+    });
+
+    test('leftover bytes keep a failed entry, not an unsupported one',
+        () async {
+      native.resumable.addAll(['failed', 'unsupported']);
+      await restart([
+        rec('failed', DownloadStatus.failed, more: {'progress': .4}),
+        rec('unsupported', DownloadStatus.unsupported, more: {'progress': .4}),
+      ]);
+      expect(ids(), {'failed'});
+    });
+
+    test('an interrupted audio swap keeps the entry after a retry', () async {
+      final show = await Directory('${root.path}/swap').create();
+      final scratch = await Directory(
+        '${show.path}/.zangetsu-file-audio-ab',
+      ).create();
+      await File('${scratch.path}/original.mp4').writeAsBytes([1, 2, 3]);
+      final journal = File('${scratch.path}/publish.json');
+      await journal.writeAsString('{}');
+      final failed = rec('swap', DownloadStatus.failed, more: {
+        'retainedMediaPaths': ['${show.path}/video.mp4'],
+      });
+      await restart([failed]);
+      expect(ids(), {'swap'});
+      // Without a journal nothing was moved away: the entry can go.
+      await journal.delete();
+      await restart([failed]);
+      expect(ids(), isEmpty);
+    });
+
+    test('the last link from found files to their show page stays, hidden',
+        () async {
+      final media = File('${root.path}/found.mp4');
+      await media.writeAsBytes([1, 2, 3]);
+      final found = rec('found', DownloadStatus.done, more: {
+        'sourceId': 'local-files',
+        'showId': 'local:1',
+        'showTitle': 'frieren',
+        'recoveredFromDisk': true,
+        'filePath': media.path,
+      });
+      final older = rec('e8', DownloadStatus.unsupported);
+      final newer = rec('e10', DownloadStatus.failed, more: {'createdAt': 9});
+      await restart([newer, older, found]);
+      // One of the two is enough, and it is neither listed nor retried.
+      expect(ids(), {'found', 'e10'});
+      expect(manager.queueItems, isEmpty);
+      expect(await manager.retryFailed(), 0);
+      // Downloading that episode again lists it like any other.
+      unawaited(manager.retry(byEpisode('e10')));
+      await settle();
+      expect(manager.queueItems.single.id, 'e10');
+      // A real download of the show holds the link: both dead ones go.
+      await restart([
+        newer, older, found,
+        rec('e1', DownloadStatus.done, more: {'filePath': media.path}),
+      ]);
+      expect(ids(), {'found', 'e1'});
+      // Nothing found on disk: no reason to keep any.
+      await restart([newer, older]);
+      expect(ids(), isEmpty);
+    });
+
+    test('an unplugged drive never turns a finished download into a failure',
+        () async {
+      await restart([
+        rec('usb', DownloadStatus.done,
+            more: {'filePath': r'Q:\no-such-drive\x\y.mp4', 'progress': 1.0}),
+      ]);
+      await manager.pruneMissing();
+      expect(byEpisode('usb').status, DownloadStatus.done);
+    });
+
+    test('the episode can be downloaded again', () async {
+      await restart([rec('e8', DownloadStatus.unsupported)]);
+      expect(ids(), isEmpty);
+      await manager.enqueueEpisodes(
+        sourceId: 'zm',
+        showId: 'frieren',
+        showTitle: 'Frieren',
+        showUrl: '/frieren',
+        category: 'dub',
+        quality: 'best',
+        episodes: const [
+          Episode(id: 'e8', title: 'e8', url: 'https://fixture.test/e8'),
+        ],
+        nowMs: 5,
+      );
+      expect(byEpisode('e8').status, DownloadStatus.queued);
+      expect(native.tasks, hasLength(1));
+    });
+  }, skip: !Platform.isWindows);
+
+  test('a failed or unsupported record never blocks a new download', () async {
+    final base = await enqueue('again');
+    // An older copy on disk keeps the entry past the start-up clean-up.
+    final kept = File('${root.path}/kept.mp4');
+    await kept.writeAsBytes([1, 2, 3]);
+    for (final status in [DownloadStatus.failed, DownloadStatus.unsupported]) {
+      await Hive.box<Map>(DownloadManager.boxName).put(
+        base.id,
+        base
+            .copyWith(
+              status: status,
+              progress: .5,
+              retainedMediaPaths: [kept.path],
+            )
+            .toMap(),
+      );
+      manager.dispose();
+      manager = DownloadManager(
+        _Catalogue(),
+        DownloadPrefs(),
+        null,
+        Dio()..httpClientAdapter = _PlainHost(),
+        native,
+      )..setup();
+      await manager.retiredCleanupCompleted;
+      expect(byEpisode('again').status, status);
+      expect(manager.queueItems.single.status, status);
+      expect(
+        await manager.finishedForEpisode(
+          sourceId: 'fixture',
+          showId: 'show',
+          episodeId: 'again',
+          category: 'sub',
+        ),
+        isNull,
+      );
+      native.tasks.clear();
+      await enqueue('again');
+      for (var i = 0; i < 100 && native.tasks.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(native.tasks, hasLength(1));
+      expect(byEpisode('again').isActive, isTrue);
+    }
+  }, skip: !Platform.isWindows);
 
   test('taskbar follows the batch and a failure notifies (dl-11)', () async {
     final signals = DesktopDownloadSignals.forTesting();

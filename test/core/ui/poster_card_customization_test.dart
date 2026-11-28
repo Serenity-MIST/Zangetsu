@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -137,6 +138,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
   });
+
   testWidgets('Stremio landscape posters keep the default title below', (
     tester,
   ) async {
@@ -971,6 +973,11 @@ void main() {
   });
 
   testWidgets('grid geometry switches without a data reload', (tester) async {
+    // These assert phone geometry; Flutter's default 800x600 test surface
+    // would count as a tablet.
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
         home: PosterCardScope(
@@ -1027,7 +1034,18 @@ void main() {
             body: Builder(
               builder: (context) => Column(
                 children: [
-                  Text('grid:${posterGridColumns(context)}'),
+                  // Same width as before, but a short side under 600 so this
+                  // keeps measuring the phone grid (a 1080p surface now counts
+                  // as a wide screen).
+                  MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(size: const Size(1920, 400)),
+                    child: Builder(
+                      builder: (context) =>
+                          Text('grid:${posterGridColumns(context)}'),
+                    ),
+                  ),
                   Text('row:${posterRowWidth(context).toStringAsFixed(1)}'),
                   Text('tv:${tvPosterGridColumns(context)}'),
                 ],
@@ -1172,7 +1190,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Title placement'), findsOneWidget);
-    expect(find.text('Title logo on cards'), findsOneWidget);
+    expect(find.text('Title artwork'), findsOneWidget);
   });
   testWidgets(
     'Windows browse grids stay compact at every tested window width and card size',
@@ -1219,4 +1237,44 @@ void main() {
       }
     },
   );
+
+  group('Windows poster card menu', () {
+    // The Windows card is DesktopMediaCard (see desktopPosterCard): right-
+    // click opens the card menu, a long press does nothing.
+    testWidgets('right-click opens the menu and long press does not', (
+      tester,
+    ) async {
+      var menus = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 180,
+                height: 330,
+                child: PosterCard(
+                  title: 'Menu title',
+                  onTap: () {},
+                  onLongPress: () => menus++,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final card = find.byType(PosterCard);
+
+      await tester.tap(card, buttons: kSecondaryButton);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(menus, 1);
+
+      await tester.longPress(card);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(menus, 1);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  });
 }

@@ -59,7 +59,7 @@ class _TvTrackerConnectScreenState extends State<TvTrackerConnectScreen> {
         _error = null;
       });
       final r = await _svc.startPairing(
-        '${Platform.isWindows ? 'Windows PC' : 'TV'} - $_label',
+        Platform.isWindows ? 'Windows PC - $_label' : 'TV · $_label',
       );
       if (!mounted) return;
       setState(() {
@@ -82,7 +82,8 @@ class _TvTrackerConnectScreenState extends State<TvTrackerConnectScreen> {
       return;
     }
     if (!mounted) return;
-    if (res.expired) {
+    // Windows: an expired code offers a fresh one instead of polling forever.
+    if (Platform.isWindows && res.expired) {
       _poll?.cancel();
       setState(() {
         _code = null;
@@ -188,11 +189,19 @@ class _TvTrackerConnectScreenState extends State<TvTrackerConnectScreen> {
                         // app directly so it can approve and relay this $_label
                         // session to the TV.
                         _qrOption(
-                          data: PairLink.qrData(
-                            code: _code!,
-                            nonce: _nonce,
-                            trackers: true,
-                          ),
+                          // Windows shows the https pair link; TV keeps the
+                          // app deeplink.
+                          data: Platform.isWindows
+                              ? PairLink.qrData(
+                                  code: _code!,
+                                  nonce: _nonce,
+                                  trackers: true,
+                                )
+                              : PairLink.deepLink(
+                                  code: _code!,
+                                  nonce: _nonce,
+                                  trackers: true,
+                                ),
                           title: context.l10n.haveTheApp,
                           subtitle: widget.trackerId == null
                               ? 'Scan with Zangetsu on your phone and approve.\nYour linked AniList, MyAnimeList, Simkl and MangaBaka accounts transfer together.'

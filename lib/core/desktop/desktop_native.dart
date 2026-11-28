@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../logging/app_logger.dart';
 import 'desktop_background_work.dart';
 import 'desktop_close_guard.dart';
+import 'desktop_hang_watch.dart';
 import 'desktop_window.dart';
 import '../../l10n/l10n.dart';
 
@@ -244,10 +246,20 @@ abstract final class DesktopNative {
   // Invokes a runner method; null off Windows or when the runner lacks it.
   static Future<T?> _invoke<T>(String method, [Object? arguments]) async {
     if (!Platform.isWindows) return null;
+    // If the runner never comes back from this call, the hang log names it.
+    DesktopHangWatch.step('native $method');
+    final watch = Stopwatch()..start();
     try {
       return await _channel.invokeMethod<T>(method, arguments);
     } on MissingPluginException {
       return null;
+    } finally {
+      DesktopHangWatch.step('native $method done');
+      if (watch.elapsedMilliseconds > 700) {
+        AppLogger.instance.log(
+          '[native] $method took ${watch.elapsedMilliseconds} ms',
+        );
+      }
     }
   }
 

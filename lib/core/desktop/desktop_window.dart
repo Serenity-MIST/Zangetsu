@@ -4,6 +4,7 @@ import 'desktop_back_navigation.dart';
 import 'desktop_focus_repair.dart';
 import 'desktop_native.dart';
 import 'desktop_shortcuts.dart';
+import 'desktop_smooth_scroll.dart';
 import 'desktop_title_bar.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -27,9 +28,61 @@ class DesktopWindow extends StatefulWidget {
   /// to the window).
   static final alwaysOnTop = ValueNotifier<bool>(false);
 
-  /// Small always-on-top 16:9 player window in a screen corner. The title
-  /// bar is hidden while it is on, as in fullscreen.
+  /// The runner's window picture-in-picture: the whole app window shrunk to
+  /// a small borderless 16:9 video window that floats above every other
+  /// window. The title bar is hidden while it is on, as in fullscreen.
+  /// (The runner still calls this mode "mini player"; the in-app floating
+  /// card is a different feature, see desktop_floating_player.dart.)
   static final miniPlayer = ValueNotifier<bool>(false);
+
+  /// Windows picture-in-picture is on. Same notifier as [miniPlayer], under
+  /// the name the player uses for it.
+  static ValueNotifier<bool> get pictureInPicture => miniPlayer;
+
+  /// Test seam for the picture-in-picture runner calls: when set, it gets
+  /// the runner method name ('enterMiniPlayer' / 'exitMiniPlayer') instead
+  /// of the real channel and returns what the runner would (the new state).
+  @visibleForTesting
+  static Future<Object?> Function(String method)? debugPipInvoker;
+
+  // Runs one picture-in-picture runner call; null when the runner has no
+  // answer (older runner, call failed).
+  static Future<bool?> _pipCall(String method) async {
+    final fake = debugPipInvoker;
+    if (fake != null) {
+      final answer = await fake(method);
+      return answer is bool ? answer : null;
+    }
+    return DesktopNative.invokeWindow<bool>(
+      method,
+    ).catchError((Object _) => null);
+  }
+
+  /// Turns the window into the floating picture-in-picture video window
+  /// (borderless, above other windows, at the last place and size it had,
+  /// or the bottom-right corner the first time). The same player keeps
+  /// playing, so nothing restarts. Windows UI only; a no-op when already on.
+  static Future<void> enterPictureInPicture() async {
+    if (defaultTargetPlatform != TargetPlatform.windows) return;
+    if (miniPlayer.value) return;
+    final entered = await _pipCall('enterMiniPlayer');
+    if (entered != null) miniPlayer.value = entered;
+  }
+
+  /// Leaves picture-in-picture: the window gets back the exact size, place,
+  /// maximised state and always-on-top choice it had before. Windows UI
+  /// only; a no-op when picture-in-picture is off.
+  static Future<void> exitPictureInPicture() async {
+    if (defaultTargetPlatform != TargetPlatform.windows) return;
+    if (!miniPlayer.value) return;
+    final still = await _pipCall('exitMiniPlayer');
+    if (still != null) miniPlayer.value = still;
+  }
+
+  /// Picture-in-picture on / off (the player's button and its key).
+  static Future<void> togglePictureInPicture() => miniPlayer.value
+      ? exitPictureInPicture()
+      : enterPictureInPicture();
 
   /// Window is maximised (reported by the runner on every size change, so
   /// Snap, Win+Up and double-click are all reflected).
@@ -48,9 +101,10 @@ class DesktopWindow extends StatefulWidget {
     if (applied != null) alwaysOnTop.value = applied;
   }
 
-  /// Shrinks the window to a ~480x270 always-on-top player in the
-  /// bottom-right corner of its monitor (frame removed, 16:9 kept while
-  /// resizing). Leaves fullscreen first.
+  /// Shrinks the window to a ~480x270 always-on-top player (frame removed,
+  /// 16:9 kept while resizing) at its last picture-in-picture place, or the
+  /// bottom-right corner of its monitor. Leaves fullscreen first. Prefer
+  /// [enterPictureInPicture], which is gated to the Windows UI.
   static Future<void> enterMiniPlayer() async {
     final entered = await DesktopNative.invokeWindow<bool>(
       'enterMiniPlayer',
@@ -139,6 +193,12 @@ class DesktopWindow extends StatefulWidget {
       // Focus goes back to the page node instead of resting on the bare
       // scope (which left every page key dead, R1).
       DesktopFocusRepair.leaveTextField(focus);
+      return;
+    }
+    // Picture-in-picture: Esc brings the app window back, never closes the
+    // player hiding behind the small video.
+    if (miniPlayer.value) {
+      await exitPictureInPicture();
       return;
     }
     if (!await exitFullscreen()) {
@@ -343,7 +403,12 @@ class _DesktopWindowState extends State<DesktopWindow> {
                 // shell-6: mouse Back button app-wide (runs after deeper
                 // Listeners such as the player's).
                 onPointerDown: DesktopWindow.handlePointerDown,
-                child: _content(),
+                // Smooth eased mouse wheel for every scroll view in the app
+                // (Windows UI only).
+                child: DesktopWheelGlideScope(
+                  enabled: _windowsUi,
+                  child: _content(),
+                ),
               ),
             );
 

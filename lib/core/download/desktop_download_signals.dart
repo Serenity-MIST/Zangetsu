@@ -85,12 +85,19 @@ class DesktopDownloadSignals {
   Set<String> _chapterLive = {};
   // Whether a batch is running (something was active since the last end).
   bool _batchActive = false;
-  // Display names of what finished / failed in the current batch.
-  final List<String> _finished = [];
-  final List<String> _failed = [];
+  // Display names of what finished / failed in the current batch, keyed by
+  // 'v:<record id>' / 'c:<chapter id>' so an item retried inside the same
+  // batch leaves the failed list instead of being counted twice.
+  final Map<String, String> _finished = {};
+  final Map<String, String> _failed = {};
   // Ids that failed in the current batch (video and chapter), for the red bar.
   final Set<String> _failedVideoIds = {};
   final Set<String> _failedChapterIds = {};
+  // Episodes that ended with no downloadable source in the current batch.
+  // They turn the bar red only until the batch ends: an unsupported entry
+  // can never be retried, so keeping it red like a failed one would leave
+  // the bar red (and every later batch drawn red) until it is deleted.
+  final Set<String> _unsupportedInBatch = {};
 
   // Last taskbar state sent, to skip identical native calls.
   DesktopTaskbarState _lastState = DesktopTaskbarState.none;
@@ -175,13 +182,22 @@ class DesktopDownloadSignals {
         _videoStatus[r.id] = r.status;
         if (before != null && before != r.status && _wasWorking(before)) {
           if (r.status == DownloadStatus.done) {
-            _finished.add(_videoName(r));
+            _failed.remove('v:${r.id}');
+            _finished['v:${r.id}'] = _videoName(r);
           } else if (r.status == DownloadStatus.failed) {
-            _failed.add(_videoName(r));
+            _failed['v:${r.id}'] = _videoName(r);
             _failedVideoIds.add(r.id);
+          } else if (r.status == DownloadStatus.unsupported) {
+            _failed['v:${r.id}'] = _videoName(r);
+            _unsupportedInBatch.add(r.id);
           }
         }
         if (DownloadManager.runningStatuses.contains(r.status)) {
+          // Retried inside this batch: it is running again, not failed or
+          // finished (the fraction would otherwise count it twice and read
+          // too high).
+          _failed.remove('v:${r.id}');
+          _finished.remove('v:${r.id}');
           active++;
           progressSum +=
               r.status == DownloadStatus.downloading ||
@@ -194,8 +210,12 @@ class DesktopDownloadSignals {
         }
       }
       _videoStatus.removeWhere((id, _) => !seen.contains(id));
-      _failedVideoIds.removeWhere(
-        (id) => _videoStatus[id] != DownloadStatus.failed,
+      _failedVideoIds.removeWhere((id) {
+        final status = _videoStatus[id];
+        return status == null || status != DownloadStatus.failed;
+      });
+      _unsupportedInBatch.removeWhere(
+        (id) => _videoStatus[id] != DownloadStatus.unsupported,
       );
     }
 
@@ -209,14 +229,18 @@ class DesktopDownloadSignals {
         final saved = store?.get(id);
         if (saved == null) continue; // canceled and removed
         if (saved.status == ChapterDownloadStatus.done) {
-          _finished.add(_chapterName(saved));
+          _failed.remove('c:$id');
+          _finished['c:$id'] = _chapterName(saved);
         } else if (saved.status == ChapterDownloadStatus.failed) {
-          _failed.add(_chapterName(saved));
+          _failed['c:$id'] = _chapterName(saved);
           _failedChapterIds.add(id);
         }
       }
       _chapterLive = live.keys.toSet();
-      for (final c in live.values) {
+      for (final MapEntry(key: id, value: c) in live.entries) {
+        // Retried inside this batch: running again, not failed or finished.
+        _failed.remove('c:$id');
+        _finished.remove('c:$id');
         active++;
         progressSum += c.pageCount > 0
             ? (c.pagesDone / c.pageCount).clamp(0.0, 1.0)
@@ -234,9 +258,11 @@ class DesktopDownloadSignals {
       _batchActive = true;
       _finished.clear();
       _failed.clear();
+      _unsupportedInBatch.clear();
     } else if (active == 0 && _batchActive) {
       _batchActive = false;
       _announceBatch();
+      _unsupportedInBatch.clear();
     }
 
     // Overall fraction across the whole batch, so the bar never jumps back
@@ -245,7 +271,9 @@ class DesktopDownloadSignals {
     final total = active + doneItems;
     final fraction = total == 0 ? 0.0 : (progressSum + doneItems) / total;
     final hasFailure =
-        _failedVideoIds.isNotEmpty || _failedChapterIds.isNotEmpty;
+        _failedVideoIds.isNotEmpty ||
+        _failedChapterIds.isNotEmpty ||
+        _unsupportedInBatch.isNotEmpty;
 
     final DesktopTaskbarState state;
     var value = fraction;
@@ -284,8 +312,8 @@ class DesktopDownloadSignals {
 
   /// One notification summing up the batch that just ended.
   void _announceBatch() {
-    final finished = List<String>.of(_finished);
-    final failed = List<String>.of(_failed);
+    final finished = List<String>.of(_finished.values);
+    final failed = List<String>.of(_failed.values);
     _finished.clear();
     _failed.clear();
     if (finished.isEmpty && failed.isEmpty) return;
@@ -365,6 +393,7 @@ class DesktopDownloadSignals {
     _failed.clear();
     _failedVideoIds.clear();
     _failedChapterIds.clear();
+    _unsupportedInBatch.clear();
     _lastState = DesktopTaskbarState.none;
     _lastPercent = -1;
   }

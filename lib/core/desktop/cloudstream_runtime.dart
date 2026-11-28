@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import '../hive/safe_box.dart';
 import '../platform/app_paths.dart';
 import 'cloudstream_catalog.dart';
+import 'cloudstream_link_sessions.dart';
 import '../provider/cf_clearance_store.dart';
 import 'extension_runtime.dart';
 import 'extension_load_failures.dart';
@@ -18,6 +19,7 @@ import 'desktop_storage.dart';
 import 'desktop_flaresolverr.dart';
 import 'desktop_cloudflare.dart';
 import 'java_properties.dart';
+import 'desktop_memory.dart';
 
 /// Adapts the desktop CS3 protocol to Zangetsu's existing Android host contract.
 /// Repository URLs are data; no repository-specific execution code is needed.
@@ -41,7 +43,18 @@ class DesktopCloudStream {
   Future<Cs3Engine>? _starting;
   Future<void> _mutation = Future.value();
   Future<dynamic> Function(MethodCall)? onEvent;
+
+  /// Finished link answers for [call]'s `pollLinks`, used only with an older
+  /// engine that sends no link events (the behaviour before live links).
   final _links = <String, Map<String, dynamic>>{};
+
+  /// Live link sessions, filled from the engine's link events, so playback
+  /// can start on the first link while the rest keep arriving (as on the
+  /// phone). Used only when the running engine says it sends those events.
+  final _linkSessions = CloudStreamLinkSessions();
+
+  /// Whether the running engine sends link events (its hello said so).
+  bool _linkEvents = false;
 
   /// Settings opened by the user may remain visible; unsolicited plugin UI
   /// from a background search is still closed without stealing focus.
@@ -131,6 +144,7 @@ class DesktopCloudStream {
     }
     _engine = null;
     _links.clear();
+    _linkSessions.clear();
     var cleared = false;
     final file = File(
       p.join(
@@ -238,10 +252,19 @@ class DesktopCloudStream {
               'bin',
               'javaw.exe',
             ),
+            jvmArgs: cloudStreamJvmArgs(await DesktopMemory.load()),
           );
-    engine.events.listen((event) => unawaited(_event(engine, event)));
+    engine.events.listen((event) {
+      // Link events go straight into their session (no awaiting, so they
+      // keep the engine's order); everything else is handled as before.
+      if (_linkSessions.handleEvent(event)) return;
+      unawaited(_event(engine, event));
+    });
     try {
-      await engine.hello().timeout(const Duration(seconds: 20));
+      final hello = await engine.hello().timeout(const Duration(seconds: 20));
+      // An older engine jar has no link events: then links are loaded
+      // exactly as before (wait for every link, then answer).
+      _linkEvents = hello['linkEvents'] == true;
       if (Hive.isBoxOpen('cs_repos')) {
         final repos = Hive.box('cs_repos').get('repos') as List? ?? [];
         await engine.setRepositories([
@@ -429,6 +452,7 @@ class DesktopCloudStream {
       if (await file.exists()) await file.delete();
     }
     _links.clear();
+    _linkSessions.clear();
   }
 
   /// Dispatches the existing Android host method names to the desktop engine.
@@ -488,9 +512,14 @@ class DesktopCloudStream {
         return {...repo, 'sources': _sources(), 'updated': updates.length};
       case 'cancelLinks':
         _links.remove('${args['name']}|${args['data']}');
+        // Also stops a live session's engine call (newer engines only).
+        _linkSessions.cancel('${args['name']}|${args['data']}');
         return null;
       case 'pollLinks':
-        return _links['${args['name']}|${args['data']}'] ??
+        // A live session reports the links found so far and whether more
+        // may come; otherwise the finished answer, as before.
+        return _linkSessions.poll('${args['name']}|${args['data']}') ??
+            _links['${args['name']}|${args['data']}'] ??
             {'sources': [], 'done': true};
     }
     // Installs and resets may replace the engine or its plugin files. Browsing
@@ -554,6 +583,23 @@ class DesktopCloudStream {
           '${args['category'] ?? 'sub'}',
         );
       case 'loadLinks':
+        if (_linkEvents) {
+          // Playback asks with fast: true and gets the first link(s) early;
+          // the engine call keeps going and pollLinks reads what follows.
+          // Downloads (fast: false) still get every link, as before.
+          return _linkSessions.load(
+            '${args['name']}|${args['data']}',
+            fast: args['fast'] == true,
+            call: (tag) => engine.loadLinks(
+              name,
+              '${args['data']}',
+              timeoutMs: 60000,
+              plugin: plugin,
+              tag: tag,
+            ),
+            cancel: engine.cancelLinks,
+          );
+        }
         final result = await engine.loadLinks(
           name,
           '${args['data']}',
@@ -651,3 +697,30 @@ Map<String, dynamic> adaptCloudStreamLinks(Map<String, dynamic> result) => {
   'subtitles': result['subtitles'] ?? [],
   'done': true,
 };
+
+/// Java options for the Windows CloudStream engine, chosen from the PC's
+/// installed memory in megabytes (0 when unknown).
+///
+/// Without them Java may grow to a quarter of all memory (about 2 GB on an
+/// 8 GB laptop) and rarely hands memory back. On a PC with 8 GB or less the
+/// heap is capped at 512 MB; everywhere else (and when the size is unknown)
+/// it gets 1 GB so large plugin sets still fit. The simple serial collector
+/// suits this one-request-at-a-time engine, and the free-ratio options let
+/// the heap shrink back after a busy search so Windows gets the memory again.
+///
+/// If the heap still runs out, Java normally keeps a broken engine running.
+/// ExitOnOutOfMemoryError makes it quit instead, so the next search or link
+/// request starts a fresh engine rather than failing until the app restarts.
+List<String> cloudStreamJvmArgs(int systemMemoryMb) {
+  final lowMemory =
+      systemMemoryMb > 0 && systemMemoryMb <= DesktopMemory.lowMemoryLimitMb;
+  return [
+    lowMemory ? '-Xmx512m' : '-Xmx1024m',
+    '-Xms32m',
+    '-XX:+UseSerialGC',
+    '-XX:MinHeapFreeRatio=10',
+    '-XX:MaxHeapFreeRatio=30',
+    '-XX:ReservedCodeCacheSize=64m',
+    '-XX:+ExitOnOutOfMemoryError',
+  ];
+}

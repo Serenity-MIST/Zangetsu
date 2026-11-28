@@ -14,6 +14,7 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/app_toast.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/settings_widgets.dart';
+import '../../core/ui/settings_search_target.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import '../reader/manga_page_translation_settings_sheet.dart';
 import '../reader/manga_translation_appearance_sheet.dart';
@@ -375,7 +376,7 @@ class _ReaderSettingsScreenState extends State<ReaderSettingsScreen> {
       );
     }
     double val = value.clamp(min, max);
-    return StatefulBuilder(
+    final slider = StatefulBuilder(
       builder: (context, setLocal) => Padding(
         padding: const EdgeInsets.fromLTRB(15, 10, 15, 6),
         child: Column(
@@ -427,6 +428,7 @@ class _ReaderSettingsScreenState extends State<ReaderSettingsScreen> {
         ),
       ),
     );
+    return SettingsSearchTarget.reveal(context, title, (_) => slider);
   }
 
   @override
@@ -435,7 +437,7 @@ class _ReaderSettingsScreenState extends State<ReaderSettingsScreen> {
     return Scaffold(
       backgroundColor: settingsPageBackground(context),
       appBar: settingsAppBar(context.l10n.reader),
-      body: ListView(
+      body: SettingsSearchList(
         padding: const EdgeInsets.only(top: 4, bottom: 28),
         children: [
           SettingsSectionLabel(context.l10n.modeManga, first: true),
@@ -525,7 +527,7 @@ class _ReaderSettingsScreenState extends State<ReaderSettingsScreen> {
                 onChangeEnd: (v) => prefs.setPreloadCount(v.round()),
                 desktopStep: 1,
                 // Not visual: the unit and default (6) give the scale.
-                unit: (v) => v.round() == 1 ? 'page ahead' : 'pages ahead',
+                unit: (v) => context.l10n.desktopPagesAheadUnit(v.round()),
                 defaultValue: 6,
               ),
               // Windows shows these once, in the shared card below.

@@ -15,6 +15,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:media_kit/media_kit.dart' show Track;
+import 'package:flutter/gestures.dart' show kPrimaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
@@ -28,6 +29,9 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../core/cache/app_image_cache.dart';
 import '../../core/ui/copy_playback_link.dart';
 import '../../core/di/injector.dart';
+import '../../core/metadata/title_logo_service.dart';
+import '../../core/playback/tv_playback_helpers.dart' show mediaItemForPlayback;
+import '../../core/theme/theme_controller.dart';
 import '../../core/playback/filler_service.dart';
 import '../../core/repository/catalogue_repository.dart';
 import '../../core/repository/source_repository.dart';
@@ -37,7 +41,14 @@ import '../../core/tracker/tracker_hub.dart';
 import '../../core/playback/external_player.dart';
 import '../../core/logging/app_logger.dart';
 import 'phone_playback_launch.dart';
+import 'desktop_buffering_gate.dart';
+import 'desktop_floating_player.dart';
+import 'desktop_pip_controls.dart';
+// Windows: keeps the Skip / Skip recap pill still under the mouse.
+import 'desktop_skip_pill.dart';
+import 'desktop_watch_page.dart' show desktopPlayerTip;
 import 'episode_player_route.dart';
+import 'in_app_mini_player.dart';
 import 'player_engine_fallback.dart';
 import 'player_error_view.dart';
 import '../../core/download/download_manager.dart';
@@ -62,6 +73,7 @@ import '../../core/stremio/stremio_ref.dart';
 import '../../core/stremio/stremio_stream_mapping.dart';
 import '../detail/stremio_episode_links_sheet.dart';
 import '../../core/ui/app_toast.dart';
+import '../../core/playback/parental_guide_service.dart';
 import '../../core/playback/skip_service.dart';
 import '../../core/playback/source_selection.dart';
 import '../../core/playback/subtitle_language.dart';
@@ -73,7 +85,7 @@ import '../../core/ui/app_dialog.dart';
 import '../../core/ui/desktop_docked_panel.dart' show DesktopPanelColors;
 import '../../core/ui/episode_unavailable_dialog.dart';
 import '../../core/ui/badge.dart';
-import '../../core/ui/brand_loader.dart';
+import 'playback_loading_title.dart';
 import '../../core/ui/frosted_surface.dart';
 import '../../core/ui/subtitle_language_picker.dart';
 import '../detail/cubit/detail_cubit.dart' show seasonOf, seasonsOf;
@@ -97,6 +109,7 @@ import 'watch_page_motion.dart';
 import 'watch_page_info.dart';
 import 'player_controls_config.dart';
 import 'player_tv_controls.dart';
+import 'parental_guide_card.dart';
 import 'seek_preview.dart';
 import 'color_profiles.dart';
 import 'shader_presets.dart';
@@ -168,12 +181,38 @@ PlayerPresentation initialPresentation({
   required bool isTv,
   required String orientation,
   required bool isLandscape,
+  bool windows = false,
 }) {
+  // Windows: playback always starts on the watch page; theatre mode and full
+  // screen are reached from there (and Back from them returns to it).
+  if (windows && !isTv) return PlayerPresentation.watchPage;
   if (isTv ||
       (orientation != 'portrait' && (orientation != 'system' || isLandscape))) {
     return PlayerPresentation.fullscreen;
   }
   return PlayerPresentation.watchPage;
+}
+
+/// Windows: the layout to show when the window goes in or out of full screen,
+/// and what to remember. Going full screen always shows the theatre layout
+/// ([PlayerPresentation.fullscreen]) and remembers where it came from (the
+/// first record wins); leaving full screen goes back to that layout and
+/// forgets it. With nothing remembered (full screen was already on when the
+/// player opened) the layout stays as it is.
+@visibleForTesting
+({PlayerPresentation presentation, PlayerPresentation? before})
+desktopFullScreenLayout({
+  required bool fullScreen,
+  required PlayerPresentation current,
+  PlayerPresentation? before,
+}) {
+  if (fullScreen) {
+    return (
+      presentation: PlayerPresentation.fullscreen,
+      before: before ?? current,
+    );
+  }
+  return (presentation: before ?? current, before: null);
 }
 
 /// True when [url] is already served by a local proxy (localhost / 127.0.0.1) —
@@ -212,6 +251,116 @@ bool isDashUrl(String url) =>
 /// obvious way back, so anything not positive falls back to normal speed.
 double rateToRestoreAfterHold(double current) => current > 0 ? current : 1.0;
 
+/// How Flutter samples the video texture when it stretches it to the screen.
+/// Windows uses the bicubic filter (sharper when a 720p or 480p episode is
+/// shown bigger than its own size); phone keeps media_kit's default.
+///
+/// A video above 1440p (a 4K film) on Windows goes back to media_kit's plain
+/// bilinear filter: its texture is already at least screen sized and only
+/// ever shrunk, where bicubic adds nothing visible but costs a weak iGPU a
+/// lot on every frame. [videoWidth]/[videoHeight] are mpv's video size, null
+/// while it is not known yet (then the normal Windows filter is used).
+@visibleForTesting
+FilterQuality videoFilterQuality({
+  required bool windows,
+  int? videoWidth,
+  int? videoHeight,
+}) {
+  if (!windows) return FilterQuality.low;
+  if (videoWidth != null &&
+      videoHeight != null &&
+      isAbove1440p(videoWidth, videoHeight)) {
+    return FilterQuality.low;
+  }
+  return FilterQuality.high;
+}
+
+/// Windows: the theater watch page shown while the player is still being set
+/// up (see `_desktopWatchPageLoadingShell` in [PlayerScreen]). The small
+/// player shows the dimmed cover with its loading spinner; the title,
+/// details and the episode list (when already known) sit where the real
+/// page puts them. Every button except Back does nothing yet.
+@visibleForTesting
+PlayerWatchPage desktopWatchLoadingPage({
+  required List<Episode> episodes,
+  required int startIndex,
+  required String? showTitle,
+  required String? showDescription,
+  required String? cover,
+  required Map<String, String>? coverHeaders,
+  required bool isMovie,
+  required bool autoplay,
+  required VoidCallback onBack,
+}) {
+  final idx = episodes.isEmpty ? 0 : startIndex.clamp(0, episodes.length - 1);
+  final episode = episodes.isEmpty
+      ? const Episode(id: '', title: '', url: '')
+      : episodes[idx];
+  final art = (cover ?? '').trim();
+  final thumb = (episode.thumbnail ?? '').trim();
+  void none() {}
+  return PlayerWatchPage(
+    key: const ValueKey('watch-loading-shell'),
+    // The cover, dimmed, where the video will be.
+    video: Stack(
+      fit: StackFit.expand,
+      children: [
+        if (art.isNotEmpty)
+          CachedNetworkImage(
+            imageUrl: art,
+            httpHeaders: coverHeaders,
+            fit: BoxFit.cover,
+            memCacheWidth: 1080,
+            errorWidget: (c, u, e) => const ColoredBox(color: Colors.black),
+            placeholder: (c, u) => const ColoredBox(color: Colors.black),
+          ),
+        const ColoredBox(color: Color(0x99000000)),
+      ],
+    ),
+    header: resolveWatchPageHeader(
+      episode: episode,
+      showTitle: showTitle,
+      showDescription: showDescription,
+      isMovie: isMovie,
+    ),
+    isMovie: isMovie,
+    showTitle: showTitle,
+    coverHeaders: coverHeaders,
+    coverUrl: thumb.isNotEmpty ? thumb : cover,
+    // The small player shows the loading state.
+    loading: true,
+    firstFrameStream: const Stream<int?>.empty(),
+    positionStream: const Stream<Duration>.empty(),
+    durationStream: const Stream<Duration?>.empty(),
+    playingStream: const Stream<bool>.empty(),
+    initialPlaying: false,
+    initialPosition: Duration.zero,
+    initialDuration: Duration.zero,
+    hasPrevious: false,
+    autoplay: autoplay,
+    episodes: watchPageEpisodes(
+      episodes: episodes,
+      currentIndex: idx,
+      isMovie: isMovie,
+      showTitle: showTitle,
+      coverFallback: cover,
+    ),
+    onTogglePlay: none,
+    onSeek: (_) {},
+    onPrevious: none,
+    onNext: none,
+    onFullscreen: none,
+    onBack: onBack,
+    onServer: none,
+    onAudio: none,
+    onSubtitles: none,
+    onMore: none,
+    onOpenEpisode: (_) {},
+    onComments: none,
+    onAutoplayChanged: (_) {},
+  );
+}
+
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
     super.key,
@@ -232,6 +381,8 @@ class PlayerScreen extends StatefulWidget {
     this.showDescription,
     this.cover,
     this.coverHeaders,
+    this.loadingLogo,
+    this.loadingBackdrop,
     this.showUrl,
     this.downloadShowId,
     this.category,
@@ -249,7 +400,54 @@ class PlayerScreen extends StatefulWidget {
     this.onEngineChange,
     this.engineRecovery = false,
     bool? isMovie,
+    this.adopt,
   }) : _isMovie = isMovie;
+
+  /// Windows: a playback coming back from the floating mini player. The
+  /// page takes that live session over (same player, same position) instead
+  /// of resolving and opening the episode again. Null everywhere else.
+  final FloatingPlayback? adopt;
+
+  /// Windows: this page again, set up to take [playback] over from the
+  /// floating mini player (expand). A room join is not repeated.
+  PlayerScreen adopting(FloatingPlayback playback) => PlayerScreen(
+    sourceId: sourceId,
+    resume: resume,
+    resolveSources: resolveSources,
+    resolveDownloadedSources: resolveDownloadedSources,
+    localOnly: localOnly,
+    pollSources: pollSources,
+    episodes: episodes,
+    startIndex: startIndex,
+    episodesResolver: episodesResolver,
+    resumeEpisodeId: resumeEpisodeId,
+    resumeEpisodeNumber: resumeEpisodeNumber,
+    resumePosition: resumePosition,
+    history: history,
+    showTitle: showTitle,
+    showDescription: showDescription,
+    cover: cover,
+    coverHeaders: coverHeaders,
+    loadingLogo: loadingLogo,
+    loadingBackdrop: loadingBackdrop,
+    showUrl: showUrl,
+    downloadShowId: downloadShowId,
+    category: category,
+    malId: malId,
+    scrobbleTitle: scrobbleTitle,
+    tmdbId: tmdbId,
+    tmdbIsTv: tmdbIsTv,
+    imdbId: imdbId,
+    peek: peek,
+    availableCategories: availableCategories,
+    playerOverride: playerOverride,
+    initialSource: initialSource,
+    engineFallback: engineFallback,
+    onEngineChange: onEngineChange,
+    engineRecovery: engineRecovery,
+    isMovie: _isMovie,
+    adopt: playback,
+  );
 
   /// A mirror picked from the episode list's long-press menu, opened instead
   /// of the adaptive default. One-shot: the cubit clears it after the first
@@ -327,6 +525,8 @@ class PlayerScreen extends StatefulWidget {
   final String? showDescription;
   final String? cover;
   final Map<String, String>? coverHeaders;
+  final String? loadingLogo;
+  final String? loadingBackdrop;
   final String? showUrl;
   final String? category;
 
@@ -364,12 +564,17 @@ class PlayerScreen extends StatefulWidget {
     final preferred = stremioPlayerPackage(
       sourceId,
       initialSource,
-      playerOverride ?? sl<PlaybackPrefs>().externalPlayerPackage,
+      // P4: effective value = '' on Windows, so a phone backup's player id
+      // never redirects the Windows player; the phone reads the stored value.
+      playerOverride ?? sl<PlaybackPrefs>().effectiveExternalPlayerPackage,
     );
+    // Not gated on autoPlayerFallback: a torrent must yield native→mpv even
+    // with the toggle off (see tryOtherPlayer), and only this host actually
+    // performs the swap via onEngineChange. Without it that handoff silently
+    // no-ops — the native player closes and nothing replaces it.
     if (engineFallback == null &&
         Platform.isAndroid &&
         !sl<AppMode>().isTv &&
-        sl<PlaybackPrefs>().autoPlayerFallback &&
         (preferred.isEmpty || preferred == PlaybackPrefs.androidPlayerId)) {
       return _PlayerEngineHostState();
     }
@@ -387,7 +592,25 @@ class _PlayerEngineHostState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_changing) return const SizedBox.shrink();
+    // Opaque, not blank: the native Activity already finished by the time
+    // this shows, so an empty widget lets Detail flash through underneath
+    // for a frame. A full-bleed loader reads as "switching player", not
+    // "closed".
+    if (_changing) {
+      return ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: CircularProgressIndicator(
+              color: AppColors.accent,
+              strokeWidth: 2.5,
+            ),
+          ),
+        ),
+      );
+    }
     final failure = _failure;
     return PlayerScreen(
       key: ValueKey(_generation),
@@ -408,6 +631,8 @@ class _PlayerEngineHostState extends State<PlayerScreen> {
       showDescription: widget.showDescription,
       cover: widget.cover,
       coverHeaders: widget.coverHeaders,
+      loadingLogo: widget.loadingLogo,
+      loadingBackdrop: widget.loadingBackdrop,
       showUrl: widget.showUrl,
       downloadShowId: widget.downloadShowId,
       category: failure?.category ?? widget.category,
@@ -465,7 +690,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String get _chosenPlayer => stremioPlayerPackage(
     widget.sourceId,
     widget.initialSource,
-    widget.playerOverride ?? sl<PlaybackPrefs>().externalPlayerPackage,
+    // P4: Windows ignores a stored phone player (see the getter's notes).
+    widget.playerOverride ?? sl<PlaybackPrefs>().effectiveExternalPlayerPackage,
   );
 
   late final PlayerEngineFallback _engineFallback =
@@ -542,6 +768,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Offset _zoomPan = Offset.zero; // pan offset while zoomed in
   int _zoomIndex = -1; // episode this zoom belongs to (reset on episode change)
   bool _pinching = false; // 2 fingers down → suppress the 1-finger swipes
+  double? _fullscreenExitStartY;
+  final _fullscreenRotationPull = ValueNotifier(0.0);
   final Map<int, Offset> _pointers = {}; // live pointers tracked for the pinch
   double _pinchBaseDist = 0; // finger spread when the pinch started
   double _pinchBaseZoom = 1.0;
@@ -552,41 +780,69 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // a position event arrives.
   Duration _duration = Duration.zero;
 
-  // Seek controls share the configured step (±5/10/15/30s).
-  /// Current seek step, read live so settings changes apply during playback.
-  int get _seekSeconds => sl<PlaybackPrefs>().doubleTapSeconds;
+  // User's preferred double-tap seek step (±5/10/15/30s), read once at session
+  // start. Backed by PlaybackPrefs.doubleTapSeconds.
+  //
+  // Windows reads these prefs live instead, so a change made in Settings
+  // during playback applies on return; phone and TV read them once at open.
+  final int _seekSecondsAtOpen = sl<PlaybackPrefs>().doubleTapSeconds;
+
+  /// Current seek step (live on Windows, read once elsewhere).
+  int get _seekSeconds => _windowsDesktopUi
+      ? sl<PlaybackPrefs>().doubleTapSeconds
+      : _seekSecondsAtOpen;
 
   // ── Brightness / volume swipe gestures ──────────────────────────────────
+  final bool _gesturesAtOpen = sl<PlaybackPrefs>().gestureControls;
+
   /// Touch volume/brightness gestures apply only outside the Windows player.
-  bool get _gesturesEnabled =>
-      !Platform.isWindows && sl<PlaybackPrefs>().gestureControls;
+  bool get _gesturesEnabled => !Platform.isWindows && _gesturesAtOpen;
   // Horizontal drag-to-seek. Its own switch, not part of [_gesturesEnabled],
   // which only ever meant the vertical brightness/volume swipes.
-  /// Enables configured touch swipe seeking while desktop uses mouse/keyboard.
-  bool get _swipeSeekEnabled =>
-      !Platform.isWindows && sl<PlaybackPrefs>().swipeSeek;
+  final bool _swipeSeekAtOpen = sl<PlaybackPrefs>().swipeSeek;
 
-  /// Limits touch hold-to-speed behaviour to the touch player.
-  bool get _holdSpeedEnabled =>
-      !Platform.isWindows && sl<PlaybackPrefs>().holdSpeed;
+  /// Touch swipe seeking; Windows uses the mouse and keyboard instead.
+  bool get _swipeSeekEnabled => !Platform.isWindows && _swipeSeekAtOpen;
+  final bool _holdSpeedAtOpen = sl<PlaybackPrefs>().holdSpeed;
 
-  /// Reads the current intro-skip setting without recreating the player.
-  bool get _skipIntroEnabled => sl<PlaybackPrefs>().skipIntro;
-  // Fields for the in-player info overlay. Shown on demand via the
-  // ⓘ button in the top bar, NOT auto with the controls.
-  /// Current field selection for the on-demand information overlay.
-  List<String> get _infoFields => sl<PlaybackPrefs>().playerInfoFields;
+  /// Hold-to-speed, touch player only.
+  bool get _holdSpeedEnabled => !Platform.isWindows && _holdSpeedAtOpen;
+  final bool _skipIntroAtOpen = sl<PlaybackPrefs>().skipIntro;
+
+  /// The intro-skip setting (live on Windows, read once elsewhere).
+  bool get _skipIntroEnabled =>
+      _windowsDesktopUi ? sl<PlaybackPrefs>().skipIntro : _skipIntroAtOpen;
+  // Fields for the in-player info overlay (read once; live on Windows). Shown
+  // on demand via the ⓘ button in the top bar, NOT auto with the controls.
+  final List<String> _infoFieldsAtOpen = sl<PlaybackPrefs>().playerInfoFields;
+
+  /// Field selection for the on-demand information overlay.
+  List<String> get _infoFields => _windowsDesktopUi
+      ? sl<PlaybackPrefs>().playerInfoFields
+      : _infoFieldsAtOpen;
   bool _infoPanelOpen = false;
   bool _flashing = false; // brief white flash on screenshot capture
   // Always-on plain-text quality label (top-right), independent of the ⓘ panel.
-  /// Live setting for the quality label independent of the information panel.
-  bool get _alwaysShowQuality => sl<PlaybackPrefs>().alwaysShowQuality;
-  // MegaSkip — manual jump-forward button (Aniyomi-style).
-  /// Shows MegaSkip according to current preferences, including mid-play changes.
-  bool get _megaSkipEnabled => sl<PlaybackPrefs>().megaSkip;
+  final bool _alwaysShowQualityAtOpen = sl<PlaybackPrefs>().alwaysShowQuality;
 
-  /// Configured MegaSkip jump distance, read at interaction time.
-  int get _megaSkipSeconds => sl<PlaybackPrefs>().megaSkipSeconds;
+  /// The quality label setting (live on Windows, read once elsewhere).
+  bool get _alwaysShowQuality => _windowsDesktopUi
+      ? sl<PlaybackPrefs>().alwaysShowQuality
+      : _alwaysShowQualityAtOpen;
+  // MegaSkip — manual jump-forward button (Aniyomi-style). Read once at open
+  // (the player is recreated per session, like the other prefs above); live
+  // on Windows.
+  final bool _megaSkipAtOpen = sl<PlaybackPrefs>().megaSkip;
+  final int _megaSkipSecondsAtOpen = sl<PlaybackPrefs>().megaSkipSeconds;
+
+  /// Whether MegaSkip shows (live on Windows, read once elsewhere).
+  bool get _megaSkipEnabled =>
+      _windowsDesktopUi ? sl<PlaybackPrefs>().megaSkip : _megaSkipAtOpen;
+
+  /// MegaSkip jump distance (live on Windows, read once elsewhere).
+  int get _megaSkipSeconds => _windowsDesktopUi
+      ? sl<PlaybackPrefs>().megaSkipSeconds
+      : _megaSkipSecondsAtOpen;
   bool _megaFlash = false; // brief "+Ns" flash shown right after a MegaSkip tap
   Timer? _megaFlashTimer;
   bool _dragIsBrightness = false; // left half = brightness, right half = volume
@@ -650,15 +906,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // home screen.
   String? _loadError;
 
-  // Picture-in-Picture (Android only; iOS has no PiP path with media_kit).
+  // Android uses its activity window. iOS uses the mpv video texture.
   // `floating` powers the manual button + the status poll; auto-PiP-on-leave is
   // done natively (MainActivity) because the plugin's OnLeavePiP only works on
   // Android 12+ and silently no-ops on older devices.
   final Floating _floating = Floating();
   static const MethodChannel _pipChannel = MethodChannel('zangetsu/pip');
+  static const _iosPipChannel = MethodChannel('zangetsu/ios_pip');
   bool _pipSupported = false; // device supports PiP + we're on Android
   bool _inPip = false; // currently rendering inside the PiP window
   StreamSubscription<PiPStatus>? _pipSub;
+  StreamSubscription<bool>? _iosPipPlaying;
   // Playing / video-size listeners that keep the PiP window's buttons and
   // aspect ratio current. PiP-only — they don't feed anything else.
   final List<StreamSubscription<dynamic>> _pipStateSubs = [];
@@ -696,10 +954,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Null until the native answer arrives.
   bool? _windowFullscreenOnOpen;
 
+  /// Windows: the playback this page takes over from the floating mini
+  /// player (expand), or null for a normal open.
+  FloatingPlayback? get _adopted => _windowsDesktopUi ? widget.adopt : null;
+
+  /// Windows: set once this page gave its playback to the floating mini
+  /// player. dispose() then leaves the player, its progress saving, the
+  /// room hook-up and the trailer lease running for the card.
+  bool _handedOff = false;
+
   @override
   void initState() {
     super.initState();
-    if (Platform.isWindows) {
+    final adopted = _adopted;
+    if (adopted != null) {
+      // Read now, before going back to full screen below: leaving this page
+      // later should put the window back the way it is at this moment.
+      _windowFullscreenOnOpen = DesktopWindow.fullscreen.value;
+      if (adopted.fullScreen && !DesktopWindow.fullscreen.value) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          unawaited(
+            DesktopWindow.setFullscreen(true).catchError((Object _) {}),
+          );
+        });
+      }
+    } else if (Platform.isWindows) {
       unawaited(
         DesktopWindow.isFullscreen()
             .then((v) => _windowFullscreenOnOpen = v)
@@ -711,27 +991,67 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_windowsDesktopUi) {
       DesktopWindow.miniPlayer.addListener(_onDesktopWindowModeChanged);
       DesktopWindow.alwaysOnTop.addListener(_onDesktopWindowModeChanged);
+      // Full screen from anywhere (F, F11, the buttons, double-click, the
+      // runner) switches the layout; leaving it goes back (see
+      // [_onDesktopFullScreenChanged]).
+      DesktopWindow.fullscreen.addListener(_onDesktopFullScreenChanged);
+      // The window may already be full screen when the player opens: no
+      // change fires then, so show the theatre layout once after the first
+      // frame (leaving full screen then returns to the watch page).
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (DesktopWindow.fullscreen.value) _showFullScreenLayoutOnOpen();
+      });
+      unawaited(
+        DesktopWindow.isFullscreen()
+            .then((full) {
+              if (full) _showFullScreenLayoutOnOpen();
+            })
+            .catchError((Object _) {}),
+      );
     }
     // Refresh the "enhancement shaders downloaded?" flag so the in-player picker
     // gates correctly (they're fetched on demand from Settings). Fire-and-forget.
     unawaited(ShaderPresets.refreshDownloaded());
-    if (Platform.isAndroid && _chosenPlayer == PlaybackPrefs.androidPlayerId) {
-      _launchExoThenPop();
-      return;
+    // Routed through resolvePhonePlayerRoute (unit-tested): the external
+    // branch matches any non-empty id, so the native choice must never fall
+    // through into it — that pops straight back to Detail.
+    switch (resolvePhonePlayerRoute(
+      isAndroid: Platform.isAndroid,
+      chosenPlayer: _chosenPlayer,
+      initialSource: widget.initialSource,
+    )) {
+      case PhonePlayerRoute.exo:
+        _launchExoThenPop();
+        return;
+      case PhonePlayerRoute.external:
+        _launchExternalThenPop();
+        return;
+      case PhonePlayerRoute.inApp:
+        break;
     }
-    if (Platform.isAndroid && _chosenPlayer.isNotEmpty) {
-      _launchExternalThenPop();
-      return;
+    if (dockedPlayer.value == null) {
+      _initInApp();
+    } else {
+      unawaited(_initAfterClosingDock());
     }
-    _initInApp();
     if (Platform.isAndroid && !sl<AppMode>().isTv && _followSensor) {
       _orientationTurns = const EventChannel('zangetsu/player_orientation')
           .receiveBroadcastStream()
           .listen(
-            (_) {
+            (turn) {
               if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
               _followSensor = true;
-              SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+              // The observer only reports a settled posture (dead zone between),
+              // so hold it until the next turn; opening all four sides lets the
+              // system flip on a small tilt. 2 = Configuration.ORIENTATION_LANDSCAPE.
+              SystemChrome.setPreferredOrientations(
+                turn == 2
+                    ? const [
+                        DeviceOrientation.landscapeLeft,
+                        DeviceOrientation.landscapeRight,
+                      ]
+                    : const [DeviceOrientation.portraitUp],
+              );
             },
             onError: (Object error) {
               AppLogger.instance.log(
@@ -775,7 +1095,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _ambientEp = -1;
 
   void _startAmbientSampler() {
-    if (!_ready || (_ambientTimer?.isActive ?? false)) return;
+    if (!_ready ||
+        !sl<PlaybackPrefs>().ambientPlayer ||
+        (_ambientTimer?.isActive ?? false)) {
+      return;
+    }
     _ambientTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       _sampleAmbientFrame();
     });
@@ -911,15 +1235,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_watchPageEnabled) return;
+    if (!_watchPageEnabled || _docked) return;
     final current = MediaQuery.orientationOf(context);
     if (_lastOrientation == null) {
       _lastOrientation = current;
-      final initial = initialPresentation(
-        isTv: false,
-        orientation: sl<PlaybackPrefs>().playerOrientation,
-        isLandscape: current == Orientation.landscape,
-      );
+      // Windows: back from the floating mini player, open in the layout
+      // the video was popped out of.
+      final initial =
+          _adopted?.layout ??
+          initialPresentation(
+            isTv: false,
+            orientation: sl<PlaybackPrefs>().playerOrientation,
+            isLandscape: current == Orientation.landscape,
+            windows: _windowsDesktopUi,
+          );
       _presentation = initial;
       _applyPlayerSystemUi();
       if (initial == PlayerPresentation.watchPage) {
@@ -980,25 +1309,60 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _leavePlayer();
       return;
     }
+    nav.pushReplacement(_showDetailRoute());
+  }
+
+  /// The show's detail page, built from the same stub [MediaItem] Home's
+  /// Continue Watching cards open. Only call it when [widget.showUrl] is set
+  /// (see [_showPageAction]).
+  Route<void> _showDetailRoute() {
     final url = widget.showUrl!.trim();
-    nav.pushReplacement(
-      DetailScreen.route(
-        MediaItem(
-          id: widget.downloadShowId ?? url,
-          title: widget.showTitle ?? '',
-          cover: widget.cover,
-          coverHeaders: widget.coverHeaders,
-          url: url,
-          // Same stub shape Home uses for Continue Watching; Detail reloads
-          // the real type from the source.
-          type: widget.isMovie ? ProviderType.movie : ProviderType.anime,
-          sourceId: widget.sourceId,
-          malId: widget.malId,
-          tmdbId: widget.tmdbId,
-          imdbId: widget.imdbId,
-        ),
+    return DetailScreen.route(
+      MediaItem(
+        id: widget.downloadShowId ?? url,
+        title: widget.showTitle ?? '',
+        cover: widget.cover,
+        coverHeaders: widget.coverHeaders,
+        url: url,
+        // Same stub shape Home uses for Continue Watching; Detail reloads
+        // the real type from the source.
+        type: widget.isMovie ? ProviderType.movie : ProviderType.anime,
+        sourceId: widget.sourceId,
+        malId: widget.malId,
+        tmdbId: widget.tmdbId,
+        imdbId: widget.imdbId,
       ),
     );
+  }
+
+  /// Windows watch page: the click on the episode title / show line under
+  /// the video. Null (title stays plain text) when there is no show to open
+  /// (local files, links without a show URL) or for a Watch Together viewer
+  /// who is not the host, since that viewer may not pop the video out.
+  VoidCallback? get _showWithMiniPlayerAction {
+    if (_showPageAction == null) return null;
+    if (_attached && _room.room != null && !_room.isHost) return null;
+    return _openShowPageWithMiniPlayer;
+  }
+
+  /// Windows: opens the show's detail page and, at the same time, sends the
+  /// playing video into the floating mini player so it keeps playing in the
+  /// corner. Opened from Detail, popping the player already lands there.
+  /// When the video cannot pop out (nothing under this page to go back to,
+  /// or the player is not ready yet) it falls back to the plain show page.
+  void _openShowPageWithMiniPlayer() {
+    if (!mounted || _handedOff) return;
+    final nav = Navigator.of(context);
+    final fromDetail = ModalRoute.of(context) is EpisodePlayerRoute;
+    // Built before the pop: this page's widget fields are read here.
+    final detail = fromDetail ? null : _showDetailRoute();
+    if (!_tryPopOutToFloatingPlayer()) {
+      _openShowPage();
+      return;
+    }
+    // The player route is gone now; the detail page goes on top of the
+    // page the player was opened from (Home, History, Search...).
+    if (detail != null) unawaited(nav.push(detail));
   }
 
   /// Windows Back from the theater watch page. The Back that brought the
@@ -1024,6 +1388,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Back from the full window to the watch page; on Windows it remembers
   /// that this was the first Back (see [_handleDesktopWatchBack]).
   void _backToWatchPage() {
+    // Windows full screen: Back first leaves full screen; the layout goes
+    // back to where full screen started (see _onDesktopFullScreenChanged).
+    if (_windowsDesktopUi && DesktopWindow.fullscreen.value) {
+      unawaited(DesktopWindow.exitFullscreen().catchError((Object _) => false));
+      return;
+    }
     _desktopWatchViaBack = _windowsDesktopUi;
     _enterWatchPage();
   }
@@ -1047,7 +1417,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Follow the device sensor instead of locking, when the saved default is
   /// 'system'. The ⟳ button still locks to one side for the session.
   StreamSubscription<dynamic>? _orientationTurns;
-  bool _followSensor = sl<PlaybackPrefs>().playerOrientation == 'system';
+  // Windows never follows the window shape: the layout only changes when the
+  // viewer picks theatre mode or full screen.
+  bool _followSensor =
+      sl<PlaybackPrefs>().playerOrientation == 'system' &&
+      defaultTargetPlatform != TargetPlatform.windows;
 
   /// The orientation this player holds right now. Single source of truth: the
   /// screen pins orientation in more than one place (open, and either side of
@@ -1088,7 +1462,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _orientationApplied = false;
 
   void _applyOrientation() {
-    if (_orientationApplied || !mounted) return;
+    if (_orientationApplied || !mounted || _docked) return;
     _orientationApplied = true;
     SystemChrome.setPreferredOrientations(_orientationLock);
   }
@@ -1134,7 +1508,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  Future<void> _initAfterClosingDock() async {
+    // This State may have been created during a build of the navigator.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    await PhoneNativePlayer.closeDockedPlayback();
+    final dock = dockedPlayer.value;
+    if (dock != null) {
+      dock.onClose();
+      await WidgetsBinding.instance.endOfFrame;
+      await playerRouteTeardownBarrier.waitUntilIdle();
+    }
+    if (mounted) _initInApp();
+  }
+
   void _initInApp() {
+    final adopted = _adopted;
+    if (adopted != null) {
+      // The floating card's "a player is alive" lease moves to this page.
+      _routeTeardownLease ??= adopted.takeLease();
+    } else if (_windowsDesktopUi) {
+      // Windows: a new playback replaces the floating mini player. Its
+      // progress is saved and it is stopped first, so two never play.
+      unawaited(DesktopFloatingPlayer.instance.close());
+    }
     _routeTeardownLease ??= playerRouteTeardownBarrier.acquire();
     if (!_watchPageEnabled) _applyOrientationWhenCovered();
     _applyPlayerSystemUi();
@@ -1151,7 +1548,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _prevCastState = sl<CastController>().state;
     sl<CastController>().removeListener(_onCastStateChanged); // idempotent
     sl<CastController>().addListener(_onCastStateChanged);
-    if (widget.episodesResolver != null && widget.episodes.isEmpty) {
+    if (adopted != null) {
+      // Same session, already playing: no resolve, no re-open.
+      _startSession(adopted.cubit.episodes, adopted.cubit.state.currentIndex);
+    } else if (widget.episodesResolver != null && widget.episodes.isEmpty) {
       _resolveThenStart(); // instant nav: resolve behind the branded loader
     } else {
       _startSession(widget.episodes, widget.startIndex);
@@ -1299,6 +1699,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// track the PiP status so the UI can collapse to video-only inside the
   /// floating window. Best-effort — any failure just leaves PiP disabled.
   Future<void> _setupPip() async {
+    if (Platform.isIOS && !sl<AppMode>().isTv) {
+      try {
+        final supported = await _iosPipChannel.invokeMethod<bool>('supported');
+        if (mounted && supported == true) setState(() => _pipSupported = true);
+      } on PlatformException {
+        // PiP is optional on this device.
+      } on MissingPluginException {
+        // This host has no iOS PiP bridge.
+      }
+      return;
+    }
     if (!Platform.isAndroid) return;
     try {
       final available = await _floating.isPipAvailable;
@@ -1308,22 +1719,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (!mounted) return;
         final inPip = status == PiPStatus.enabled;
         if (inPip != _inPip) {
-          // Log-only, and the reason is the absence of it: a report about
-          // closing the app while watching in picture-in-picture could not be
-          // read at all, because nothing anywhere recorded that PiP had been
-          // entered. The sole trace was Discord logging `paused` then
-          // `foreground` twice inside 15ms, which is not evidence.
-          //
-          // Read from the Dart-side status stream rather than the Activity
-          // callback on purpose: MainActivity.kt cannot currently be edited
-          // without breaking the Android build (any change to it fails on
-          // CfWebViewSolver), and a log line is not worth that.
           debugPrint(
             '[pip] ${inPip ? 'entered' : 'left'} · '
             'ep=${_c.state.currentIndex} '
             'pos=${_c.player.state.position.inSeconds}s',
           );
           setState(() => _inPip = inPip);
+          if (!inPip && _docked) {
+            SystemChrome.setPreferredOrientations(const [
+              DeviceOrientation.portraitUp,
+            ]);
+          }
         }
         // Re-push on entry. The stream listeners below only fire on CHANGE,
         // and playback usually starts before this async setup finishes — so
@@ -1349,6 +1755,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             _c.seekBy(const Duration(seconds: -10));
           case 'forward':
             _c.seekBy(const Duration(seconds: 10));
+          case 'dismissed':
+            if (_ready) await _c.player.pause();
         }
         return null;
       });
@@ -1385,11 +1793,127 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Enter PiP immediately (the player's PiP button).
   Future<void> _enterPip() async {
     if (!_pipSupported) return;
+    if (Platform.isIOS) {
+      if (!_ready) return;
+      final id = _c.videoController.id.value;
+      if (id == null) return;
+      _iosPipChannel.setMethodCallHandler((call) async {
+        if (!mounted) return;
+        if (call.method == 'setPlaying' && call.arguments is bool) {
+          if (_c.player.state.playing != call.arguments) _c.togglePlay();
+        } else if (call.method == 'skip') {
+          final seconds = call.arguments;
+          if (seconds is num && seconds.isFinite) {
+            _c.seekBy(Duration(milliseconds: (seconds * 1000).round()));
+          }
+        } else if (call.method == 'stopped') {
+          await _iosPipPlaying?.cancel();
+          _iosPipPlaying = null;
+        }
+      });
+      try {
+        final started = await _iosPipChannel.invokeMethod<bool>('start', {
+          'textureId': id,
+          'playing': _c.player.state.playing,
+        });
+        if (mounted && started == true) {
+          await _iosPipPlaying?.cancel();
+          _iosPipPlaying = _c.player.stream.playing.listen((playing) {
+            _iosPipChannel
+                .invokeMethod<void>('playing', playing)
+                .catchError((_) {});
+          });
+        }
+      } on PlatformException {
+        // Playback can continue in the watch page.
+      }
+      return;
+    }
     try {
       await _floating.enable(
         const ImmediatePiP(aspectRatio: Rational.landscape()),
       );
     } catch (_) {}
+  }
+
+  bool _docked = false;
+
+  /// Set while the page reopens from the mini player so it can animate out
+  /// of the dock; cleared after that first frame.
+  bool _restoredFromDock = false;
+
+  /// Back asks the watch page to minimize with its own morph.
+  final _minimizeRequests = ValueNotifier<int>(0);
+
+  bool get _supportsMinimize =>
+      (Platform.isAndroid || Platform.isIOS) &&
+      !sl<AppMode>().isTv &&
+      sl<PlaybackPrefs>().inAppMiniPlayer &&
+      ModalRoute.of(context) is EpisodePlayerRoute;
+
+  VoidCallback? get _minimizeAction =>
+      _supportsMinimize && _ready && !_inPip && _c.state.active != null
+      ? _minimize
+      : null;
+
+  /// [morphed]: the watch page already carried the video to the dock's spot,
+  /// so the mini player appears there as-is instead of fading in.
+  void _minimize({bool morphed = false}) {
+    final route = ModalRoute.of(context);
+    if (route is! EpisodePlayerRoute ||
+        !route.isCurrent ||
+        !_ready ||
+        _c.state.active == null ||
+        _inPip) {
+      return;
+    }
+    final labels = context.l10n;
+    route.dock((video, restore) {
+      setState(() => _docked = true);
+      _stopAmbientSampler();
+      SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+      ]);
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      return InAppMiniPlayer(
+        video: video,
+        entranceReady: morphed
+            ? null
+            : _c.videoController.waitUntilFirstFrameRendered,
+        playing: _c.player.state.playing,
+        playingChanges: _c.player.stream.playing,
+        systemPipChanges: Platform.isAndroid && _pipSupported
+            ? _floating.pipStatusStream.map(
+                (status) => status == PiPStatus.enabled,
+              )
+            : null,
+        playPauseLabel: _c.player.state.playing ? labels.pause : labels.play,
+        playLabel: labels.play,
+        pauseLabel: labels.pause,
+        closeLabel: labels.close,
+        restoreLabel: labels.openingLayoutFullscreen,
+        onTogglePlayback: _c.togglePlay,
+        onClose: _leavePlayer,
+        onRestore: () {
+          _lastOrientation = MediaQuery.orientationOf(context);
+          setState(() {
+            _docked = false;
+            _restoredFromDock = true;
+          });
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => _restoredFromDock = false,
+          );
+          _orientationApplied = false;
+          if (_presentation == PlayerPresentation.fullscreen) {
+            _applyOrientationWhenCovered();
+          } else {
+            _startAmbientSampler();
+          }
+          _applyPlayerSystemUi();
+          restore();
+        },
+      );
+    });
   }
 
   /// Open the native ExoPlayer activity, then leave this screen. Source errors
@@ -1431,6 +1955,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         startIndex: idx.clamp(0, eps.length - 1),
         resume: widget.resume,
         resolveSources: widget.resolveSources,
+        resolveDownloadedSources: widget.resolveDownloadedSources,
         pollSources: widget.pollSources,
         resumePosition: widget.resumePosition.inMilliseconds,
         peek: widget.peek,
@@ -1441,6 +1966,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         showDescription: widget.showDescription,
         cover: widget.cover,
         coverHeaders: widget.coverHeaders,
+        loadingArtwork: widget.loadingBackdrop,
+        loadingLogo: _loadingLogo,
         category: widget.category ?? 'sub',
         availableCategories: widget.availableCategories,
         history: widget.history,
@@ -1451,9 +1978,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
         tmdbIsTv: widget.tmdbIsTv,
         imdbId: widget.imdbId,
         isMovie: widget.isMovie,
-        engineFallback: _canTryOtherPlayer ? _engineFallback : null,
+        // Passed untoggled: the handler yields torrents to mpv even with the
+        // auto-switch toggle off (native can never play them); everything
+        // else still needs the toggle. See tryOtherPlayer.
+        engineFallback: _engineFallback,
         forceInitialResume: widget.engineRecovery,
         onEngineFallback: (failure) => _nativeEngineFailure = failure,
+        onDocked: () {
+          if (!mounted) return null;
+          final route = ModalRoute.of(context);
+          return route is EpisodePlayerRoute ? route.detachForDock() : null;
+        },
+        onMinimizing: (reveal) {
+          if (!mounted) return;
+          final route = ModalRoute.of(context);
+          if (route is EpisodePlayerRoute) route.revealBehind(reveal);
+        },
       );
       final failure = _nativeEngineFailure;
       if (mounted && failure != null) {
@@ -1558,6 +2098,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
       position: position,
       category: category,
     ), _engineTeardown!.future);
+  }
+
+  /// Manual switch back to the native player from mpv. Only for sources the
+  /// native engine can actually open — a torrent or DRM stays in mpv.
+  bool get _canSwitchToNative {
+    final active = _c.state.active;
+    return widget.onEngineChange != null &&
+        Platform.isAndroid &&
+        !sl<AppMode>().isTv &&
+        active != null &&
+        !active.isDrm &&
+        !isNativeBlockedTorrent(active);
+  }
+
+  Future<void> _switchToNativePlayer() async {
+    final source = _c.state.active;
+    if (!mounted || _switchingEngine || source == null || !_canSwitchToNative) {
+      return;
+    }
+    await _replacePlayerEngine(
+      engine: PlaybackEngine.nativePlayer,
+      episodes: _c.episodes,
+      index: _c.state.currentIndex,
+      source: source,
+      position: _c.player.state.position,
+      category: _c.activeCategory,
+    );
   }
 
   Future<void> _launchExternalThenPop() async {
@@ -1704,6 +2271,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // is released on pause, so a paused-and-forgotten player lets the screen time
   // out instead of burning battery at full brightness. Mirrors CloudStream.
   StreamSubscription<bool>? _playingSub;
+
+  // Content-warnings card: asked for once per episode, when its first frame is up.
+  StreamSubscription<int?>? _guideSub;
+  List<ParentalWarning> _guide = const [];
+  int _guideKey = 0;
+  int _guideForIndex = -1;
+
+  Future<void> _maybeShowGuide() async {
+    final index = _c.state.currentIndex;
+    if (_guideForIndex == index) return;
+    _guideForIndex = index;
+    // Anime has no IMDb entry; skip the lookup rather than guess.
+    if (widget.malId != null ||
+        widget.scrobbleTitle != null ||
+        !sl<PlaybackPrefs>().parentalGuide) {
+      return;
+    }
+    final found = await sl<ParentalGuideService>().warnings(
+      imdbId: widget.imdbId,
+      tmdbId: widget.tmdbId,
+      isTv: !widget.isMovie,
+    );
+    if (!mounted || found.isEmpty || index != _c.state.currentIndex) return;
+    setState(() {
+      _guide = found;
+      _guideKey++;
+    });
+  }
+
   StreamSubscription<bool>? _bufferingSub;
   bool _wakelockOn = false;
 
@@ -1793,7 +2389,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _startSession(List<Episode> eps, int startIndex) {
-    _c = PlayerCubit(
+    final adopted = _adopted;
+    if (adopted != null) {
+      // Windows: take the floating mini player's live session over (expand)
+      // and point its page questions at this page.
+      // This page owns the playback now; the floating manager no longer
+      // has to close it if the page goes away early.
+      adopted.adopted = true;
+      _c = adopted.cubit
+        ..rebindScreenCallbacks(
+          onDrmSource: _handoffToNativeDrm,
+          localDownloadFinder: _findLocalDownload,
+          confirmLocalFallback: _confirmLocalFallback,
+        );
+      // Already playing: the length is known now, not only on the next
+      // duration change.
+      _duration = _c.player.state.duration;
+      // The card's video released its share of the wake lock as it went
+      // away; take it again on the next frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _c.isClosed) return;
+        _wakelockOn = false;
+        _syncWakelock();
+      });
+    } else {
+      _c = _newSession(eps, startIndex);
+    }
+    _wireSession();
+  }
+
+  /// A fresh player session for [eps], opening [startIndex].
+  PlayerCubit _newSession(List<Episode> eps, int startIndex) {
+    return PlayerCubit(
       sourceId: widget.sourceId,
       episodes: eps,
       resume: widget.resume,
@@ -1824,6 +2451,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       engineFallback: _canTryOtherPlayer ? _engineFallback : null,
       forceInitialResume: widget.engineRecovery,
     )..init(startIndex);
+  }
+
+  /// Hooks this page up to its player session (new or taken over).
+  void _wireSession() {
     // Windows (player-10): the media Stop key from the Windows media overlay
     // closes the player, same as the focused Stop key below.
     if (_windowsDesktopUi) _c.onDesktopMediaStop = _desktopMediaStop;
@@ -1832,11 +2463,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // playing/buffering, released on pause. Set up here (not _initInApp) because
     // _c isn't built until this point.
     _playingSub = _c.player.stream.playing.listen((_) => _syncWakelock());
+    _guideSub = _c.player.stream.width.listen((w) {
+      if ((w ?? 0) > 0) _maybeShowGuide();
+    });
     _bufferingSub = _c.player.stream.buffering.listen((_) => _syncWakelock());
     _syncWakelock();
     // Anime4K switched itself off (mpv couldn't run the shaders): refresh the
     // enhance control and tell the user on either layout.
     _c.shaderFallbackRev.addListener(_onShaderFallback);
+    // Windows: episode names looked up in the background redraw the header.
+    if (_windowsDesktopUi) _c.episodeTitlesRev.addListener(_onEpisodeTitles);
 
     _room.attachPlayer(
       localPosition: () => _c.player.state.position,
@@ -1870,7 +2506,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       },
     );
     _wireRoom(_room);
-    if (widget.joinRoomCode != null) _room.join(widget.joinRoomCode!);
+    if (widget.joinRoomCode != null && _adopted == null) {
+      _room.join(widget.joinRoomCode!);
+    }
 
     // Drive the "Up next" card on episode completion (the controller no longer
     // auto-advances; we show a 5s countdown card instead).
@@ -1882,6 +2520,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _startAmbientSampler();
     }
     _scheduleHide();
+  }
+
+  /// Windows: episode names arrived after the player opened; rebuild so the
+  /// top bar and the watch page show them.
+  void _onEpisodeTitles() {
+    if (mounted) setState(() {});
   }
 
   /// The full player already shows the controller's toast; the watch page
@@ -1988,6 +2632,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // DRM handoff, load failure) and once the user has confirmed a close.
   void _leavePlayer() {
     if (!mounted) return;
+    if (_docked) {
+      dockedPlayer.value = null;
+      return;
+    }
     final nav = Navigator.of(context);
     if (nav.canPop()) nav.pop();
   }
@@ -2042,6 +2690,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _fullscreenRotationPull.dispose();
+    _minimizeRequests.dispose();
+    // Stop following full screen before the restore below changes it.
+    DesktopWindow.fullscreen.removeListener(_onDesktopFullScreenChanged);
     // Windows: restore the window's fullscreen state from before the player
     // (back button, end of playback, mouse back: every exit lands here).
     // The native setter is idempotent, so this is safe when already windowed.
@@ -2068,7 +2720,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // went on blocking a screen that no longer exists — see
     // [PlaybackResolver.abortSweeps]. A no-op when nothing is sweeping, which
     // is every normal exit.
-    if (sl.isRegistered<PlaybackResolver>()) {
+    // Windows: not when the video went to the floating mini player; its
+    // session may still be finding a source.
+    if (!_handedOff && sl.isRegistered<PlaybackResolver>()) {
       sl<PlaybackResolver>().abortSweeps();
     }
     _hideTimer?.cancel();
@@ -2081,6 +2735,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _sleepTimer?.cancel();
     _completedSub?.cancel();
     _playingSub?.cancel();
+    _guideSub?.cancel();
     _stopAmbientSampler();
     _ambientFrames.close();
     _bufferingSub?.cancel();
@@ -2088,6 +2743,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // The cubit may already have disposed its notifier.
       try {
         _c.shaderFallbackRev.removeListener(_onShaderFallback);
+        if (_windowsDesktopUi) {
+          _c.episodeTitlesRev.removeListener(_onEpisodeTitles);
+        }
       } catch (_) {}
     }
     _pipSub?.cancel();
@@ -2098,7 +2756,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     sl<CastController>().removeListener(_onCastStateChanged);
     // Disarm auto-PiP so leaving the closed player can't trigger it, and drop
     // the handler so a stray window button can't reach a dead controller.
-    if (_pipSupported) {
+    if (_pipSupported && Platform.isIOS) {
+      _iosPipPlaying?.cancel();
+      _iosPipChannel.setMethodCallHandler(null);
+      _iosPipChannel.invokeMethod<void>('stop').catchError((_) {});
+    } else if (_pipSupported) {
       _pipChannel.setMethodCallHandler(null);
       _pipChannel.invokeMethod('setAutoPip', false);
     }
@@ -2110,9 +2772,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // Re-enable the OS volume bar for the rest of the app.
       FlutterVolumeController.updateShowSystemUI(true);
     }
-    WakelockPlus.disable();
+    // Windows: a video handed to the floating mini player keeps playing, so
+    // its wake lock, session and lease stay with the card (it closes them).
+    if (!_handedOff) WakelockPlus.disable();
     final routeLease = _routeTeardownLease;
-    if (_ready) {
+    if (_handedOff) {
+      routeLease?.release(); // already moved to the card; null here
+    } else if (_ready) {
       _c.close();
       unawaited(
         _c.nativeTeardown.whenComplete(() {
@@ -2129,7 +2795,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // closing the player keeps the party alive in the background.
     if (_attached) {
       _room.removeListener(_roomListener);
-      _room.detachPlayer();
+      // The floating card keeps the room following this playback.
+      if (!_handedOff) _room.detachPlayer();
     }
     // On TV the app is always landscape — restoring portrait here (correct for
     // phones) would squish the 10-foot layout into a narrow strip after exiting
@@ -2268,7 +2935,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!_ready || _c.isClosed) return;
     final on = await _c.toggleSubtitles();
     if (mounted) {
-      showAppToast(context, on ? context.l10n.subtitlesOn : context.l10n.subtitlesOff);
+      showAppToast(
+        context,
+        on ? context.l10n.subtitlesOn : context.l10n.subtitlesOff,
+      );
     }
   }
 
@@ -2313,27 +2983,204 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // ── Windows mini player / always on top / context menu ─────────────────
 
-  /// Windows: mini player on/off. Coming from the theater watch page it
-  /// first switches to the full player, which is what fits a 480x270
-  /// frame; the window itself is shrunk and pinned by the runner.
-  Future<void> _toggleDesktopMiniPlayer() async {
-    if (!_windowsDesktopUi) return;
-    if (DesktopWindow.miniPlayer.value) {
-      await DesktopWindow.exitMiniPlayer();
+  /// Windows: the layout the viewer was in when the window went full screen
+  /// (watch page or theatre), so leaving full screen goes back to it. Null
+  /// while not in full screen, or when full screen was already on when the
+  /// player opened.
+  PlayerPresentation? _presentationBeforeFullScreen;
+
+  /// Windows: switches the layout without restarting playback. Before the
+  /// player session exists only the flag changes (nothing to resize yet).
+  void _applyDesktopLayout(PlayerPresentation next) {
+    if (!mounted || next == _presentation) return;
+    if (!_ready) {
+      setState(() => _presentation = next);
       return;
     }
-    if (_presentation == PlayerPresentation.watchPage) _enterFullscreen();
-    await DesktopWindow.enterMiniPlayer();
+    if (next == PlayerPresentation.watchPage) {
+      _enterWatchPage();
+    } else {
+      _enterFullscreen();
+    }
+  }
+
+  /// Windows: the window went in or out of full screen, by any path (F,
+  /// F11, the buttons, double-click, Esc, the runner). Full screen always
+  /// shows the theatre layout; leaving it returns to the layout from before
+  /// (the watch page when full screen was started there).
+  void _onDesktopFullScreenChanged() {
+    if (!mounted || !_windowsDesktopUi) return;
+    final next = desktopFullScreenLayout(
+      fullScreen: DesktopWindow.fullscreen.value,
+      current: _presentation,
+      before: _presentationBeforeFullScreen,
+    );
+    _presentationBeforeFullScreen = next.before;
+    _applyDesktopLayout(next.presentation);
+    // Same layout (theatre <-> full screen): still redraw the bar's tips.
+    if (mounted) setState(() {});
+  }
+
+  /// Windows: the window was already full screen when the player opened.
+  /// Switches to the theatre layout and remembers the current one (the
+  /// watch page) for when full screen is left. Does nothing once a layout
+  /// has been remembered, so it runs at most once.
+  void _showFullScreenLayoutOnOpen() {
+    if (!mounted || !_windowsDesktopUi) return;
+    if (_presentationBeforeFullScreen != null) return;
+    if (_presentation == PlayerPresentation.fullscreen) return;
+    final next = desktopFullScreenLayout(
+      fullScreen: true,
+      current: _presentation,
+    );
+    _presentationBeforeFullScreen = next.before;
+    _applyDesktopLayout(next.presentation);
+    if (mounted) setState(() {});
+  }
+
+  /// Windows: full screen on / off from the watch page or theatre buttons.
+  /// The layout follows through [_onDesktopFullScreenChanged].
+  void _toggleDesktopFullScreen() {
+    if (!_windowsDesktopUi) return;
+    unawaited(DesktopWindow.toggleFullscreen().catchError((Object _) {}));
+  }
+
+  /// Windows: theatre mode on / off (the T key and the theatre buttons).
+  /// From full screen it leaves full screen and stays in theatre mode, so
+  /// Esc / T once more returns to the watch page.
+  void _toggleDesktopTheatre() {
+    if (!_windowsDesktopUi || !_ready) return;
+    if (DesktopWindow.fullscreen.value) {
+      // Leaving full screen should land in theatre, not further back.
+      _presentationBeforeFullScreen = PlayerPresentation.fullscreen;
+      unawaited(DesktopWindow.exitFullscreen().catchError((Object _) => false));
+      return;
+    }
+    if (_presentation == PlayerPresentation.watchPage) {
+      _enterFullscreen();
+    } else {
+      _enterWatchPage();
+    }
+    _bumpControls();
+  }
+
+  /// Windows: the mini player button (every layout), Ctrl+M and the menus.
+  /// Closes this page and keeps the SAME playback going in the small card
+  /// that floats above the app (desktop_floating_player.dart), so the viewer
+  /// can browse while it plays. Nothing restarts. Leaving the page puts a
+  /// full screen window back the way it was before the player (dispose).
+  ///
+  /// The runner's window mode (the whole window shrunk and pinned above
+  /// other apps) is picture-in-picture instead: see [_toggleDesktopPip].
+  void _popOutToFloatingPlayer() {
+    _tryPopOutToFloatingPlayer();
+  }
+
+  /// The body of [_popOutToFloatingPlayer]. Returns true when the video was
+  /// handed to the floating card and this page popped, false when it stayed
+  /// here (so [_openShowPageWithMiniPlayer] knows whether to fall back).
+  bool _tryPopOutToFloatingPlayer() {
+    if (!_windowsDesktopUi || !mounted || !_ready || _c.isClosed) return false;
+    if (_handedOff) return false;
+    final nav = Navigator.of(context);
+    final route = ModalRoute.of(context);
+    // Nothing under this page to go back to: keep playing here.
+    if (route == null || !route.isActive || route.isFirst) return false;
+    // A Watch Together viewer stays on the synced player: that page may
+    // only be left through Leave, and the room moves it around itself (it
+    // replaces or pops it when the host changes episode).
+    if (_attached && _room.room != null && !_room.isHost) return false;
+    // Close a menu or panel still open above this page first.
+    if (!route.isCurrent) nav.popUntil((r) => r == route);
+    // Leftovers of the old window mini player, should one still be open.
+    if (DesktopWindow.miniPlayer.value) {
+      unawaited(DesktopWindow.exitMiniPlayer().catchError((Object _) {}));
+    }
+    final fullScreen = DesktopWindow.fullscreen.value;
+    final layout = fullScreen
+        ? (_presentationBeforeFullScreen ?? _presentation)
+        : _presentation;
+    // The page's own end-of-episode jobs stop here; the card plays the next
+    // episode itself. A sleep timer does not carry over.
+    // The "Up next" countdown was already showing: the episode has ended
+    // and the card will not see that again, so move on to the next one now.
+    if (_upNext && _c.hasPlayableNext) unawaited(_c.playNext(auto: true));
+    _upNextTimer?.cancel();
+    _sleepTimer?.cancel();
+    _completedSub?.cancel();
+    _completedSub = null;
+    // This page is going away, so its questions go with it: a DRM source
+    // now fails the normal way (the card shows the error line) and the
+    // "play the download instead?" prompt is not asked. The download lookup
+    // only reads this page's settings, so it stays.
+    _c.rebindScreenCallbacks(
+      onDrmSource: null,
+      localDownloadFinder: _findLocalDownload,
+      confirmLocalFallback: null,
+    );
+    _handedOff = true;
+    final lease = _routeTeardownLease;
+    _routeTeardownLease = null;
+    unawaited(
+      DesktopFloatingPlayer.instance.adopt(
+        FloatingPlayback(
+          cubit: _c,
+          reopen: widget.adopting,
+          layout: layout,
+          fullScreen: fullScreen,
+          lease: lease,
+          roomAttached: _attached,
+          title: widget.showTitle ?? _episodeLabelOrNull(),
+        ),
+      ),
+    );
+    // pop(), not maybePop(): slips past the close confirmation (PopScope),
+    // which is about stopping the video, and this does not stop it.
+    nav.pop();
+    return true;
   }
 
   /// Windows: pins / unpins the window above other windows.
   Future<void> _toggleAlwaysOnTop() =>
       DesktopWindow.setAlwaysOnTop(!DesktopWindow.alwaysOnTop.value);
 
-  /// Rebuilds the full player when the runner enters / leaves the mini
-  /// player (also when Esc or the restore button left it).
+  /// Windows: the picture-in-picture buttons, I and the video menu. Turns
+  /// the app window into a small borderless video that floats above every
+  /// other window (DesktopWindow.enterPictureInPicture), or back. It is the
+  /// same window and the same player, so the video goes on where it was;
+  /// leaving gives the window back its size, place and maximised state, and
+  /// the page comes back in the layout it had (watch page or theatre).
+  void _toggleDesktopPip() {
+    if (!_windowsDesktopUi || !mounted) return;
+    if (DesktopWindow.pictureInPicture.value) {
+      unawaited(DesktopWindow.exitPictureInPicture());
+      return;
+    }
+    if (_c.isClosed) return;
+    // A menu, sheet or panel still open above the player would not fit in
+    // the small window: close it first.
+    final route = ModalRoute.of(context);
+    if (route != null && route.isActive && !route.isCurrent) {
+      Navigator.of(context).popUntil((r) => r == route);
+    }
+    unawaited(DesktopWindow.enterPictureInPicture());
+    _bumpControls();
+  }
+
+  /// Windows picture-in-picture close button: brings the full window back,
+  /// then leaves the player the normal way (close confirmation included).
+  Future<void> _closeFromDesktopPip() async {
+    await DesktopWindow.exitPictureInPicture();
+    if (!mounted) return;
+    unawaited(Navigator.of(context).maybePop());
+  }
+
+  /// Rebuilds the player when the window mode changes (always on top, or
+  /// picture-in-picture on / off: the small window shows only the video and
+  /// [DesktopPipControls]; leaving brings the page's own layout back).
   void _onDesktopWindowModeChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
   }
 
   /// The keys bound to a player shortcut, for the menu's hint column
@@ -2447,12 +3294,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onTap: () => _c.playNext(),
         ),
         const DesktopMenuItem.divider(),
+        // Theatre mode: ticked while the player fills the app window.
+        DesktopMenuItem(
+          label: context.l10n.theatreMode,
+          icon: Icons.crop_7_5_rounded,
+          checked: _presentation == PlayerPresentation.fullscreen,
+          shortcut: _shortcutHint('player.theatre'),
+          onTap: _toggleDesktopTheatre,
+        ),
         DesktopMenuItem(
           label: context.l10n.shortcutPlayerMiniPlayer,
           icon: Icons.picture_in_picture_alt_rounded,
-          checked: DesktopWindow.miniPlayer.value,
           shortcut: _shortcutHint('player.miniPlayer'),
-          onTap: _toggleDesktopMiniPlayer,
+          onTap: _popOutToFloatingPlayer,
+        ),
+        // Picture-in-picture: ticked while the window is the floating video.
+        DesktopMenuItem(
+          label: context.l10n.pictureInPicture,
+          icon: Icons.picture_in_picture_rounded,
+          checked: DesktopWindow.pictureInPicture.value,
+          shortcut: _shortcutHint('player.pictureInPicture'),
+          onTap: _toggleDesktopPip,
         ),
         DesktopMenuItem(
           label: context.l10n.alwaysOnTop,
@@ -2471,86 +3333,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  /// Windows mini player: hover-only controls sized for a 480x270 window
-  /// (restore, play / pause, seek bar). The full overlay does not fit there.
-  Widget _desktopMiniControls() {
-    Widget btn(
-      IconData icon,
-      String tip,
-      VoidCallback onTap, {
-      double size = 34,
-      Key? key,
-    }) => Tooltip(
-      message: tip,
-      child: Material(
-        color: Colors.black.withValues(alpha: 0.5),
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: key,
-          onTap: () {
-            onTap();
-            _bumpControls();
-          },
-          child: SizedBox.square(
-            dimension: size,
-            child: Icon(icon, color: Colors.white, size: size * 0.55),
-          ),
-        ),
+  /// Windows picture-in-picture: hover-only controls sized for the small
+  /// floating window (back to app, close, back / play-pause / forward 10 s,
+  /// seek bar). The full overlay does not fit there.
+  Widget _desktopMiniControls() => DesktopPipControls(
+    visible: _controlsVisible,
+    playingStream: _c.player.stream.playing,
+    initialPlaying: _c.player.state.playing,
+    onTogglePlay: _c.togglePlay,
+    onSeekBy: (seconds) {
+      if (!_c.isClosed) _c.seekBy(Duration(seconds: seconds));
+    },
+    onBackToApp: () => unawaited(DesktopWindow.exitPictureInPicture()),
+    onClose: () => unawaited(_closeFromDesktopPip()),
+    onInteract: _bumpControls,
+    seekBar: StreamBuilder<Duration>(
+      stream: _c.player.stream.duration,
+      initialData: _c.player.state.duration,
+      builder: (context, d) => PlayerSeekBar(
+        controller: _c,
+        duration: d.data ?? Duration.zero,
+        onInteract: _bumpControls,
+        showTime: false,
       ),
-    );
-    return AnimatedOpacity(
-      opacity: _controlsVisible ? 1 : 0,
-      duration: Duration(milliseconds: _controlsVisible ? 160 : 240),
-      child: IgnorePointer(
-        ignoring: !_controlsVisible,
-        child: Stack(
-          children: [
-            Positioned(
-              top: 6,
-              right: 6,
-              child: btn(
-                Icons.open_in_full_rounded,
-                context.l10n.restoreWithKey('Esc'),
-                DesktopWindow.exitMiniPlayer,
-                key: const ValueKey('mini-player-restore'),
-              ),
-            ),
-            Center(
-              child: StreamBuilder<bool>(
-                stream: _c.player.stream.playing,
-                initialData: _c.player.state.playing,
-                builder: (context, snap) {
-                  final on = snap.data ?? false;
-                  return btn(
-                    on ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    on ? context.l10n.pause : context.l10n.play,
-                    _c.togglePlay,
-                    size: 46,
-                  );
-                },
-              ),
-            ),
-            Positioned(
-              left: 6,
-              right: 6,
-              bottom: 2,
-              child: StreamBuilder<Duration>(
-                stream: _c.player.stream.duration,
-                initialData: _c.player.state.duration,
-                builder: (context, d) => PlayerSeekBar(
-                  controller: _c,
-                  duration: d.data ?? Duration.zero,
-                  onInteract: _bumpControls,
-                  showTime: false,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+    ),
+  );
 
   /// A tap landing on one of the three zones — sorts "toggle the controls" from
   /// "start a double-tap seek" without a recognizer stalling the arena.
@@ -2664,11 +3471,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return system > 24 ? system : 24;
   }
 
-  // Vertical swipe: left half adjusts screen brightness, right half adjusts
-  // volume (MX/Netflix-style). Each drag seeds from the current value, then
+  // The center of landscape video is reserved for returning to the watch page.
+  // The sides adjust brightness and volume. Each drag seeds from the current value, then
   // tracks finger movement; a swipe across ~70% of the height covers 0→100%.
+  void _onVDragDown(DragDownDetails d) {
+    final width = MediaQuery.sizeOf(context).width;
+    final x = d.localPosition.dx;
+    if (_watchPageEnabled &&
+        MediaQuery.orientationOf(context) == Orientation.landscape &&
+        x >= width / 3 &&
+        x <= width * 2 / 3) {
+      _fullscreenExitStartY = _pinching ? double.infinity : d.globalPosition.dy;
+    } else {
+      _fullscreenExitStartY = null;
+    }
+  }
+
   Future<void> _onVDragStart(DragStartDetails d) async {
-    if (!_gesturesEnabled) return;
+    if (_fullscreenExitStartY != null || !_gesturesEnabled) return;
     _lastHudPct = -1; // fresh swipe → don't tick on the first sample
     _dragIsBrightness =
         d.localPosition.dx < MediaQuery.of(context).size.width / 2;
@@ -2693,7 +3513,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onVDragUpdate(DragUpdateDetails d) {
-    if (!_gesturesEnabled || _pinching) return; // ignore once a pinch begins
+    final start = _fullscreenExitStartY;
+    if (start != null) {
+      final distance = d.globalPosition.dy - start;
+      _fullscreenRotationPull.value = distance > 0 ? distance : 0;
+      return;
+    }
+    if (!_gesturesEnabled || _pinching) return;
     final h = MediaQuery.of(context).size.height;
     // Drag up (negative delta) increases the value.
     _dragValue = (_dragValue - d.primaryDelta! / (h * 0.7)).clamp(0.0, 1.0);
@@ -2729,6 +3555,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onVDragEnd(DragEndDetails d) {
+    final start = _fullscreenExitStartY;
+    _fullscreenExitStartY = null;
+    _fullscreenRotationPull.value = 0;
+    if (start != null) {
+      if (d.globalPosition.dy - start >= watchPageRotationSwipeDistance) {
+        _enterWatchPage();
+      }
+      return;
+    }
     if (!_gesturesEnabled) return;
     _hudTimer?.cancel();
     _hudTimer = Timer(const Duration(milliseconds: 500), () {
@@ -2772,6 +3607,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _onPointerDown(PointerDownEvent e) {
     if (Platform.isWindows) return;
     _pointers[e.pointer] = e.position;
+    if (_pointers.length > 1 && _fullscreenExitStartY != null) {
+      _fullscreenExitStartY = double.infinity;
+      _fullscreenRotationPull.value = 0;
+    }
     if (_pointers.length == 2 && !_locked) _startPinch();
   }
 
@@ -2867,18 +3706,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     if (!mounted) return;
+    // Windows: Esc leaves Settings, and Settings knows it returns to the
+    // player. Phone pushes the plain screen as before.
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (settingsContext) => CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.escape): () =>
-                Navigator.of(settingsContext).maybePop(),
-          },
-          child: const Focus(
-            autofocus: true,
-            child: SettingsScreen(returnToPlayer: true),
-          ),
-        ),
+        builder: (settingsContext) => _windowsDesktopUi
+            ? CallbackShortcuts(
+                bindings: {
+                  const SingleActivator(LogicalKeyboardKey.escape): () =>
+                      Navigator.of(settingsContext).maybePop(),
+                },
+                child: const Focus(
+                  autofocus: true,
+                  child: SettingsScreen(returnToPlayer: true),
+                ),
+              )
+            : const SettingsScreen(),
       ),
     );
     if (!mounted) return;
@@ -2886,22 +3729,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // default, or a portrait session would end up sideways after a settings trip.
     await SystemChrome.setPreferredOrientations(_orientationLock);
     _applyPlayerSystemUi();
-    await _c.applySavedPlaybackSettings();
-    if (!mounted) return;
-    // A language changed in app settings must reach the still-open episode;
-    // normal track restoration runs once per episode and will not retry itself.
-    if (sl<PlaybackPrefs>().subtitlePreference != previousSubtitle) {
-      _c.reapplyPreferredSubtitle();
+    // Windows: apply what changed in Settings to the still-open player.
+    if (_windowsDesktopUi) {
+      await _c.applySavedPlaybackSettings();
+      if (!mounted) return;
+      // A language changed in app settings must reach the still-open episode;
+      // normal track restoration runs once per episode and will not retry
+      // itself.
+      if (sl<PlaybackPrefs>().subtitlePreference != previousSubtitle) {
+        _c.reapplyPreferredSubtitle();
+      }
+      if (sl<PlaybackPrefs>().defaultSpeed != previousSpeed) {
+        _c.setRate(sl<PlaybackPrefs>().defaultSpeed);
+      }
+      _syncWakelock();
     }
-    if (sl<PlaybackPrefs>().defaultSpeed != previousSpeed) {
-      _c.setRate(sl<PlaybackPrefs>().defaultSpeed);
-    }
-    _syncWakelock();
     if (!mounted) return;
     if (wasPlaying && !_c.player.state.playing) _c.togglePlay();
-    setState(
-      () {},
-    ); // Re-read controls, gesture and skip preferences on return.
+    // Windows: re-read controls, gesture and skip preferences on return.
+    if (_windowsDesktopUi) setState(() {});
     _bumpControls();
   }
 
@@ -2922,19 +3768,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _bumpControls(); // the top-bar zoom label reflects the new mode
   }
 
-  /// The skip button for the current [pos]: an accurate AniSkip "Skip
-  /// Shows "Skip opening/ending" ONLY when inside a real AniSkip interval
-  /// (anime). No blind manual fallback — movies/series with no skip data never
-  /// show an inaccurate "Skip intro".
-  Widget? _skipButtonFor(Duration pos) {
+  /// A manual skip action for the detected segment at [pos].
+  Widget? _skipButtonFor(Duration pos, {required bool controlsVisible}) {
     if (!_skipIntroEnabled) return null;
     for (final iv in _c.currentSkips) {
       // Hide a beat before the interval ends so it doesn't flicker at the edge.
       if (pos >= iv.start && pos < iv.end - const Duration(seconds: 1)) {
-        return _SkipButton(
-          // Only a recap is named. An opening/ending keeps the plain "Skip"
-          // it has always had — no reason to reword what already works.
-          label: isRecapSkip(iv.type) ? 'Skip Recap' : 'Skip',
+        return PlayerSegmentSkipButton(
+          key: ValueKey((_c.state.currentIndex, iv.start, iv.type)),
+          label: skipLabel(iv.type),
+          controlsVisible: controlsVisible,
           onTap: () {
             _c.seekTo(iv.end);
             _bumpControls();
@@ -3225,6 +4068,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// covers it until the first frame decodes. Shared by fullscreen and the
   /// portrait watch page — the [Video] widget re-attaches to the same
   /// controller, so switching layouts never re-opens the stream.
+  /// The video picture itself.
+  Widget _videoView() => Video(
+    controller: _c.videoController,
+    controls: NoVideoControls,
+    fit: _fits[_fitIndex].$1,
+    // Windows: media_kit renders each frame at the video's own size and
+    // Flutter stretches it to the window, so this sampling IS the scaler
+    // (mpv's own scale setting never runs). media_kit's default (low = plain
+    // bilinear) made a 720p / 480p episode look soft and smeared on a bigger
+    // window; high uses a bicubic filter. A video above 1440p goes back to
+    // bilinear (see [videoFilterQuality]). Phone keeps media_kit's default.
+    filterQuality: videoFilterQuality(
+      windows: _windowsDesktopUi,
+      videoWidth: _c.player.state.width,
+      videoHeight: _c.player.state.height,
+    ),
+    subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
+  );
+
   Widget _buildVideoSurface() {
     return Stack(
       fit: StackFit.expand,
@@ -3245,13 +4107,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    Video(
-                      controller: _c.videoController,
-                      controls: NoVideoControls,
-                      fit: _fits[_fitIndex].$1,
-                      subtitleViewConfiguration:
-                          const SubtitleViewConfiguration(visible: false),
-                    ),
+                    // Windows: rebuilt when the video size arrives, so a 4K
+                    // film can switch to the cheaper filter (see
+                    // [videoFilterQuality]). Phone builds the Video directly
+                    // as before.
+                    if (_windowsDesktopUi)
+                      StreamBuilder<int?>(
+                        stream: _c.player.stream.height,
+                        initialData: _c.player.state.height,
+                        builder: (context, _) => _videoView(),
+                      )
+                    else
+                      _videoView(),
                     if (!_c.styledSubtitlesOn)
                       StreamBuilder<List<String>>(
                         stream: _c.player.stream.subtitle,
@@ -3277,49 +4144,55 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         ),
 
-        // Poster-on-start: cover the black surface with the episode's
-        // poster until the first frame decodes, then fade it out. width
-        // emits non-null/>0 once dimensions are known (≈ first frame), and
-        // resets per new media so the poster re-shows each episode.
         Positioned.fill(
           child: StreamBuilder<int?>(
             stream: _c.player.stream.width,
             initialData: _c.player.state.width,
             builder: (context, snap) {
-              final hasFrame = (snap.data ?? 0) > 0;
-              final img =
-                  (_c.currentEpisode.thumbnail?.trim().isNotEmpty ?? false)
-                  ? _c.currentEpisode.thumbnail!.trim()
-                  : (widget.cover ?? '');
+              if ((snap.data ?? 0) > 0) return const SizedBox.shrink();
               return IgnorePointer(
-                child: AnimatedOpacity(
-                  opacity: hasFrame || img.isEmpty ? 0 : 1,
-                  duration: const Duration(milliseconds: 350),
-                  child: img.isEmpty
-                      ? const ColoredBox(color: Colors.black)
-                      : Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            CachedNetworkImage(
-                              imageUrl: img,
-                              httpHeaders: widget.coverHeaders,
-                              fit: BoxFit.cover,
-                              errorWidget: (c, u, e) =>
-                                  const ColoredBox(color: Colors.black),
-                            ),
-                            // subtle scrim so it reads as a player background
-                            const DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: Color(0x33000000),
-                              ),
-                            ),
-                          ],
-                        ),
+                child: _loadingBackdropBody(
+                  _c.state.torrentPhase ??
+                      (_c.state.loadingSources
+                          ? 'Finding streams…'
+                          : 'Starting playback…'),
+                  thumb: _c.currentEpisode.thumbnail,
                 ),
               );
             },
           ),
         ),
+        if (_guide.isNotEmpty)
+          // Lines up with the back arrow (32 margin + 12 icon padding). Sits
+          // under the title block while the controls are up, and floats to the
+          // corner once they hide.
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            // Portrait card: the surface already starts below the status bar and
+            // its back button is a 32px circle at 6 (arrow glyph at 13), so use
+            // card-relative offsets there.
+            top:
+                _watchPageEnabled &&
+                    _presentation == PlayerPresentation.watchPage
+                ? (_controlsVisible ? 46 : 12)
+                : MediaQuery.paddingOf(context).top +
+                      (_controlsVisible ? 68 : 24),
+            left:
+                _watchPageEnabled &&
+                    _presentation == PlayerPresentation.watchPage
+                ? 13
+                : 44,
+            child: IgnorePointer(
+              child: ParentalGuideCard(
+                key: ValueKey(_guideKey),
+                warnings: _guide,
+                onDone: () {
+                  if (mounted) setState(() => _guide = const []);
+                },
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -3602,13 +4475,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
       onScreenshot: _captureScreenshot,
       sleepActive: _sleepActive,
       onSleep: _openSleepSheet,
+      onMinimize: _minimizeAction,
       onPip: _pipSupported
           ? _enterPip
           // Windows: the PiP control / More row opens the mini player.
-          : (_windowsDesktopUi ? _toggleDesktopMiniPlayer : null),
+          : (_windowsDesktopUi ? _popOutToFloatingPlayer : null),
+      onSwitchPlayer: _canSwitchToNative ? _switchToNativePlayer : null,
+      ambientActive: sl<PlaybackPrefs>().ambientPlayer,
+      onAmbientToggle: _toggleAmbientPlayer,
       // Windows: the stream link for the Copy / external player rows.
       controller: _c,
     );
+  }
+
+  /// Flips the "Ambient player screen" setting from the player's own More
+  /// sheet — same pref both engines read, so Settings stays in sync too.
+  Future<void> _toggleAmbientPlayer() async {
+    final next = !sl<PlaybackPrefs>().ambientPlayer;
+    await sl<PlaybackPrefs>().setAmbientPlayer(next);
+    if (next) {
+      _startAmbientSampler();
+    } else {
+      _stopAmbientSampler();
+    }
+    if (mounted) setState(() {});
   }
 
   /// Portrait watch page: the stable surface on top, episode info below.
@@ -3929,6 +4819,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final nextNum = next == null ? null : episodeNumberInt(next);
     return PlayerWatchPage(
       video: _buildVideoSurface(),
+      skipOverlay: state.loadingSources || state.torrentPhase != null
+          ? null
+          : (controlsVisible) => StreamBuilder<Duration>(
+              stream: _positionBySecond,
+              initialData: _c.player.state.position,
+              builder: (context, snap) =>
+                  _skipButtonFor(
+                    snap.data ?? Duration.zero,
+                    controlsVisible: controlsVisible,
+                  ) ??
+                  const SizedBox.shrink(),
+            ),
+      edgeToEdge: prefs.portraitVideoEdgeToEdge,
       header: header,
       isMovie: widget.isMovie,
       coverHeaders: widget.coverHeaders,
@@ -3942,7 +4845,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
       firstFrameStream: _c.player.stream.width,
       initialFirstFrame: _c.player.state.width ?? 0,
       ambientFrameStream: _ambientFrames.stream,
+      ambientEnabled: sl<PlaybackPrefs>().ambientPlayer,
       positionStream: _c.player.stream.position,
+      loadingOverlay: _loadingBackdropBody(
+        state.torrentPhase ??
+            (state.loadingSources ? 'Finding streams…' : 'Starting playback…'),
+        thumb: _c.currentEpisode.thumbnail,
+      ),
+      previewSource: () {
+        final uri = _c.previewUri;
+        if (uri == null) return null;
+        if (_c.isLocalMedia) {
+          return (uri: uri, headers: _c.previewHeaders, local: true);
+        }
+        final online =
+            Platform.isAndroid &&
+            !sl<AppMode>().isTv &&
+            (uri.startsWith('http'));
+        return online
+            ? (uri: uri, headers: _c.previewHeaders, local: false)
+            : null;
+      },
       durationStream: _c.player.stream.duration,
       playingStream: _c.player.stream.playing,
       initialPlaying: _c.player.state.playing,
@@ -3979,9 +4902,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       onSelectSeason: (s) => setState(() => _watchSeason = s),
       serverName: _c.state.active?.label,
       onTogglePlay: _c.togglePlay,
-      // Same seek as the full player: clears the pending resume target,
-      // marks a user seek (progress saving) and reaches watch-party guests.
-      onSeek: (d) => _c.seekTo(d),
+      // Windows: the same seek as the full player (clears the pending resume
+      // target, marks a user seek and reaches watch-party guests).
+      onSeek: (d) => _windowsDesktopUi ? _c.seekTo(d) : _c.player.seek(d),
       onSeekBy: _locked ? null : _c.seekBy,
       doubleTapSeconds: _seekSeconds,
       onHoldSpeedChanged: !_holdSpeedEnabled || _locked
@@ -3998,12 +4921,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
       onPrevious: () => _c.playPrevious(),
       onNext: () => _c.playNext(),
       onFullscreen: _enterFullscreen,
-      onBack: _windowsDesktopUi ? _handleDesktopWatchBack : _handleCloseRequest,
+      onMinimize: _minimizeAction == null
+          ? null
+          // With animations off nothing carried the card to the dock, so the
+          // mini player keeps its first-frame wait.
+          : () => _minimize(morphed: !MediaQuery.disableAnimationsOf(context)),
+      startMinimized: _restoredFromDock,
+      minimizeRequests: _minimizeRequests,
+      onBack: _windowsDesktopUi
+          ? _handleDesktopWatchBack
+          : (_minimizeAction ?? _handleCloseRequest),
       // Windows theater page only; the phone page ignores these.
       onShowPage: _showPageAction,
+      // Windows: clicking the episode title / show line under the video
+      // opens the show page with the video in the floating mini player.
+      onTitleTap: _showWithMiniPlayerAction,
       showTitle: widget.showTitle,
       episodeProgress: _windowsDesktopUi ? _watchEpisodeProgress : null,
-      skipButtonFor: _windowsDesktopUi && !_locked ? _skipButtonFor : null,
+      skipButtonFor: _windowsDesktopUi && !_locked
+          ? (pos) => _skipButtonFor(pos, controlsVisible: true)
+          : null,
       onServer: _openSourceSheet,
       onAudio: () => _openAudioSubsSheet(focus: AudioSubsFocus.audio),
       onSubtitles: () => _openAudioSubsSheet(focus: AudioSubsFocus.subtitles),
@@ -4058,6 +4995,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
       rateStream: _c.player.stream.rate,
       initialRate: _c.player.state.rate,
       onSpeed: _windowsDesktopUi ? _openSpeedSheet : null,
+      // Windows: full screen and mini player buttons in the page's bar.
+      onFullScreen: _windowsDesktopUi ? _toggleDesktopFullScreen : null,
+      onMiniPlayer: _windowsDesktopUi ? _popOutToFloatingPlayer : null,
+      onPictureInPicture: _windowsDesktopUi ? _toggleDesktopPip : null,
+      // Windows: the theatre player's playback stats toggle and panel, on
+      // the watch page too. Same open flag, so it carries across layouts.
+      onInfo: _windowsDesktopUi && _infoFields.isNotEmpty
+          ? () => setState(() => _infoPanelOpen = !_infoPanelOpen)
+          : null,
+      infoOpen: _infoPanelOpen,
+      infoPanel:
+          _windowsDesktopUi && !_locked && _infoPanelOpen &&
+              _infoFields.isNotEmpty
+          ? _InfoOverlay(controller: _c, fields: _infoFields)
+          : null,
     );
   }
 
@@ -4284,37 +5236,41 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final initialQuery = (widget.showTitle?.trim().isNotEmpty ?? false)
         ? widget.showTitle!.trim()
         : (widget.scrobbleTitle?.trim() ?? '');
-    final body = _OnlineSubtitleSheet(
+    // Windows: the same search, docked right like the other player menus.
+    if (playerMenusDocked) {
+      showDesktopPlayerPanel<void>(
+        context,
+        width: 520,
+        builder: (_) => _OnlineSubtitleSheet(
+          initialQuery: initialQuery,
+          // Default the manual search to the preferred language, falling
+          // back to English when no preference is set.
+          initialLanguage:
+              sl<PlaybackPrefs>().preferredSubtitleLanguage.isEmpty
+              ? 'en'
+              : sl<PlaybackPrefs>().preferredSubtitleLanguage,
+          imdbId: widget.imdbId,
+          tmdbId: widget.tmdbId,
+          isTv: widget.tmdbIsTv,
+          season: _c.currentEpisode.season,
+          episode: _c.currentEpisode.number?.toInt(),
+          onApply: (path) async {
+            await _c.setSubtitleFromFile(path);
+            _bumpControls();
+          },
+        ),
+      );
+      return;
+    }
+    showOnlineSubtitleSheet(
+      context,
       initialQuery: initialQuery,
-      // Default the manual search to the preferred language, falling back
-      // to English (the prior default) when no preference is set.
-      initialLanguage: sl<PlaybackPrefs>().preferredSubtitleLanguage.isEmpty
-          ? 'en'
-          : sl<PlaybackPrefs>().preferredSubtitleLanguage,
       imdbId: widget.imdbId,
       tmdbId: widget.tmdbId,
-      isTv: widget.tmdbIsTv,
-      season: _c.currentEpisode.season,
-      episode: _c.currentEpisode.number?.toInt(),
       onApply: (path) async {
         await _c.setSubtitleFromFile(path);
         _bumpControls();
       },
-    );
-    if (playerMenusDocked) {
-      showDesktopPlayerPanel<void>(context, width: 520, builder: (_) => body);
-      return;
-    }
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => _SheetSurface(
-        blur: true,
-        opacity: 0.82,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        child: SafeArea(top: false, child: body),
-      ),
     );
   }
 
@@ -4434,49 +5390,111 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // ── Build ───────────────────────────────────────────────────────────────
 
-  // Loading backdrop: the episode poster (dimmed under a scrim) behind the
-  // branded spinner, so tapping Play opens straight into a "player that's
-  // loading" instead of a black screen while the source resolves + buffers —
-  // the CloudStream-style instant-player feel. Purely visual; no logic change.
-  //
-  // [onBack] (Windows only) adds the overlay-style back arrow top-left plus
-  // Esc / mouse back, so a slow or stuck resolve can always be left.
-  // [handleMouseBack] is false inside DesktopPlayerInput, which already maps
-  // the mouse back button (two handlers would pop twice).
+  String? get _loadingLogo {
+    if (!ThemeController.titleLogo) return null;
+    final supplied = widget.loadingLogo;
+    if (supplied != null && supplied.trim().isNotEmpty) return supplied;
+    if (!sl.isRegistered<TitleLogoService>()) return null;
+    final item = mediaItemForPlayback(
+      sourceId: widget.sourceId,
+      showTitle: widget.showTitle,
+      showUrl: widget.showUrl,
+      tmdbId: widget.tmdbId,
+      tmdbIsTv: widget.tmdbIsTv,
+    );
+    return item == null ? null : sl<TitleLogoService>().cachedLogoFor(item);
+  }
+
+  double? _lastCacheBytes;
+  DateTime? _lastCacheAt;
+
+  /// Bytes/s for the startup loader. `cache-speed` is 0 for HLS (ffmpeg does
+  /// the fetching, not mpv's stream layer), so fall back to how fast the
+  /// demuxer cache is growing between two polls.
+  Future<String?> _loadingSpeed() async {
+    final direct = double.tryParse(await _c.mpvStat('cache-speed') ?? '') ?? 0;
+    if (direct > 0) return '$direct';
+    final fw = double.tryParse(
+      await _c.mpvStat('demuxer-cache-state/fw-bytes') ?? '',
+    );
+    final now = DateTime.now();
+    final prev = _lastCacheBytes;
+    final at = _lastCacheAt;
+    _lastCacheBytes = fw;
+    _lastCacheAt = now;
+    if (fw == null || prev == null || at == null || fw < prev) return null;
+    final secs = now.difference(at).inMilliseconds / 1000;
+    return secs <= 0 ? null : '${(fw - prev) / secs}';
+  }
+
+  /// The startup loader: artwork, title and status.
+  ///
+  /// [onBack] (Windows only) adds the overlay-style back arrow top-left plus
+  /// Esc / mouse back, so a slow or stuck resolve can always be left.
+  /// [handleMouseBack] is false inside DesktopPlayerInput, which already maps
+  /// the mouse back button (two handlers would pop twice).
   Widget _loadingBackdropBody(
     String label, {
     String? thumb,
     VoidCallback? onBack,
     bool handleMouseBack = false,
   }) {
-    final img = (thumb?.trim().isNotEmpty ?? false)
-        ? thumb!.trim()
-        : (widget.cover ?? '').trim();
+    final backdrop = (widget.loadingBackdrop ?? '').trim();
+    final cover = (widget.cover ?? '').trim();
+    final thumbnail = (thumb ?? '').trim();
+
+    Widget artwork(String url, {required Widget fallback}) {
+      if (url.isEmpty) return fallback;
+      return CachedNetworkImage(
+        imageUrl: url,
+        httpHeaders: playbackArtworkHeaders(url, cover, widget.coverHeaders),
+        fit: BoxFit.cover,
+        alignment: Alignment.topCenter,
+        memCacheWidth: 1080,
+        errorWidget: (_, _, _) => fallback,
+      );
+    }
+
+    const background = ColoredBox(color: Colors.black);
+    // Show backdrop first, then the episode frame, then the cover.
+    final art = artwork(
+      backdrop,
+      fallback: artwork(
+        thumbnail == backdrop ? '' : thumbnail,
+        fallback: artwork(
+          cover == backdrop || cover == thumbnail ? '' : cover,
+          fallback: background,
+        ),
+      ),
+    );
     final body = Stack(
       fit: StackFit.expand,
       children: [
-        if (img.isNotEmpty)
-          CachedNetworkImage(
-            imageUrl: img,
-            httpHeaders: widget.coverHeaders,
-            fit: BoxFit.cover,
-            // It's a dimmed, scrimmed backdrop behind the video — no need to
-            // hold the full-res poster in memory.
-            memCacheWidth: 1080,
-            errorWidget: (c, u, e) => const ColoredBox(color: Colors.black),
-            placeholder: (c, u) => const ColoredBox(color: Colors.black),
-          ),
-        // Scrim (top→bottom) so the spinner + label stay legible over art.
+        background,
+        art,
+        // Light at the top, heavy at the bottom, so the logo and status stay
+        // legible while the artwork still reads.
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0x99000000), Color(0xCC000000)],
+              stops: [0, 0.35, 0.7, 1],
+              colors: [
+                Color(0x4D000000),
+                Color(0x99000000),
+                Color(0xCC000000),
+                Color(0xE6000000),
+              ],
             ),
           ),
         ),
-        Center(child: BrandLoader(label: label)),
+        PlaybackLoadingTitle(
+          title: widget.showTitle ?? '',
+          logo: _loadingLogo,
+          status: label,
+          speed: _ready ? _loadingSpeed : null,
+        ),
         if (onBack != null)
           Positioned(
             top: 0,
@@ -4518,16 +5536,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// [_stateBack] on Windows, null (no back affordance) on phone.
   VoidCallback? get _desktopStateBack => _windowsDesktopUi ? _stateBack : null;
 
-  /// Portrait twin of [_loadingBackdropBody]: the same boxed surface card
-  /// (cover art dimmed, loader on top) with skeleton rows below — so opening
-  /// from detail lands straight on the portrait page instead of a fullscreen
-  /// cover interlude that then snaps into portrait. Static: no cubit, no
-  /// streams; it only paints until [_startSession]/[_resolveThenStart] flips
-  /// [_ready], at which point the real watch page takes over with everything
-  /// already in place.
+  /// Windows: the theater watch page while the player is still being set up
+  /// (episode list resolving, no cubit yet). It used to be a full-window
+  /// "Loading…" cover that only then turned into the watch page. Now the
+  /// page itself opens at once: header, the small player showing the cover
+  /// with its loading spinner, the title and details, and the episode list
+  /// when it is already known. Nothing here touches the not-yet-built cubit;
+  /// the buttons do nothing until the real page takes over.
+  Widget _desktopWatchPageLoadingShell() {
+    final page = desktopWatchLoadingPage(
+      episodes: widget.episodes,
+      startIndex: widget.startIndex,
+      showTitle: widget.showTitle,
+      showDescription: widget.showDescription,
+      cover: widget.cover,
+      coverHeaders: widget.coverHeaders,
+      isMovie: widget.isMovie,
+      autoplay: sl<PlaybackPrefs>().autoplayNext,
+      onBack: _stateBack,
+    );
+    return Scaffold(
+      backgroundColor: Colors.black,
+      // Built before DesktopPlayerInput exists, so this state handles Esc
+      // and the mouse back button itself.
+      body: PlayerBackScope(
+        onBack: _stateBack,
+        handleMouseBack: true,
+        onEscape: _stateEscape,
+        child: page,
+      ),
+    );
+  }
+
   Widget _watchPageLoadingShell() {
-    final cover = (widget.cover ?? '').trim();
-    final title = (widget.showTitle ?? '').trim();
+    final episodes = widget.episodes;
+    final initialThumb = episodes.isEmpty
+        ? null
+        : episodes[widget.startIndex.clamp(0, episodes.length - 1)].thumbnail;
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
@@ -4545,41 +5590,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      if (cover.isNotEmpty)
-                        CachedNetworkImage(
-                          imageUrl: cover,
-                          httpHeaders: widget.coverHeaders,
-                          fit: BoxFit.cover,
-                          memCacheWidth: 1080,
-                          errorWidget: (c, u, e) =>
-                              const ColoredBox(color: Colors.black),
-                          placeholder: (c, u) =>
-                              const ColoredBox(color: Colors.black),
-                        )
-                      else
-                        const ColoredBox(color: Colors.black),
-                      const DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Color(0x99000000), Color(0xCC000000)],
-                          ),
-                        ),
-                      ),
-                      Positioned.fill(
-                        bottom: 60,
-                        child: Align(
-                          alignment: const Alignment(0, 0.5),
-                          child: WatchPlayerButton(
-                            icon: Icons.play_arrow_rounded,
-                            label: context.l10n.loading,
-                            size: 56,
-                            iconSize: 32,
-                            busy: true,
-                            onTap: null,
-                          ),
-                        ),
+                      _loadingBackdropBody(
+                        'Finding streams…',
+                        thumb: initialThumb,
                       ),
                       Positioned(
                         top: 6,
@@ -4599,17 +5612,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: title.isEmpty
-                  ? const _ShellBar(width: 220, height: 18)
-                  : Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.headline.copyWith(
-                        color: Colors.white,
-                        fontSize: 20,
-                      ),
-                    ),
+              // Placeholder bar, never the title: the loader above carries the
+              // logo / show name, and a second copy here was the stray title.
+              child: const _ShellBar(width: 220, height: 18),
             ),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
@@ -4653,38 +5658,61 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_docked) return _buildVideoSurface();
     final route = ModalRoute.of(context);
+    // Callers that hand us a resolver (Continue Watching, history, search…)
+    // need a visible instant "loading" state: the episode list is still on the
+    // wire, so the handoff route alone would leave a dead, silent screen.
+    // Cover art + spinner on BLACK — the native player's own loading look —
+    // until its Activity covers this route. Detail passes episodes directly
+    // and keeps the invisible handoff (no flash).
     if (_chosenPlayer == PlaybackPrefs.androidPlayerId &&
-        (route is NativePlayerHandoffRoute || widget.onEngineChange != null)) {
+        widget.episodesResolver != null &&
+        !_ready) {
+      // Gone once the native player shows its first frame: from then on the
+      // window above is see-through while dragged, and this must not show.
+      return ValueListenableBuilder<bool>(
+        valueListenable: phoneNativeStarted,
+        builder: (context, started, _) => started
+            ? const SizedBox.shrink()
+            : Scaffold(
+                backgroundColor: Colors.black,
+                body: _loadingBackdropBody(context.l10n.loading),
+              ),
+      );
+    }
+    if (_chosenPlayer == PlaybackPrefs.androidPlayerId &&
+        ((route is EpisodePlayerRoute && route.nativeHandoff) ||
+            widget.onEngineChange != null)) {
       return const SizedBox.shrink();
     }
     // A Watch Together join that couldn't resolve the room's source — explain
     // it clearly instead of a blank/bouncing screen.
     if (_loadError != null) {
       final errorBody = SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.cloud_off, color: Colors.white54, size: 44),
-                  const SizedBox(height: 14),
-                  Text(
-                    _loadError!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white70, height: 1.4),
-                  ),
-                  const SizedBox(height: 18),
-                  FilledButton(
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    child: Text(context.l10n.back),
-                  ),
-                ],
-              ),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.cloud_off, color: Colors.white54, size: 44),
+                const SizedBox(height: 14),
+                Text(
+                  _loadError!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70, height: 1.4),
+                ),
+                const SizedBox(height: 18),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  child: Text(context.l10n.back),
+                ),
+              ],
             ),
           ),
-        );
+        ),
+      );
       return Scaffold(
         backgroundColor: Colors.black,
         // Windows: Esc / mouse back leave too (built outside
@@ -4704,7 +5732,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // cover interlude), the branded loader otherwise. Either way we never
     // touch the not-yet-created cubit.
     if (!_ready) {
-      // Windows skips the phone portrait shell for the branded loader.
+      // Windows skips the phone portrait shell. Opening on the watch page,
+      // it shows the real theater layout straight away (see
+      // [_desktopWatchPageLoadingShell]); the full window layout keeps the
+      // branded loader.
+      if (_watchPageEnabled &&
+          _windowsDesktopUi &&
+          _presentation == PlayerPresentation.watchPage) {
+        return _desktopWatchPageLoadingShell();
+      }
       if (_watchPageEnabled && !_windowsDesktopUi) {
         return _watchPageLoadingShell();
       }
@@ -4723,6 +5759,865 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // each Tooltip: the top bar's stock IconButtons build their own from the
     // `tooltip:` property, so per-widget styling would leave those on Material's
     // default grey while ours were dark. Theming the whole subtree catches both.
+    final tooltipScaffold = TooltipTheme(
+      data: TooltipThemeData(
+        decoration: BoxDecoration(
+          // Same family as the control chips, just opaque enough to stay
+          // readable over a bright frame — 0.3 like the bars would vanish.
+          color: Colors.black.withValues(alpha: 0.82),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        textStyle: AppText.caption.copyWith(
+          color: Colors.white,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          height: 1.2,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        margin: const EdgeInsets.symmetric(horizontal: 12),
+      ),
+      child: Scaffold(
+        // The watch page paints its own black and fades it while it is dragged
+        // into the mini player; a black Scaffold under it would hide the app
+        // that is meant to show through.
+        backgroundColor:
+            _presentation == PlayerPresentation.watchPage &&
+                _c.state.error == null
+            ? Colors.transparent
+            : Colors.black,
+        body: BlocConsumer<PlayerCubit, PlayerState>(
+          bloc: _c,
+          // Nothing ever played: this episode is a dead end, so say so in a
+          // dialog and hand the viewer back where they came from rather than
+          // leaving them on a black screen they have to press Back on. A
+          // failure PARTWAY through keeps the in-place error below — they are
+          // already watching something, and yanking them out would lose it.
+          listener: (context, state) {
+            if (state.error != null && !_c.everStarted) {
+              _handleDeadEnd(state.error!);
+            }
+          },
+          builder: (context, state) {
+            // Inside the PiP window: render ONLY the video — no overlay, no
+            // gestures, no controls. The same controller keeps the texture live.
+            if (_inPip) {
+              return Center(
+                child: Video(
+                  controller: _c.videoController,
+                  controls: NoVideoControls,
+                  fit: BoxFit.contain,
+                ),
+              );
+            }
+            // Portrait watch page (phone only): the stable surface on top,
+            // episode info below. It stays up through source resolves — the
+            // loading spinner sits on the mini player instead of a black
+            // loader screen, and the header is already the new episode
+            // (the cubit emits the index before resolving). Torrent progress
+            // stays in the miniplayer; errors keep their screen below.
+            // Windows mini player always shows the plain video: a theater
+            // page cannot fit a 480x270 window.
+            final mini = _windowsDesktopUi && DesktopWindow.miniPlayer.value;
+            if (_presentation == PlayerPresentation.watchPage &&
+                state.error == null &&
+                !mini) {
+              return _buildWatchPage(state);
+            }
+            if (state.loadingSources) {
+              return _loadingBackdropBody(
+                'Finding streams…',
+                thumb: _c.currentEpisode.thumbnail,
+                onBack: _desktopStateBack,
+              );
+            }
+            // Torrent source buffering: "Finding peers…" / "Buffering N%".
+            if (state.torrentPhase != null) {
+              return _loadingBackdropBody(
+                state.torrentPhase!,
+                thumb: _c.currentEpisode.thumbnail,
+                onBack: _desktopStateBack,
+              );
+            }
+            if (state.error != null) {
+              // Windows adds a back arrow + Esc; phone keeps the view below.
+              // DesktopPlayerInput already maps the mouse back button.
+              if (_windowsDesktopUi) {
+                return PlayerErrorView(
+                  message: state.error!,
+                  onRetry: () => _c.openEpisode(state.currentIndex),
+                  onBack: _desktopStateBack,
+                  onEscape: _stateEscape,
+                  handleMouseBack: false,
+                );
+              }
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.error_outline,
+                        size: 40,
+                        color: AppColors.textTertiary,
+                      ),
+                      const SizedBox(height: 12),
+                      // First line is the headline, the rest is what actually
+                      // happened. Kept as one string in the state and split here
+                      // so the controller stays free of presentation — and so a
+                      // message with no second line still renders fine.
+                      Text(
+                        state.error!.split('\n').first,
+                        style: AppText.title.copyWith(fontSize: 17),
+                        textAlign: TextAlign.center,
+                      ),
+                      if (state.error!.contains('\n')) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          state.error!.split('\n').skip(1).join('\n'),
+                          style: AppText.body.copyWith(
+                            color: AppColors.textSecondary,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      TextButton(
+                        onPressed: () => _c.openEpisode(state.currentIndex),
+                        child: Text(
+                          'Try again',
+                          style: AppText.body.copyWith(color: AppColors.accent),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            // Reset any pinch-zoom when the episode changes.
+            if (_zoomIndex != state.currentIndex) {
+              _zoomIndex = state.currentIndex;
+              _zoom = 1.0;
+              _zoomPan = Offset.zero;
+            }
+            // Passive Listener tracks raw pointers for pinch-to-zoom so it never
+            // competes with the 1-finger gesture detector inside the Stack.
+            final surface = Listener(
+              onPointerDown: _onPointerDown,
+              // Windows: moving the mouse shows the controls.
+              onPointerHover: _windowsDesktopUi ? (_) => _bumpControls() : null,
+              onPointerMove: _onPointerMove,
+              onPointerUp: _onPointerUp,
+              onPointerCancel: _onPointerUp,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  WatchPageRotationPreview(
+                    pull: _fullscreenRotationPull,
+                    child: _buildVideoSurface(),
+                  ),
+
+                  // 2. Input layer — D-pad on TV; touch gestures on phone.
+                  // On TV: PlayerTvControls owns the Focus/key-handler + bottom bar.
+                  // On phone: existing gesture surface (unchanged).
+                  if (sl<AppMode>().isTv)
+                    Positioned.fill(
+                      child: PlayerTvControls(
+                        onTogglePlay: _c.togglePlay,
+                        onSeekBy: _c.seekBy,
+                        onSpeed: _openSpeedSheet,
+                        onAudioSubs: _openAudioSubsSheet,
+                        onQuality: _openQualitySheet,
+                        showQuality:
+                            state.qualities.isNotEmpty ||
+                            _c.mediaVideoTracks.length > 1,
+                        onSources: _openSourceSheet,
+                        onFit: _cycleFit,
+                        onNext: _c.hasPlayableNext ? () => _c.playNext() : null,
+                        onBack: () => Navigator.of(context).maybePop(),
+                        onInfo: _infoFields.isEmpty
+                            ? null
+                            : () => setState(
+                                () => _infoPanelOpen = !_infoPanelOpen,
+                              ),
+                        showInfo: _infoFields.isNotEmpty,
+                        infoOpen: _infoPanelOpen,
+                        playingStream: _c.player.stream.playing,
+                        initialPlaying: _c.player.state.playing,
+                        barVisible: _tvBarVisible,
+                        onBarChange: (v) => setState(() => _tvBarVisible = v),
+                        positionStream: _c.player.stream.position,
+                        durationStream: _c.player.stream.duration,
+                        initialPosition: _c.player.state.position,
+                        initialDuration: _c.player.state.duration,
+                        skipInfoFor: (pos) {
+                          for (final iv in _c.currentSkips) {
+                            if (pos >= iv.start &&
+                                pos < iv.end - const Duration(seconds: 1)) {
+                              return (
+                                label: isRecapSkip(iv.type)
+                                    ? 'Skip recap'
+                                    : iv.type == 'ed'
+                                    ? 'Skip ending'
+                                    : 'Skip opening',
+                                onSkip: () => _c.seekTo(iv.end),
+                              );
+                            }
+                          }
+                          return null;
+                        },
+                      ),
+                    )
+                  else if (_locked)
+                    // Locked: a single tap reveals the unlock button, nothing else.
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _toggleControls,
+                      ),
+                    )
+                  else
+                    // Phone: drags + long-press live on a bottom layer; taps live on
+                    // three zones stacked ABOVE it. Keeping tap off the drag detector
+                    // is the fix — a tap no longer competes with (and loses to) a pan
+                    // in the gesture arena, so show/hide is instant and reliable. The
+                    // centre zone is tap-only (instant toggle); the side zones add
+                    // double-tap-to-seek. Vertical = brightness/volume, horizontal =
+                    // scrub, long-press = 2× speed.
+                    Positioned.fill(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Drag + long-press layer (opaque, no tap handler).
+                          //
+                          // Inset from the top and bottom rather than filling
+                          // the screen. Opaque means this claims a swipe before
+                          // the system sees it, and filling the screen turned a
+                          // pull-down from the top edge into a brightness or
+                          // volume drag instead of the notification shade, with
+                          // the picture dimming to nothing on the way. Same at
+                          // the bottom against the home bar.
+                          //
+                          // Leaving those two bands uncovered is the only thing
+                          // that works: by the time [_onVDragStart] could turn
+                          // the touch down, this recognizer has already won the
+                          // gesture arena and the swipe is eaten either way.
+                          //
+                          // Taps are untouched. They are their own translucent
+                          // layer below this one, still covering the whole
+                          // screen, so show/hide and double-tap seek still work
+                          // right up to the edges.
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: _kEdgeBand,
+                            bottom: _bottomBand(context),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onLongPressStart: _holdSpeedEnabled
+                                  ? (_) {
+                                      _rateBeforeHold = rateToRestoreAfterHold(
+                                        _c.player.state.rate,
+                                      );
+                                      _c.setRate(2.0);
+                                      setState(() => _holding = true);
+                                    }
+                                  : null,
+                              onLongPressEnd: _holdSpeedEnabled
+                                  ? (_) {
+                                      _c.setRate(_rateBeforeHold);
+                                      setState(() => _holding = false);
+                                    }
+                                  : null,
+                              onVerticalDragDown: _onVDragDown,
+                              onVerticalDragStart: _onVDragStart,
+                              onVerticalDragUpdate: _onVDragUpdate,
+                              onVerticalDragEnd: _onVDragEnd,
+                              onVerticalDragCancel: () {
+                                _fullscreenExitStartY = null;
+                                _fullscreenRotationPull.value = 0;
+                              },
+                              // Nulled rather than no-op'd when the setting is off:
+                              // a live recognizer still joins the gesture arena and
+                              // would swallow any tap that drifted sideways, so the
+                              // controls would stop toggling on a slightly sloppy tap.
+                              onHorizontalDragStart: _swipeSeekEnabled
+                                  ? _onHDragStart
+                                  : null,
+                              onHorizontalDragUpdate: _swipeSeekEnabled
+                                  ? _onHDragUpdate
+                                  : null,
+                              onHorizontalDragEnd: _swipeSeekEnabled
+                                  ? _onHDragEnd
+                                  : null,
+                            ),
+                          ),
+                          // Tap zones — translucent so drags still reach the layer
+                          // below. Thirds match the old seek trigger areas. The
+                          // SizedBox.expand gives each zone a full-height hit area.
+                          // All three carry a bare onTap (no double-tap recognizer,
+                          // which would hold the arena and stall every single tap by
+                          // 300ms); _tapZone sorts toggle from seek itself.
+                          //
+                          // Windows: play / pause on the first click with no
+                          // double-click wait; a quick second click undoes it
+                          // and toggles fullscreen (restores the window in the
+                          // mini player). Right-click opens the player menu at
+                          // the pointer, and dragging the mini player moves its
+                          // window.
+                          if (_windowsDesktopUi)
+                            Positioned.fill(
+                              child: DesktopVideoPointer(
+                                key: const ValueKey('player-video-click'),
+                                onToggle: _c.togglePlay,
+                                onDoubleClick: mini
+                                    ? DesktopWindow.exitMiniPlayer
+                                    : DesktopWindow.toggleFullscreen,
+                                onContextMenu: _showDesktopVideoMenu,
+                                onDragStart: mini
+                                    ? (_) => DesktopWindow.startDrag()
+                                    : null,
+                              ),
+                            )
+                          else
+                          Row(
+                            children: [
+                              Expanded(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  onTap: () => _tapZone(-1),
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                              Expanded(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  onTap: () => _tapZone(0),
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                              Expanded(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  onTap: () => _tapZone(1),
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+
+                  // 3. Buffering spinner when controls are hidden. Faded in/out
+                  // (not hard-popped) so a quick stall doesn't flash the spinner.
+                  StreamBuilder<bool>(
+                    stream: _c.player.stream.buffering,
+                    builder: (context, snap) {
+                      final show =
+                          (snap.data ?? _c.player.state.buffering) &&
+                          (_c.player.state.width ?? 0) > 0 &&
+                          !_controlsVisible;
+                      return IgnorePointer(
+                        child: AnimatedOpacity(
+                          opacity: show ? 1 : 0,
+                          duration: const Duration(milliseconds: 150),
+                          // The spinner is kept mounted (so it can fade), but a
+                          // CircularProgressIndicator spins forever via a repeating
+                          // ticker — which scheduled a Flutter frame every vsync and
+                          // pinned the whole player at 60fps even while invisible and
+                          // the video sat idle. TickerMode freezes it unless it's
+                          // actually showing, letting the panel fall to the video's
+                          // real rate. The AnimatedOpacity's own ticker is outside
+                          // this, so the fade still plays.
+                          child: TickerMode(
+                            enabled: show,
+                            child: Center(
+                              child: SizedBox(
+                                width: 36,
+                                height: 36,
+                                child: CircularProgressIndicator(
+                                  color: AppColors.accent,
+                                  strokeWidth: 2.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+
+                  // 3b. Transient status toast (e.g. auto-failover "Switching
+                  // server…" when a started source stalls), pinned near the top.
+                  ValueListenableBuilder<String?>(
+                    valueListenable: _c.toast,
+                    builder: (context, msg, _) {
+                      if (msg == null) return const SizedBox.shrink();
+                      return Positioned(
+                        top: 16,
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.8),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                msg,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+
+                  // 4. Double-tap seek indicator: an edge gradient
+                  // wash on the tapped side + an icon disc + the running total,
+                  // sliding/fading in. Re-keyed per tap so it replays each time.
+                  if (_seekSide != 0)
+                    _SeekIndicator(
+                      key: ValueKey(_seekTick),
+                      side: _seekSide,
+                      accumSeconds: _seekAccum,
+                    ),
+
+                  // 4b. Brightness / volume HUD (MX/CloudStream-style) while swiping —
+                  // a side-rail bar pinned to the half being swiped; fades out on
+                  // release (auto-hide).
+                  IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: _hudVisible ? 1 : 0,
+                      duration: Duration(milliseconds: _hudVisible ? 120 : 260),
+                      curve: Curves.easeOut,
+                      child: Align(
+                        // Show the indicator on the OPPOSITE side to the swiping
+                        // finger, so your hand doesn't cover it: brightness (left
+                        // swipe) → right rail; volume (right swipe) → left rail.
+                        alignment: _hudIsBrightness
+                            ? const Alignment(
+                                0.88,
+                                0.0,
+                              ) // brightness → RIGHT rail
+                            : const Alignment(-0.88, 0.0), // volume → LEFT rail
+                        child: _AdjustHud(
+                          value: _hudValue,
+                          isBrightness: _hudIsBrightness,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // 5. 2x-hold chip (top-center). Same translucent-black chip as
+                  // the bottom bar rather than the old opaque surface2 block with
+                  // accent text. Carried a little more alpha than those, though:
+                  // holding for 2x doesn't raise the controls, so this sits on raw
+                  // video with no scrim under it to help legibility.
+                  if (_holding)
+                    Positioned(
+                      top: 12,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.5),
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.fast_forward_rounded,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  '2×',
+                                  style: AppText.caption.copyWith(
+                                    color: Colors.white,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.1,
+                                    letterSpacing: 0.3,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // 4c. Horizontal drag-to-seek time bubble.
+                  if (_hSeeking)
+                    Center(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.62),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 10,
+                          ),
+                          child: Text(
+                            '${_fmtDur(_hSeekTarget)} / ${_fmtDur(_duration)}',
+                            style: AppText.headline.copyWith(
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // 6. Controls overlay (phone only — TV uses PlayerTvControls above).
+                  // Windows mini player: compact hover-only controls.
+                  if (mini)
+                    Positioned.fill(child: _desktopMiniControls())
+                  else if (!sl<AppMode>().isTv && !_locked)
+                    AnimatedOpacity(
+                      opacity: _controlsVisible ? 1 : 0,
+                      // Snappy pop-in, gentle fade-out; eased so it reads as fast.
+                      duration: Duration(
+                        milliseconds: _controlsVisible ? 160 : 240,
+                      ),
+                      curve: Curves.easeOutCubic,
+                      child: IgnorePointer(
+                        ignoring: !_controlsVisible,
+                        child: _ControlsOverlay(
+                          controller: _c,
+                          state: state,
+                          visible: _controlsVisible,
+                          showTitle: widget.showTitle,
+                          // Windows: a film (one item) shows only its title,
+                          // no "E1" line. Phone: always false.
+                          isMovie:
+                              _windowsDesktopUi &&
+                              widget.isMovie &&
+                              _c.episodes.length <= 1,
+                          duration: _duration,
+                          zoomLabel: _fits[_fitIndex].$2,
+                          onDurationChanged: (d) {
+                            if (mounted && d != _duration) {
+                              setState(() => _duration = d);
+                            }
+                          },
+                          onInteract: _bumpControls,
+                          onRotate: _toggleOrientation,
+                          portraitMode: _portraitMode,
+                          onBack: _handlePlayerBack,
+                          onShowPage: _showPageAction,
+                          // Windows: on-screen back / forward buttons that
+                          // seek by the arrow-key step and show the same seek
+                          // indicator. Null on phone (no buttons).
+                          onSeekStep: _windowsDesktopUi ? _desktopSeek : null,
+                          seekStepSeconds: sl<PlaybackPrefs>().tvSeekSeconds,
+                          onSpeed: _openSpeedSheet,
+                          onAudioSubs: _openAudioSubsSheet,
+                          onQuality: _openQualitySheet,
+                          onSources: _openSourceSheet,
+                          onLock: _toggleLock,
+                          onSettings: _openSettings,
+                          barConfig: _barConfig,
+                          onZoom: _cycleFit,
+                          onMinimize: _minimizeAction,
+                          onPip: _pipSupported
+                              ? _enterPip
+                              // Windows: the PiP control / More row opens the
+                              // mini player.
+                              : (_windowsDesktopUi
+                                    ? _popOutToFloatingPlayer
+                                    : null),
+                          // Windows: theatre and mini player buttons in the
+                          // bottom bar (theatre and full screen).
+                          onTheatre: _windowsDesktopUi
+                              ? _toggleDesktopTheatre
+                              : null,
+                          onMiniPlayer: _windowsDesktopUi
+                              ? _popOutToFloatingPlayer
+                              : null,
+                          // Windows: picture-in-picture, next to it.
+                          onPictureInPicture: _windowsDesktopUi
+                              ? _toggleDesktopPip
+                              : null,
+                          fullScreen:
+                              _windowsDesktopUi &&
+                              DesktopWindow.fullscreen.value,
+                          onSwitchPlayer: _canSwitchToNative
+                              ? _switchToNativePlayer
+                              : null,
+                          onSleep: _openSleepSheet,
+                          sleepActive: _sleepActive,
+                          decoderLabel: _shortDecoder(_c.decoderMode),
+                          onDecoder: _openDecoderSheet,
+                          onEpisodes: _c.episodes.length > 1
+                              ? _openEpisodesPanel
+                              : null,
+                          onPrev: _c.state.currentIndex > 0
+                              ? () {
+                                  _c.playPrevious();
+                                  _bumpControls();
+                                }
+                              : null,
+                          megaSkipEnabled: _megaSkipEnabled,
+                          megaSkipSeconds: _megaSkipSeconds,
+                          onMegaSkip: _megaSkip,
+                          onChat: (_room.room != null)
+                              ? () => setState(() => _chatOpen = !_chatOpen)
+                              : null,
+                          onInfo: _infoFields.isEmpty
+                              ? null
+                              : () {
+                                  setState(
+                                    () => _infoPanelOpen = !_infoPanelOpen,
+                                  );
+                                  _bumpControls();
+                                },
+                          infoOpen: _infoPanelOpen,
+                          showQuality: _alwaysShowQuality,
+                          onScreenshot: _captureScreenshot,
+                          onEnhance: _openEnhanceSheet,
+                          enhanceActive:
+                              sl<PlaybackPrefs>().videoShaderStyle != 'off',
+                          onColorProfile: _openColorProfileSheet,
+                          ambientActive: sl<PlaybackPrefs>().ambientPlayer,
+                          onAmbientToggle: _toggleAmbientPlayer,
+                        ),
+                      ),
+                    )
+                  else if (!sl<AppMode>()
+                      .isTv) // phone locked: show unlock button
+                    AnimatedOpacity(
+                      opacity: _controlsVisible ? 1 : 0,
+                      duration: Duration(
+                        milliseconds: _controlsVisible ? 160 : 240,
+                      ),
+                      curve: Curves.easeOutCubic,
+                      child: IgnorePointer(
+                        ignoring: !_controlsVisible,
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _RoundIconButton(
+                                icon: Icons.lock_rounded,
+                                onTap: _toggleLock,
+                                semanticLabel: 'Unlock controls',
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Tap to unlock',
+                                style: AppText.caption.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // 6b. Player info overlay ("stats for nerds") — the fields the
+                  // user ticked in Settings, toggled by the ⓘ button (top-left,
+                  // below the top bar on phone; Info button in the bar on TV).
+                  // Persists until toggled off.
+                  if (!_locked && _infoPanelOpen && _infoFields.isNotEmpty)
+                    Positioned(
+                      left: 16,
+                      top: MediaQuery.of(context).padding.top + 58,
+                      child: IgnorePointer(
+                        child: _InfoOverlay(
+                          controller: _c,
+                          fields: _infoFields,
+                        ),
+                      ),
+                    ),
+
+                  // 6b-iii. Camera flash on screenshot capture.
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedOpacity(
+                        opacity: _flashing ? 0.85 : 0,
+                        duration: const Duration(milliseconds: 110),
+                        child: const ColoredBox(color: Colors.white),
+                      ),
+                    ),
+                  ),
+
+                  // 6c. Manual skip action for the current segment.
+                  if (!_locked && !_upNext && !sl<AppMode>().isTv)
+                    StreamBuilder<Duration>(
+                      stream: _positionBySecond,
+                      builder: (context, snap) {
+                        final btn = _skipButtonFor(
+                          snap.data ?? Duration.zero,
+                          controlsVisible: _controlsVisible,
+                        );
+                        if (btn == null) return const SizedBox.shrink();
+                        // Windows: the controls show on mouse move and hide
+                        // when it stops, which moved the pill out from under a
+                        // parked mouse right before the click. The host holds
+                        // it still while hovered, at one fixed spot above the
+                        // controls' measured height, shown or not.
+                        if (_windowsDesktopUi) {
+                          return ValueListenableBuilder<double>(
+                            valueListenable: _controlsBottomBlockHeight,
+                            builder: (context, block, child) {
+                              final inset = MediaQuery.paddingOf(context).bottom;
+                              return DesktopSkipPillHost(
+                                key: const ValueKey('theatre-skip-pill'),
+                                right: 44,
+                                bottom: block > 0
+                                    ? inset + block + 14 + 12
+                                    : inset + 72,
+                                child: child!,
+                              );
+                            },
+                            child: btn,
+                          );
+                        }
+                        // Sit low (Netflix-style) while watching; slide up above the
+                        // seek bar when the controls are showing so they never clash.
+                        return AnimatedAlign(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                          alignment: Alignment(
+                            0.94,
+                            _controlsVisible ? 0.4 : 0.74,
+                          ),
+                          child: btn,
+                        );
+                      },
+                    ),
+
+                  // 6c-ii. MegaSkip lives in the control bar (above the seek bar)
+                  // inside _ControlsOverlay — see its `megaSkip*` params below.
+
+                  // 6c-iii. Brief centered "+Ns" flash right after a MegaSkip tap.
+                  if (_megaFlash)
+                    IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.keyboard_double_arrow_right_rounded,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '+${_megaSkipSeconds}s',
+                                style: AppText.headline.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // 6d. Outro "Next Episode" pill — lets the user jump ahead near
+                  // the end of the episode before the auto "Up next" card appears.
+                  // Only when controls are hidden — the control bar already has a
+                  // Next button, and this pill would overlap the bottom seek bar.
+                  if (!_locked && !_upNext && !_controlsVisible)
+                    _buildOutroNextButton(),
+
+                  // 7. Up-next card (auto-advance countdown).
+                  if (_upNext) _buildUpNextCard(),
+
+                  // 8. In-room chat panel — slides in from the right when _chatOpen.
+                  // Gated on an active room; collapsed when leaving.
+                  if (_room.room != null && _chatOpen)
+                    Positioned(
+                      top: 0,
+                      bottom: 0,
+                      right: 0,
+                      child: SafeArea(
+                        left: false,
+                        right: false,
+                        child: RoomChatPanel(
+                          controller: _room,
+                          onClose: () {
+                            setState(() => _chatOpen = false);
+                            // Windows: closing chat removes its focused field;
+                            // give the keys back to the player after.
+                            DesktopFocusRepair.schedule();
+                          },
+                        ),
+                      ),
+                    ),
+
+                  // 9. Cast remote panel — replaces the normal gesture + controls
+                  // layer while a Chromecast session is active. Consumes all taps so
+                  // the gesture layer underneath is inert during casting.
+                  AnimatedBuilder(
+                    animation: sl<CastController>(),
+                    builder: (context, _) {
+                      final castCtrl = sl<CastController>();
+                      if (castCtrl.state != CastState.connected) {
+                        return const SizedBox.shrink();
+                      }
+                      return Positioned.fill(
+                        child: _CastRemotePanel(
+                          deviceName: castCtrl.deviceName ?? 'TV',
+                          showTitle: widget.showTitle,
+                          cover: widget.cover,
+                          loadError: castCtrl.loadError,
+                          onBack: () => Navigator.of(context).maybePop(),
+                          onStop: () => castCtrl.stop(),
+                          onSources: _openSourceSheet,
+                          onAudioSubs: () =>
+                              _openAudioSubsSheet(castMode: true),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            );
+            // Windows: the wheel changes volume over the video only (this
+            // whole surface in the full player), with the volume HUD.
+            return DesktopVideoWheel(
+              enabled: _windowsDesktopUi,
+              onStep: (step) => _desktopVolumeStep(step * 5.0),
+              child: surface,
+            );
+          },
+        ),
+      ),
+    );
+    // Windows keyboard, mouse-button and media-key input for the player.
     final scaffold = DesktopPlayerInput(
       // The theater watch page manages its own cursor over the video; never
       // hide it over the side panel because the full player's bar timed out.
@@ -4747,7 +6642,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Navigator.of(context).maybePop();
       },
       // Windows: Ctrl+M mini player, Ctrl+T always on top (remappable).
-      onMiniPlayer: _windowsDesktopUi ? _toggleDesktopMiniPlayer : null,
+      onMiniPlayer: _windowsDesktopUi ? _popOutToFloatingPlayer : null,
+      // Windows: I turns picture-in-picture on / off.
+      onPictureInPicture: _windowsDesktopUi ? _toggleDesktopPip : null,
+      // Windows: T switches theatre mode on / off.
+      onTheatre: _windowsDesktopUi ? _toggleDesktopTheatre : null,
       onAlwaysOnTop: _windowsDesktopUi ? _toggleAlwaysOnTop : null,
       // N / P and the media keys: next / previous episode. Always wired on
       // Windows: this widget is built outside the cubit's BlocBuilder, so a
@@ -4770,776 +6669,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // Windows: the wheel changes volume over the video only, handled by
       // DesktopVideoWheel / the watch page (player-13); phones keep it here.
       wheelVolume: !_windowsDesktopUi,
-      child: TooltipTheme(
-        data: TooltipThemeData(
-          decoration: BoxDecoration(
-            // Same family as the control chips, just opaque enough to stay
-            // readable over a bright frame — 0.3 like the bars would vanish.
-            color: Colors.black.withValues(alpha: 0.82),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          textStyle: AppText.caption.copyWith(
-            color: Colors.white,
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            height: 1.2,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          margin: const EdgeInsets.symmetric(horizontal: 12),
-        ),
-        child: Scaffold(
-          backgroundColor: Colors.black,
-          body: BlocConsumer<PlayerCubit, PlayerState>(
-            bloc: _c,
-            // Nothing ever played: this episode is a dead end, so say so in a
-            // dialog and hand the viewer back where they came from rather than
-            // leaving them on a black screen they have to press Back on. A
-            // failure PARTWAY through keeps the in-place error below — they are
-            // already watching something, and yanking them out would lose it.
-            listener: (context, state) {
-              if (state.error != null && !_c.everStarted) {
-                _handleDeadEnd(state.error!);
-              }
-            },
-            builder: (context, state) {
-              // Inside the PiP window: render ONLY the video — no overlay, no
-              // gestures, no controls. The same controller keeps the texture live.
-              if (_inPip) {
-                return Center(
-                  child: Video(
-                    controller: _c.videoController,
-                    controls: NoVideoControls,
-                    fit: BoxFit.contain,
-                  ),
-                );
-              }
-              // Portrait watch page (phone only): the stable surface on top,
-              // episode info below. It stays up through source resolves — the
-              // loading spinner sits on the mini player instead of a black
-              // loader screen, and the header is already the new episode
-              // (the cubit emits the index before resolving). Torrent progress
-              // stays in the miniplayer; errors keep their screen below.
-              // Windows mini player always shows the plain video: a
-              // theater page cannot fit a 480x270 window.
-              final mini = _windowsDesktopUi && DesktopWindow.miniPlayer.value;
-              if (_presentation == PlayerPresentation.watchPage &&
-                  state.error == null &&
-                  !mini) {
-                return _buildWatchPage(state);
-              }
-              if (state.loadingSources) {
-                return _loadingBackdropBody(
-                  'Finding the best source…',
-                  thumb: _c.currentEpisode.thumbnail,
-                  onBack: _desktopStateBack,
-                );
-              }
-              // Torrent source buffering: "Finding peers…" / "Buffering N%".
-              if (state.torrentPhase != null) {
-                return _loadingBackdropBody(
-                  state.torrentPhase!,
-                  thumb: _c.currentEpisode.thumbnail,
-                  onBack: _desktopStateBack,
-                );
-              }
-              if (state.error != null) {
-                // Windows adds a back arrow + Esc; phone keeps the old view.
-                // DesktopPlayerInput above already maps the mouse back button.
-                return PlayerErrorView(
-                  message: state.error!,
-                  onRetry: () => _c.openEpisode(state.currentIndex),
-                  onBack: _desktopStateBack,
-                  onEscape: _windowsDesktopUi ? _stateEscape : null,
-                  handleMouseBack: false,
-                );
-              }
-              // Reset any pinch-zoom when the episode changes.
-              if (_zoomIndex != state.currentIndex) {
-                _zoomIndex = state.currentIndex;
-                _zoom = 1.0;
-                _zoomPan = Offset.zero;
-              }
-              // Passive Listener tracks raw pointers for pinch-to-zoom so it never
-              // competes with the 1-finger gesture detector inside the Stack.
-              final surface = Listener(
-                onPointerDown: _onPointerDown,
-                onPointerHover: Platform.isWindows
-                    ? (_) => _bumpControls()
-                    : null,
-                onPointerMove: _onPointerMove,
-                onPointerUp: _onPointerUp,
-                onPointerCancel: _onPointerUp,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _buildVideoSurface(),
-
-                    // 2. Input layer — D-pad on TV; touch gestures on phone.
-                    // On TV: PlayerTvControls owns the Focus/key-handler + bottom bar.
-                    // On phone: existing gesture surface (unchanged).
-                    if (sl<AppMode>().isTv)
-                      Positioned.fill(
-                        child: PlayerTvControls(
-                          onTogglePlay: _c.togglePlay,
-                          onSeekBy: _c.seekBy,
-                          onSpeed: _openSpeedSheet,
-                          onAudioSubs: _openAudioSubsSheet,
-                          onQuality: _openQualitySheet,
-                          showQuality:
-                              state.qualities.isNotEmpty ||
-                              _c.mediaVideoTracks.length > 1,
-                          onSources: _openSourceSheet,
-                          onFit: _cycleFit,
-                          onNext: _c.hasPlayableNext
-                              ? () => _c.playNext()
-                              : null,
-                          onBack: () => Navigator.of(context).maybePop(),
-                          onInfo: _infoFields.isEmpty
-                              ? null
-                              : () => setState(
-                                  () => _infoPanelOpen = !_infoPanelOpen,
-                                ),
-                          showInfo: _infoFields.isNotEmpty,
-                          infoOpen: _infoPanelOpen,
-                          playingStream: _c.player.stream.playing,
-                          initialPlaying: _c.player.state.playing,
-                          barVisible: _tvBarVisible,
-                          onBarChange: (v) => setState(() => _tvBarVisible = v),
-                          positionStream: _c.player.stream.position,
-                          durationStream: _c.player.stream.duration,
-                          initialPosition: _c.player.state.position,
-                          initialDuration: _c.player.state.duration,
-                          skipInfoFor: (pos) {
-                            for (final iv in _c.currentSkips) {
-                              if (pos >= iv.start &&
-                                  pos < iv.end - const Duration(seconds: 1)) {
-                                return (
-                                  label: isRecapSkip(iv.type)
-                                      ? 'Skip recap'
-                                      : iv.type == 'ed'
-                                      ? 'Skip ending'
-                                      : 'Skip opening',
-                                  onSkip: () => _c.seekTo(iv.end),
-                                );
-                              }
-                            }
-                            return null;
-                          },
-                        ),
-                      )
-                    else if (_locked)
-                      // Locked: a single tap reveals the unlock button, nothing else.
-                      Positioned.fill(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: _toggleControls,
-                        ),
-                      )
-                    else
-                      // Phone: drags + long-press live on a bottom layer; taps live on
-                      // three zones stacked ABOVE it. Keeping tap off the drag detector
-                      // is the fix — a tap no longer competes with (and loses to) a pan
-                      // in the gesture arena, so show/hide is instant and reliable. The
-                      // centre zone is tap-only (instant toggle); the side zones add
-                      // double-tap-to-seek. Vertical = brightness/volume, horizontal =
-                      // scrub, long-press = 2× speed.
-                      Positioned.fill(
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            // Drag + long-press layer (opaque, no tap handler).
-                            //
-                            // Inset from the top and bottom rather than filling
-                            // the screen. Opaque means this claims a swipe before
-                            // the system sees it, and filling the screen turned a
-                            // pull-down from the top edge into a brightness or
-                            // volume drag instead of the notification shade, with
-                            // the picture dimming to nothing on the way. Same at
-                            // the bottom against the home bar.
-                            //
-                            // Leaving those two bands uncovered is the only thing
-                            // that works: by the time [_onVDragStart] could turn
-                            // the touch down, this recognizer has already won the
-                            // gesture arena and the swipe is eaten either way.
-                            //
-                            // Taps are untouched. They are their own translucent
-                            // layer below this one, still covering the whole
-                            // screen, so show/hide and double-tap seek still work
-                            // right up to the edges.
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              top: _kEdgeBand,
-                              bottom: _bottomBand(context),
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onLongPressStart: _holdSpeedEnabled
-                                    ? (_) {
-                                        _rateBeforeHold =
-                                            rateToRestoreAfterHold(
-                                              _c.player.state.rate,
-                                            );
-                                        _c.setRate(2.0);
-                                        setState(() => _holding = true);
-                                      }
-                                    : null,
-                                onLongPressEnd: _holdSpeedEnabled
-                                    ? (_) {
-                                        _c.setRate(_rateBeforeHold);
-                                        setState(() => _holding = false);
-                                      }
-                                    : null,
-                                onVerticalDragStart: _gesturesEnabled
-                                    ? _onVDragStart
-                                    : null,
-                                onVerticalDragUpdate: _gesturesEnabled
-                                    ? _onVDragUpdate
-                                    : null,
-                                onVerticalDragEnd: _gesturesEnabled
-                                    ? _onVDragEnd
-                                    : null,
-                                // Nulled rather than no-op'd when the setting is off:
-                                // a live recognizer still joins the gesture arena and
-                                // would swallow any tap that drifted sideways, so the
-                                // controls would stop toggling on a slightly sloppy tap.
-                                onHorizontalDragStart: _swipeSeekEnabled
-                                    ? _onHDragStart
-                                    : null,
-                                onHorizontalDragUpdate: _swipeSeekEnabled
-                                    ? _onHDragUpdate
-                                    : null,
-                                onHorizontalDragEnd: _swipeSeekEnabled
-                                    ? _onHDragEnd
-                                    : null,
-                              ),
-                            ),
-                            // Tap zones — translucent so drags still reach the layer
-                            // below. Thirds match the old seek trigger areas. The
-                            // SizedBox.expand gives each zone a full-height hit area.
-                            // All three carry a bare onTap (no double-tap recognizer,
-                            // which would hold the arena and stall every single tap by
-                            // 300ms); _tapZone sorts toggle from seek itself.
-                            //
-                            // Windows: play / pause on the first click with
-                            // no double-click wait; a quick second click
-                            // undoes it and toggles fullscreen (restores the
-                            // window in the mini player). Right-click opens
-                            // the player menu at the pointer, and dragging
-                            // the mini player moves its window.
-                            if (_windowsDesktopUi)
-                              Positioned.fill(
-                                child: DesktopVideoPointer(
-                                  key: const ValueKey('player-video-click'),
-                                  onToggle: _c.togglePlay,
-                                  onDoubleClick: mini
-                                      ? DesktopWindow.exitMiniPlayer
-                                      : DesktopWindow.toggleFullscreen,
-                                  onContextMenu: _showDesktopVideoMenu,
-                                  onDragStart: mini
-                                      ? (_) => DesktopWindow.startDrag()
-                                      : null,
-                                ),
-                              )
-                            else
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: GestureDetector(
-                                      behavior: HitTestBehavior.translucent,
-                                      onTap: () => _tapZone(-1),
-                                      child: const SizedBox.expand(),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: GestureDetector(
-                                      behavior: HitTestBehavior.translucent,
-                                      onTap: () => _tapZone(0),
-                                      child: const SizedBox.expand(),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: GestureDetector(
-                                      behavior: HitTestBehavior.translucent,
-                                      onTap: () => _tapZone(1),
-                                      child: const SizedBox.expand(),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-
-                    // 3. Buffering spinner when controls are hidden. Faded in/out
-                    // (not hard-popped) so a quick stall doesn't flash the spinner.
-                    StreamBuilder<bool>(
-                      stream: _c.player.stream.buffering,
-                      builder: (context, snap) {
-                        final show = (snap.data ?? false) && !_controlsVisible;
-                        return IgnorePointer(
-                          child: AnimatedOpacity(
-                            opacity: show ? 1 : 0,
-                            duration: const Duration(milliseconds: 150),
-                            // The spinner is kept mounted (so it can fade), but a
-                            // CircularProgressIndicator spins forever via a repeating
-                            // ticker — which scheduled a Flutter frame every vsync and
-                            // pinned the whole player at 60fps even while invisible and
-                            // the video sat idle. TickerMode freezes it unless it's
-                            // actually showing, letting the panel fall to the video's
-                            // real rate. The AnimatedOpacity's own ticker is outside
-                            // this, so the fade still plays.
-                            child: TickerMode(
-                              enabled: show,
-                              child: Center(
-                                child: SizedBox(
-                                  width: 36,
-                                  height: 36,
-                                  child: CircularProgressIndicator(
-                                    color: AppColors.accent,
-                                    strokeWidth: 2.5,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-
-                    // 3b. Transient status toast (e.g. auto-failover "Switching
-                    // server…" when a started source stalls), pinned near the top.
-                    ValueListenableBuilder<String?>(
-                      valueListenable: _c.toast,
-                      builder: (context, msg, _) {
-                        if (msg == null) return const SizedBox.shrink();
-                        return Positioned(
-                          top: 16,
-                          left: 0,
-                          right: 0,
-                          child: IgnorePointer(
-                            child: Center(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.8),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text(
-                                  msg,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-
-                    // 4. Double-tap seek indicator: an edge gradient
-                    // wash on the tapped side + an icon disc + the running total,
-                    // sliding/fading in. Re-keyed per tap so it replays each time.
-                    if (_seekSide != 0)
-                      _SeekIndicator(
-                        key: ValueKey(_seekTick),
-                        side: _seekSide,
-                        accumSeconds: _seekAccum,
-                      ),
-
-                    // 4b. Brightness / volume HUD (MX/CloudStream-style) while swiping —
-                    // a side-rail bar pinned to the half being swiped; fades out on
-                    // release (auto-hide).
-                    IgnorePointer(
-                      child: AnimatedOpacity(
-                        opacity: _hudVisible ? 1 : 0,
-                        duration: Duration(
-                          milliseconds: _hudVisible ? 120 : 260,
-                        ),
-                        curve: Curves.easeOut,
-                        child: Align(
-                          // Show the indicator on the OPPOSITE side to the swiping
-                          // finger, so your hand doesn't cover it: brightness (left
-                          // swipe) → right rail; volume (right swipe) → left rail.
-                          alignment: _hudIsBrightness
-                              ? const Alignment(
-                                  0.88,
-                                  0.0,
-                                ) // brightness → RIGHT rail
-                              : const Alignment(
-                                  -0.88,
-                                  0.0,
-                                ), // volume → LEFT rail
-                          child: _AdjustHud(
-                            value: _hudValue,
-                            isBrightness: _hudIsBrightness,
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // 5. 2x-hold chip (top-center). Same translucent-black chip as
-                    // the bottom bar rather than the old opaque surface2 block with
-                    // accent text. Carried a little more alpha than those, though:
-                    // holding for 2x doesn't raise the controls, so this sits on raw
-                    // video with no scrim under it to help legibility.
-                    if (_holding)
-                      Positioned(
-                        top: 12,
-                        left: 0,
-                        right: 0,
-                        child: Center(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.5),
-                              borderRadius: BorderRadius.circular(13),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.fast_forward_rounded,
-                                    color: Colors.white,
-                                    size: 18,
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    '2×',
-                                    style: AppText.caption.copyWith(
-                                      color: Colors.white,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                      height: 1.1,
-                                      letterSpacing: 0.3,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-
-                    // 4c. Horizontal drag-to-seek time bubble.
-                    if (_hSeeking)
-                      Center(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.62),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 10,
-                            ),
-                            child: Text(
-                              '${_fmtDur(_hSeekTarget)} / ${_fmtDur(_duration)}',
-                              style: AppText.headline.copyWith(
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-
-                    // 6. Controls overlay (phone only — TV uses PlayerTvControls above).
-                    // Windows mini player: compact hover-only controls.
-                    if (mini)
-                      Positioned.fill(child: _desktopMiniControls())
-                    else if (!sl<AppMode>().isTv && !_locked)
-                      AnimatedOpacity(
-                        opacity: _controlsVisible ? 1 : 0,
-                        // Snappy pop-in, gentle fade-out; eased so it reads as fast.
-                        duration: Duration(
-                          milliseconds: _controlsVisible ? 160 : 240,
-                        ),
-                        curve: Curves.easeOutCubic,
-                        child: IgnorePointer(
-                          ignoring: !_controlsVisible,
-                          child: _ControlsOverlay(
-                            controller: _c,
-                            state: state,
-                            visible: _controlsVisible,
-                            showTitle: widget.showTitle,
-                            duration: _duration,
-                            zoomLabel: _fits[_fitIndex].$2,
-                            onDurationChanged: (d) {
-                              if (mounted && d != _duration) {
-                                setState(() => _duration = d);
-                              }
-                            },
-                            onInteract: _bumpControls,
-                            onRotate: _toggleOrientation,
-                            portraitMode: _portraitMode,
-                            onBack: _handlePlayerBack,
-                            onShowPage: _showPageAction,
-                            onSpeed: _openSpeedSheet,
-                            onAudioSubs: _openAudioSubsSheet,
-                            onQuality: _openQualitySheet,
-                            onSources: _openSourceSheet,
-                            onLock: _toggleLock,
-                            onSettings: _openSettings,
-                            barConfig: _barConfig,
-                            onZoom: _cycleFit,
-                            onPip: _pipSupported
-                                ? _enterPip
-                                // Windows: the PiP control / More row opens the mini player.
-                                : (_windowsDesktopUi
-                                      ? _toggleDesktopMiniPlayer
-                                      : null),
-                            onSleep: _openSleepSheet,
-                            sleepActive: _sleepActive,
-                            decoderLabel: _shortDecoder(_c.decoderMode),
-                            onDecoder: _openDecoderSheet,
-                            onEpisodes: _c.episodes.length > 1
-                                ? _openEpisodesPanel
-                                : null,
-                            onPrev: _c.state.currentIndex > 0
-                                ? () {
-                                    _c.playPrevious();
-                                    _bumpControls();
-                                  }
-                                : null,
-                            megaSkipEnabled: _megaSkipEnabled,
-                            megaSkipSeconds: _megaSkipSeconds,
-                            onMegaSkip: _megaSkip,
-                            onChat: (_room.room != null)
-                                ? () => setState(() => _chatOpen = !_chatOpen)
-                                : null,
-                            onInfo: _infoFields.isEmpty
-                                ? null
-                                : () {
-                                    setState(
-                                      () => _infoPanelOpen = !_infoPanelOpen,
-                                    );
-                                    _bumpControls();
-                                  },
-                            infoOpen: _infoPanelOpen,
-                            showQuality: _alwaysShowQuality,
-                            onScreenshot: _captureScreenshot,
-                            onEnhance: _openEnhanceSheet,
-                            enhanceActive:
-                                sl<PlaybackPrefs>().videoShaderStyle != 'off',
-                            onColorProfile: _openColorProfileSheet,
-                          ),
-                        ),
-                      )
-                    else if (!sl<AppMode>()
-                        .isTv) // phone locked: show unlock button
-                      AnimatedOpacity(
-                        opacity: _controlsVisible ? 1 : 0,
-                        duration: Duration(
-                          milliseconds: _controlsVisible ? 160 : 240,
-                        ),
-                        curve: Curves.easeOutCubic,
-                        child: IgnorePointer(
-                          ignoring: !_controlsVisible,
-                          child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _RoundIconButton(
-                                  icon: Icons.lock_rounded,
-                                  onTap: _toggleLock,
-                                  semanticLabel: 'Unlock controls',
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  'Tap to unlock',
-                                  style: AppText.caption.copyWith(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-
-                    // 6b. Player info overlay ("stats for nerds") — the fields the
-                    // user ticked in Settings, toggled by the ⓘ button (top-left,
-                    // below the top bar on phone; Info button in the bar on TV).
-                    // Persists until toggled off.
-                    if (!_locked && _infoPanelOpen && _infoFields.isNotEmpty)
-                      Positioned(
-                        left: 16,
-                        top: MediaQuery.of(context).padding.top + 58,
-                        child: IgnorePointer(
-                          child: _InfoOverlay(
-                            controller: _c,
-                            fields: _infoFields,
-                          ),
-                        ),
-                      ),
-
-                    // 6b-iii. Camera flash on screenshot capture.
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: AnimatedOpacity(
-                          opacity: _flashing ? 0.85 : 0,
-                          duration: const Duration(milliseconds: 110),
-                          child: const ColoredBox(color: Colors.white),
-                        ),
-                      ),
-                    ),
-
-                    // 6c. Skip button — accurate AniSkip OP/ED intervals (anime) when
-                    // detected. Independent of the controls (stays visible like
-                    // Netflix). No blind/hardcoded fallback — the manual jump-forward
-                    // is MegaSkip (6c-ii) below.
-                    if (!_locked && !_upNext && !sl<AppMode>().isTv)
-                      StreamBuilder<Duration>(
-                        stream: _positionBySecond,
-                        builder: (context, snap) {
-                          final btn = _skipButtonFor(
-                            snap.data ?? Duration.zero,
-                          );
-                          if (btn == null) return const SizedBox.shrink();
-                          // Sit low (Netflix-style) while watching; when the
-                          // controls show, rise to just above the measured
-                          // bottom block (seek bar + button rows) so the pill is
-                          // never covered and stays clickable. A screen-fraction
-                          // alignment used to land inside the taller desktop
-                          // block on smaller windows.
-                          return ValueListenableBuilder<double>(
-                            valueListenable: _controlsBottomBlockHeight,
-                            builder: (context, block, child) {
-                              final inset = MediaQuery.paddingOf(
-                                context,
-                              ).bottom;
-                              return AnimatedPositioned(
-                                duration: const Duration(milliseconds: 220),
-                                curve: Curves.easeOut,
-                                right: 44,
-                                bottom: _controlsVisible && block > 0
-                                    ? inset + block + 14 + 12
-                                    : inset + 72,
-                                child: child!,
-                              );
-                            },
-                            child: btn,
-                          );
-                        },
-                      ),
-
-                    // 6c-ii. MegaSkip lives in the control bar (above the seek bar)
-                    // inside _ControlsOverlay — see its `megaSkip*` params below.
-
-                    // 6c-iii. Brief centered "+Ns" flash right after a MegaSkip tap.
-                    if (_megaFlash)
-                      IgnorePointer(
-                        child: Center(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 12,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.7),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.keyboard_double_arrow_right_rounded,
-                                  color: Colors.white,
-                                  size: 22,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '+${_megaSkipSeconds}s',
-                                  style: AppText.headline.copyWith(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-
-                    // 6d. Outro "Next Episode" pill — lets the user jump ahead near
-                    // the end of the episode before the auto "Up next" card appears.
-                    // Only when controls are hidden — the control bar already has a
-                    // Next button, and this pill would overlap the bottom seek bar.
-                    if (!_locked && !_upNext && !_controlsVisible)
-                      _buildOutroNextButton(),
-
-                    // 7. Up-next card (auto-advance countdown).
-                    if (_upNext) _buildUpNextCard(),
-
-                    // 8. In-room chat panel — slides in from the right when _chatOpen.
-                    // Gated on an active room; collapsed when leaving.
-                    if (_room.room != null && _chatOpen)
-                      Positioned(
-                        top: 0,
-                        bottom: 0,
-                        right: 0,
-                        child: SafeArea(
-                          left: false,
-                          right: false,
-                          child: RoomChatPanel(
-                            controller: _room,
-                            onClose: () {
-                              setState(() => _chatOpen = false);
-                              // R1: closing chat removes its focused field;
-                              // give the keys back to the player after.
-                              DesktopFocusRepair.schedule();
-                            },
-                          ),
-                        ),
-                      ),
-
-                    // 9. Cast remote panel — replaces the normal gesture + controls
-                    // layer while a Chromecast session is active. Consumes all taps so
-                    // the gesture layer underneath is inert during casting.
-                    AnimatedBuilder(
-                      animation: sl<CastController>(),
-                      builder: (context, _) {
-                        final castCtrl = sl<CastController>();
-                        if (castCtrl.state != CastState.connected) {
-                          return const SizedBox.shrink();
-                        }
-                        return Positioned.fill(
-                          child: _CastRemotePanel(
-                            deviceName: castCtrl.deviceName ?? 'TV',
-                            showTitle: widget.showTitle,
-                            cover: widget.cover,
-                            loadError: castCtrl.loadError,
-                            onBack: () => Navigator.of(context).maybePop(),
-                            onStop: () => castCtrl.stop(),
-                            onSources: _openSourceSheet,
-                            onAudioSubs: () =>
-                                _openAudioSubsSheet(castMode: true),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              );
-              // Windows: the wheel changes volume over the video only (this
-              // whole surface in the full player), with the volume HUD.
-              return DesktopVideoWheel(
-                enabled: _windowsDesktopUi,
-                onStep: (step) => _desktopVolumeStep(step * 5.0),
-                child: surface,
-              );
-            },
-          ),
-        ),
-      ),
+      child: tooltipScaffold,
     );
     // On TV: wrap with a PopScope so the first Back press hides the bar
     // (and only the second press pops the route). On phone this is unchanged.
@@ -5556,13 +6686,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // 'direct' pops straight through (canPop true); the other two are vetoed
     // and routed to _handleCloseRequest. This catches the back button, the
     // system/gesture back, and the cast-panel back — all of which maybePop().
-    // Fullscreen with the watch page enabled intercepts first: Back drops to
-    // the watch page instead of leaving the player.
+    // Back goes from fullscreen to the watch page, then docks eligible
+    // playback on the mobile app.
     return PopScope(
       canPop:
-          _presentation == PlayerPresentation.fullscreen && _watchPageEnabled
-          ? false
-          : sl<PlaybackPrefs>().closeConfirmation == 'direct',
+          !(_presentation == PlayerPresentation.fullscreen &&
+              _watchPageEnabled) &&
+          !_supportsMinimize &&
+          sl<PlaybackPrefs>().closeConfirmation == 'direct',
       onPopInvokedWithResult: (didPop, _) {
         AppLogger.instance.log(
           '[player-route] pop didPop=$didPop loading=${_c.state.loadingSources} '
@@ -5581,7 +6712,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
           _handleDesktopWatchBack();
           return;
         }
-        _handleCloseRequest();
+        final minimize = _minimizeAction;
+        if (minimize != null) {
+          // On the watch page Back plays the same morph as dragging down.
+          if (_presentation == PlayerPresentation.watchPage) {
+            _minimizeRequests.value++;
+          } else {
+            minimize();
+          }
+        } else {
+          _handleCloseRequest();
+        }
       },
       child: scaffold,
     );

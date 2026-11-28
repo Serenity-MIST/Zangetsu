@@ -31,6 +31,8 @@ void main() {
   });
 
   testWidgets('retained list follows registry install and removal', (t) async {
+    // The list observes the inventory boxes directly on Windows only (see the
+    // variant below); phone and TV keep upstream's manager-driven refresh.
     await t.pumpWidget(MaterialApp(home:Scaffold(body:BrowseSourcesList(
       kind:SourceListKind.streaming,onBrowse:(_,_) {},
     ))));
@@ -45,9 +47,10 @@ void main() {
     expect(find.textContaining('Registry Fixture'),findsOneWidget);
     await t.runAsync(()=>box.delete('fixture')); await t.pumpAndSettle();
     expect(find.textContaining('Registry Fixture'),findsNothing);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('retained novel list follows LNReader metadata without runtime', (t) async {
+    // Windows-only box observation, as in the registry test above.
     final service=LnReaderExtensionService(httpGet:(_) async=>'fixture JS');
     final manager=LnReaderManager(service:service,fetch:(_,_) async=>throw StateError('No runtime expected'));
     await t.runAsync(()=>manager.init());
@@ -68,7 +71,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
     await t.runAsync(()=>service.install(meta)); await t.pump();
     expect(t.takeException(),isNull);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('lists installed sources and reports the one tapped', (t) async {
     String? tappedId;

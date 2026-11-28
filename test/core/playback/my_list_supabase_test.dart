@@ -1,15 +1,28 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/models/media_item.dart';
 import 'package:watch_app/core/models/provider_info.dart';
 import 'package:watch_app/core/playback/my_list.dart';
+import 'package:watch_app/core/playback/series_groups.dart';
 import 'package:watch_app/core/playback/list_status_store.dart';
 import 'package:watch_app/core/prefs/list_sort.dart';
-import 'package:watch_app/core/supabase/supabase_service.dart';
 import 'package:watch_app/core/profiles/profile_scope.dart';
+import 'package:watch_app/core/supabase/supabase_service.dart';
 import 'package:watch_app/features/home/cubit/my_list_cubit.dart';
+
+class _FakeSeriesGroupStore implements SeriesGroupStore {
+  @override
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+  @override
+  List<SeriesGroup> all() => const [];
+  @override
+  SeriesGroup? groupOf(String key) => null;
+  @override
+  noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
 
 /// In-memory fake for [MyListRemote] so the store's pending-queue and
 /// pull-merge logic can be tested without a live Supabase project.
@@ -213,9 +226,19 @@ void main() {
     if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
   });
 
+  /// Runs the current test as the Windows desktop app, where library identity
+  /// repair is enabled, and re-runs [MyListStore.init] so its repair boxes
+  /// open. Phone and TV keep upstream's raw keys, so repair tests need this.
+  Future<void> useWindowsLibraryRepair() async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await MyListStore.init();
+  }
+
   test(
     'legacy cloud duplicates repair automatically and stay removed',
     () async {
+      await useWindowsLibraryRepair();
       for (final source in ['zm', 'anilist']) {
         fake.rows.add({
           'user_key': 'user1',
@@ -241,6 +264,7 @@ void main() {
   test(
     'saved-link repair preserves status and cloud scope for its viewer',
     () async {
+      await useWindowsLibraryRepair();
       var profile = 'kid';
       final scoped = MyListStore(
         SupabaseService(),
@@ -250,8 +274,8 @@ void main() {
       );
       final before = _item(sourceId: 'ani:42', id: '/old');
       await scoped.add(before);
-    await scoped.seedCloudIfNeeded();
-    await scoped.pullFromCloud();
+      await scoped.seedCloudIfNeeded();
+      await scoped.pullFromCloud();
       final statuses = await Hive.openBox('list_status');
       final oldKey = profileScopedKey(profile, 'ani:42::/old');
       await statuses.put(oldKey, 'completed');
@@ -271,9 +295,12 @@ void main() {
         'completed',
       );
       expect(fake.rows.single['profile_id'], 'kid');
-    await scoped.pullFromCloud();
-    expect(scoped.all().single.url, after.url,
-      reason: 'The old cloud tombstone must not erase the repaired identity');
+      await scoped.pullFromCloud();
+      expect(
+        scoped.all().single.url,
+        after.url,
+        reason: 'The old cloud tombstone must not erase the repaired identity',
+      );
       profile = 'default';
       expect(scoped.all(), isEmpty);
       expect(statuses.get('zm::anime:mal:41923'), isNull);
@@ -281,6 +308,7 @@ void main() {
   );
 
   test('failed replacement upload retains the legacy cloud row', () async {
+    await useWindowsLibraryRepair();
     fake.rows.add({
       'user_key': 'user1',
       'source_id': 'zm',
@@ -300,6 +328,7 @@ void main() {
   test(
     'broken source link becomes a durable catalogue link without re-adding',
     () async {
+      await useWindowsLibraryRepair();
       final original = _item(
         sourceId: 'ani:1571236147208399860',
         id: '/watch/yi-nian-yong-heng-aizsj',
@@ -385,7 +414,11 @@ void main() {
 
   test('sync and deleting another title keep the newest title first', () async {
     await ListStatusStore.init();
-    final cubit = MyListCubit(store, ListStatusStore());
+    final cubit = MyListCubit(
+      store,
+      ListStatusStore(),
+      _FakeSeriesGroupStore(),
+    );
     addTearDown(cubit.close);
     final old = _item(id: 'old').copyWith(savedAtMs: 100);
     final newest = _item(id: 'newest').copyWith(savedAtMs: 200);
@@ -441,7 +474,11 @@ void main() {
       await store.pullFromCloud();
       final box = Hive.box<Map>(MyListStore.boxName);
       await box.put('src::id', _item().toJson());
-      final cubit = MyListCubit(store, ListStatusStore());
+      final cubit = MyListCubit(
+        store,
+        ListStatusStore(),
+        _FakeSeriesGroupStore(),
+      );
       addTearDown(cubit.close);
       expect(cubit.state.single.item.savedAtMs, isNull);
 

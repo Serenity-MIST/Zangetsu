@@ -1,5 +1,4 @@
-import '../desktop/cloudstream_runtime.dart';
-import '../desktop/cloudstream_catalog.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:watch_app/core/hive/safe_box.dart';
 import 'dart:io';
@@ -18,25 +17,23 @@ import '../models/provider_info.dart';
 import '../models/video_source.dart';
 import 'base_provider.dart';
 import 'cf_solve_needed.dart';
+import 'link_patience.dart';
 import 'cs_repo_url.dart';
+import '../desktop/cloudstream_catalog.dart';
+import '../desktop/cloudstream_runtime.dart';
 
-/// Desktop-era name for [csMainPageCategoryId]; both encode the same JSON
-/// pair, so this simply delegates to upstream's codec.
-String encodeCloudStreamCategory(String name, String data) =>
-    csMainPageCategoryId(name, data);
-
-/// Desktop-era name for [csMainPageCategory] (same format, incl. older
-/// space-delimited links).
-({String name, String data}) decodeCloudStreamCategory(String value) =>
-    csMainPageCategory(value);
-
-/// Shared transport for JSON-shaped CloudStream operations on Android/Windows.
+/// Bridge to the CloudStream plugin host: the native MethodChannel on Android,
+/// the desktop companion on Windows. All methods are async and return
+/// JSON-shaped collections. Every call is guarded by [_csSupported] at the call
+/// site; the host itself never throws past the guards below (failures degrade
+/// to empty/safe values).
 final _csChannel = _CloudStreamHost();
 
 /// Replaces only the platform transport in isolated provider contract tests.
 /// Production leaves this null and always uses its real native/desktop host.
 @visibleForTesting
-Future<dynamic> Function(String method, dynamic arguments)? cloudStreamHostOverride;
+Future<dynamic> Function(String method, dynamic arguments)?
+cloudStreamHostOverride;
 
 /// Platforms with an installed native or companion CloudStream host.
 bool get _csSupported => Platform.isAndroid || Platform.isWindows;
@@ -50,8 +47,9 @@ class _CloudStreamHost {
   Future<T?> invokeMethod<T>(String method, [dynamic args]) async {
     final override = cloudStreamHostOverride;
     if (override != null) return (await override(method, args)) as T?;
-    if (Platform.isWindows)
+    if (Platform.isWindows) {
       return (await DesktopCloudStream.instance.call(method, args)) as T?;
+    }
     return native.invokeMethod<T>(method, args);
   }
 
@@ -64,6 +62,16 @@ class _CloudStreamHost {
     }
   }
 }
+
+/// Desktop-era name for [csMainPageCategoryId]; both encode the same JSON
+/// pair, so this simply delegates to upstream's codec.
+String encodeCloudStreamCategory(String name, String data) =>
+    csMainPageCategoryId(name, data);
+
+/// Desktop-era name for [csMainPageCategory] (same format, incl. older
+/// space-delimited links).
+({String name, String data}) decodeCloudStreamCategory(String value) =>
+    csMainPageCategory(value);
 
 /// Keeps the provider's category name and opaque data intact for pagination.
 String csMainPageCategoryId(String name, String data) =>
@@ -286,7 +294,8 @@ class CloudStreamProvider implements BaseProvider {
 
   /// Mixed providers must remain eligible for films even when anime is their
   /// coarse default type. Empty declarations remain unknown and usable.
-  bool get supportsMovies => types.isEmpty || types.any((type) => !_kAnimeTypes.contains(type));
+  bool get supportsMovies =>
+      types.isEmpty || types.any((type) => !_kAnimeTypes.contains(type));
 
   /// Item-level type. An anime-ONLY source (every advertised type is anime)
   /// serves nothing but anime, so a coarse per-item TvType — many plugins tag
@@ -319,7 +328,8 @@ class CloudStreamProvider implements BaseProvider {
       final raw = await _csChannel.invokeMethod<List<dynamic>>('search', {
         'name': hostKey,
         'query': query,
-        'page': page,
+        // The Windows companion pages search results; Android ignores pages.
+        if (Platform.isWindows) 'page': page,
       });
       return (raw ?? const []).map(_mediaItemFromMap).toList();
     } catch (e) {
@@ -391,6 +401,7 @@ class CloudStreamProvider implements BaseProvider {
       year: (m['year'] as num?)?.toInt().toString(),
       type: itemType(csType),
       sourceId: sourceId,
+      isLive: csType == 'Live' || m['live'] == true,
       // Sub/Dub episode counts → drive the app's Sub/Dub toggle (download +
       // player). Both are reported regardless of the requested category.
       subCount: (m['subCount'] as num?)?.toInt(),
@@ -506,7 +517,22 @@ class CloudStreamProvider implements BaseProvider {
         'loadLinks',
         {'name': hostKey, 'data': episodeUrl, 'fast': fast},
       );
-      return _sourcesFromResult(raw);
+      final first = _sourcesFromResult(raw);
+      // A fast call stops waiting after a few seconds natively, but the resolve
+      // keeps running. A slow source (XD Movies needs ~30s: a session per link,
+      // with retries) then looked like "0 links" and was written off while its
+      // links were still on the way. Keep reading the running resolve until a
+      // link lands or it finishes. Only for a source the viewer picked (see
+      // [patientLinksKey]); the caller's own time budget bounds the wait.
+      final patient = Zone.current[patientLinksKey] == true;
+      if (fast && patient && first.isEmpty && _asMap(raw)['done'] == false) {
+        for (var i = 0; i < 150; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+          final polled = await pollVideoSources(episodeUrl);
+          if (polled.sources.isNotEmpty || polled.done) return polled.sources;
+        }
+      }
+      return first;
     } finally {
       _inFlightLinks.remove(key);
     }
@@ -745,7 +771,6 @@ class CloudStreamProvider implements BaseProvider {
   /// produced in [_fetchHome]; [page] is 1-based. Android-only; returns `[]` on
   /// any error (never throws) so a failed page just stops the scroll.
   Future<List<MediaItem>> browseMainPage(String categoryId, int page) async {
-    // Windows also hosts CloudStream; the category codec is upstream's.
     if (!_csSupported) return const [];
     final (:name, :data) = csMainPageCategory(categoryId);
     try {
@@ -1596,6 +1621,8 @@ class CloudStreamManager extends ChangeNotifier {
   /// are swallowed so a missing native channel can't break startup.
   Future<void> loadInstalled() async {
     _loadRepos();
+    // Windows ships with the Megix repo listed once, so a fresh PC install
+    // has CloudStream sources to pick from.
     if (Platform.isWindows && _box?.get('megixPresetAdded') != true) {
       if (!_repos.any((repo) => repo['url'] == megixRepoUrl)) {
         _upsertRepo({

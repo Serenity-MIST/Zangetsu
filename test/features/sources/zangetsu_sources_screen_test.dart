@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/app_mode.dart';
+import 'package:watch_app/core/playback/playback_prefs.dart';
 import 'package:watch_app/core/ui/desktop_settings_surface.dart';
 import 'package:watch_app/core/provider/provider_downloader.dart';
 import 'package:watch_app/core/provider/provider_manager.dart';
@@ -83,24 +84,31 @@ class _InstalledFixtureRegistry implements ProviderRegistry {
 
 /// Deterministic manifest fixture: refresh dispatch is observable without HTTP.
 class _RepositoryFixture implements ProviderReposRegistry {
+  /// One plain source by default; [sources] replaces it for tests that need
+  /// several (for example NSFW ones).
+  _RepositoryFixture({List<RepoSource>? sources})
+    : repo = ProviderRepo(
+        url: 'https://example.invalid/index.json',
+        name: 'Desktop repository',
+        description: 'Fixture',
+        lastSyncedAt: DateTime(2026),
+        sources:
+            sources ??
+            [
+              RepoSource(
+                id: 'fixture',
+                name:
+                    'A long repository source title that must wrap without losing its language or version',
+                version: '1.0.0',
+                type: 'anime',
+                lang: 'en',
+                file: 'fixture.js',
+              ),
+            ],
+      );
+
   int refreshes = 0, removals = 0;
-  final repo = ProviderRepo(
-    url: 'https://example.invalid/index.json',
-    name: 'Desktop repository',
-    description: 'Fixture',
-    lastSyncedAt: DateTime(2026),
-    sources: [
-      RepoSource(
-        id: 'fixture',
-        name:
-            'A long repository source title that must wrap without losing its language or version',
-        version: '1.0.0',
-        type: 'anime',
-        lang: 'en',
-        file: 'fixture.js',
-      ),
-    ],
-  );
+  final ProviderRepo repo;
   @override
   List<ProviderRepo> getAll() => [repo];
   @override
@@ -306,7 +314,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(registry.getAll().single.enabled, isFalse);
       expect(registry.toggles, 1);
-      expect(find.text('Disabled'), findsOneWidget);
+      expect(tester.widget<Switch>(toggle).value, isFalse);
       final group = find.byKey(
         const ValueKey('desktop-source-group-bundled://'),
       );
@@ -318,6 +326,64 @@ void main() {
       await tester.enterText(find.byType(TextField).first, 'Desktop fixture');
       await tester.pumpAndSettle();
       expect(toggle, findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await registry.changes.close();
+    },
+  );
+
+  testWidgets(
+    'desktop installed list is the flat grouped list with small icon actions',
+    (tester) async {
+      await GetIt.instance.unregister<AppMode>();
+      GetIt.instance.registerSingleton<AppMode>(const AppMode(isTv: false));
+      final registry = _InstalledFixtureRegistry(
+        ProviderRegistryEntry(
+          name: 'flat_fixture',
+          url: 'bundled://flat_fixture',
+          originRepoUrl: kBundledRepoUrl,
+          displayName: 'Flat fixture source',
+        ),
+      );
+      await GetIt.instance.unregister<ProviderRegistry>();
+      GetIt.instance.registerSingleton<ProviderRegistry>(registry);
+      await tester.binding.setSurfaceSize(const Size(1200, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: DesktopSettingsScope(child: ZangetsuSourcesScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final key = ProviderRegistry.providerKey(kBundledRepoUrl, 'flat_fixture');
+      // No boxed settings panel: a small uppercase header with the count.
+      expect(find.byType(GraphiteSettingsPanel), findsNothing);
+      expect(find.text('BUILT-IN'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+      // Settings sliders and the enable switch sit on the name's line; a
+      // built-in source has no trash icon.
+      final name = find.text('Flat fixture source');
+      final settings = find.byKey(ValueKey('desktop-source-settings-$key'));
+      final toggle = find.byKey(ValueKey('desktop-source-enabled-$key'));
+      expect(settings, findsOneWidget);
+      expect(toggle, findsOneWidget);
+      expect(find.byKey(ValueKey('desktop-source-remove-$key')), findsNothing);
+      expect(
+        (tester.getCenter(settings).dy - tester.getCenter(name).dy).abs(),
+        lessThan(20),
+      );
+      expect(
+        tester.getCenter(toggle).dx,
+        greaterThan(tester.getCenter(settings).dx),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(ListView).first,
+          matching: find.byType(OutlinedButton),
+        ),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
@@ -407,7 +473,11 @@ void main() {
       await tester.tap(refresh);
       await tester.pumpAndSettle();
       expect(repos.refreshes, 1);
-      final remove = find.widgetWithText(TextButton, 'Remove repo');
+      // A small trash icon in the repository's header, not a labelled pill.
+      final remove = find.byKey(
+        ValueKey('desktop-repository-remove-${repos.repo.url}'),
+      );
+      expect(find.widgetWithText(TextButton, 'Remove repo'), findsNothing);
       await tester.ensureVisible(remove);
       await tester.pumpAndSettle();
       await tester.tap(remove);
@@ -474,7 +544,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     final name = find.text(repos.repo.sources.single.name);
-    final install = find.widgetWithText(FilledButton, 'Install');
+    // Install is a small icon action now, not a big filled pill.
+    expect(find.widgetWithText(FilledButton, 'Install'), findsNothing);
+    final install = find.byKey(
+      ValueKey(
+        'desktop-repo-install-${ProviderRegistry.providerKey(repos.repo.url, 'fixture')}',
+      ),
+    );
+    expect(install, findsOneWidget);
     expect(
       tester.getCenter(install).dx,
       greaterThan(tester.getCenter(name).dx),
@@ -483,6 +560,58 @@ void main() {
       (tester.getCenter(install).dy - tester.getCenter(name).dy).abs(),
       lessThan(35),
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop repository header counts the rows it shows; a search '
+      'miss hides the group', (tester) async {
+    await GetIt.instance.unregister<AppMode>();
+    GetIt.instance.registerSingleton<AppMode>(const AppMode(isTv: false));
+    // NSFW sources stay hidden (the pref defaults to off).
+    await tester.runAsync(PlaybackPrefs.init);
+    GetIt.instance.registerSingleton<PlaybackPrefs>(PlaybackPrefs());
+    RepoSource src(String id, {bool nsfw = false}) => RepoSource(
+      id: id,
+      name: 'Source $id',
+      version: '1.0.0',
+      type: 'anime',
+      lang: 'en',
+      file: '$id.js',
+      nsfw: nsfw,
+    );
+    final repos = _RepositoryFixture(
+      sources: [src('a'), src('b', nsfw: true), src('c', nsfw: true)],
+    );
+    await GetIt.instance.unregister<ProviderReposRegistry>();
+    GetIt.instance.registerSingleton<ProviderReposRegistry>(repos);
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DesktopSettingsScope(
+          child: ZangetsuSourcesScreen(openToRepos: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final header = find.byKey(
+      ValueKey('desktop-repository-${repos.repo.url}'),
+    );
+    expect(header, findsOneWidget);
+    // One visible row, so the header says 1, not 3.
+    expect(
+      find.descendant(of: header, matching: find.text('1')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: header, matching: find.text('3')),
+      findsNothing,
+    );
+    expect(find.text('Source b'), findsNothing);
+    // A search that matches nothing in this repository hides the group.
+    await tester.enterText(find.byType(TextField).first, 'zzz-nothing');
+    await tester.pumpAndSettle();
+    expect(header, findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

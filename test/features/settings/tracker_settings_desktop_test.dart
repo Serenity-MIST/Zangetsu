@@ -114,11 +114,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(service.autoSync, isTrue);
       expect(tester.takeException(), isNull);
-      // Rows stay within the readable column on wide panes.
-      expect(
-        tester.getSize(find.byType(ListView)).width,
-        lessThanOrEqualTo(720),
-      );
+      // Cards stand in the shared settings column, as on the Reader page:
+      // from the left edge, no wider than the settings width.
+      for (final card in tester.widgetList<GraphiteSettingsPanel>(
+        find.byType(GraphiteSettingsPanel),
+      )) {
+        final drawn = tester.getRect(
+          find
+              .descendant(
+                of: find.byWidget(card),
+                matching: find.byType(DecoratedBox),
+              )
+              .first,
+        );
+        expect(drawn.left, 22);
+        expect(drawn.width, kDesktopSettingsContentMaxWidth);
+      }
       debugDefaultTargetPlatformOverride = null;
     });
   }

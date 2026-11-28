@@ -15,6 +15,7 @@ import 'profile_unlock.dart' show profileHasPin, hasLegacyPcPin;
 import 'viewer_profiles_screen.dart';
 import '../auth/auth_screens.dart' show LoginScreen;
 import '../auth/auth_cubit.dart';
+import '../player/desktop_floating_player.dart';
 
 class ProfileLaunchGate extends StatefulWidget {
   const ProfileLaunchGate({super.key, required this.child});
@@ -23,13 +24,6 @@ class ProfileLaunchGate extends StatefulWidget {
 
   @override
   State<ProfileLaunchGate> createState() => _ProfileLaunchGateState();
-}
-
-class _ProfilePickerRoute extends MaterialPageRoute<void> {
-  _ProfilePickerRoute({required super.builder});
-
-  @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
 }
 
 class _ProfileLaunchGateState extends State<ProfileLaunchGate> {
@@ -144,6 +138,9 @@ class _ProfileLaunchGateState extends State<ProfileLaunchGate> {
     if (DesktopWindow.miniPlayer.value) {
       await DesktopWindow.exitMiniPlayer();
     }
+    // Windows: the floating mini player sits above every page and would show
+    // over the PIN picker. Stop it (progress is saved) before locking.
+    await DesktopFloatingPlayer.instance.close();
     if (!mounted || _pickerShown) return;
     _checkGeneration++;
     setState(() {
@@ -166,7 +163,12 @@ class _ProfileLaunchGateState extends State<ProfileLaunchGate> {
       _deferContent = true;
     });
     final store = sl<ViewerProfileStore>();
-    if (checkLaunchPreference && store.askOnLaunch) {
+    // One profile has nothing to choose between, so go straight in. A locked
+    // profile still reaches the picker below, so its lock is enforced. Only
+    // trust the count once this account's profiles have loaded: right after
+    // a first sign-in the list can still be the phone's single local one.
+    final onlyOne = store.isLoadedForCurrentUser && store.profiles.length == 1;
+    if (checkLaunchPreference && store.askOnLaunch && !onlyOne) {
       _pickerShown = true;
       if (mounted) _showPicker();
       return;
@@ -218,36 +220,51 @@ class _ProfileLaunchGateState extends State<ProfileLaunchGate> {
   }
 
   Future<void> _showPicker() async {
-    await Navigator.of(context).push<void>(
-      _ProfilePickerRoute(
-        builder: (pickerContext) => PopScope(
-          canPop: false,
-          child: ViewerProfilesScreen(
-            selectionOnly: true,
-            onSelected: () => _popPicker(pickerContext),
-          ),
+    final route = ProfilePickerRoute(
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      builder: (pickerContext) => PopScope(
+        canPop: false,
+        child: ViewerProfilesScreen(
+          selectionOnly: true,
+          onProfilePrepared: _releaseShell,
+          onSelected: () => _popPicker(pickerContext),
         ),
       ),
     );
-    _pickerShown = false;
+    await Navigator.of(context).push<void>(route);
+    await route.completed;
+    if (!mounted) return;
+    setState(() => _pickerShown = false);
     if (mounted && _deferContent) {
       _ensureGate(checkLaunchPreference: false);
     }
   }
 
+  void _releaseShell() {
+    if (mounted && _deferContent) setState(() => _deferContent = false);
+  }
+
   Future<void> _popPicker(BuildContext pickerContext) async {
-    // Release the shell BEFORE popping: the avatar Hero's destination (the
-    // navbar slot) must be built while the pop transition flies. Flipping
-    // after the pop would leave the flight with no landing end.
-    if (mounted) setState(() => _deferContent = false);
+    // Wait until the dock and the enabled source Hero both have a layout.
     await WidgetsBinding.instance.endOfFrame;
-    if (pickerContext.mounted) Navigator.of(pickerContext).pop();
+    if (!pickerContext.mounted) return;
+    final navigator = Navigator.of(pickerContext);
+    final route = ModalRoute.of(pickerContext);
+    // Close the picker itself. A blind pop() closes whatever is on top, and a
+    // prompt (update dialog, sheet) pushed during the avatar animation would
+    // be closed instead, leaving the picker up underneath it.
+    if (route == null || route.isCurrent) {
+      navigator.pop(); // normal path, keeps the fade + Hero
+    } else if (route.isActive) {
+      navigator.removeRoute(route);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return ProfileShellScope(
       deferContent: _deferContent,
+      deferTabs: _pickerShown,
       child: _lockError != null
           ? Material(
               color: AppColors.bg,

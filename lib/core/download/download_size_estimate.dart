@@ -3,13 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../models/video_source.dart';
-import '../playback/hls.dart';
+import '../playback/hls.dart' as hls;
 
 /// Display-only approximation. Assumed bitrate estimates must not gate writes.
 typedef DownloadSizeEstimate = ({int bytes, bool solid});
 
 /// The downloader chooses the nearest available height, highest first on ties.
-HlsVariant? downloadEstimateVariant(List<HlsVariant> variants, String quality) {
+hls.HlsVariant? downloadEstimateVariant(
+  List<hls.HlsVariant> variants,
+  String quality,
+) {
   if (variants.isEmpty) return null;
   final wanted = int.tryParse(
     RegExp(r'(\d{3,4})').firstMatch(quality)?.group(1) ?? '',
@@ -40,9 +43,9 @@ DownloadSizeEstimate? estimateDownloadPlaylist(
   int? runtimeMinutes,
 }) {
   if (!body.trimLeft().startsWith('#EXTM3U')) return null;
-  HlsVariant? variant;
+  hls.HlsVariant? variant;
   try {
-    variant = downloadEstimateVariant(parseHlsMaster(body, url), quality);
+    variant = downloadEstimateVariant(hls.parseHlsMaster(body, url), quality);
   } catch (_) {
     return null;
   }
@@ -88,14 +91,14 @@ DownloadSizeEstimate? estimateDownloadPlaylist(
 // episode runtime. DASH, media playlists and missing runtimes: null.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// One variant from an HLS master playlist. Named apart from the playback
-/// `HlsVariant` class (imported above) so both APIs coexist in this file.
-typedef HlsBandwidthVariant = ({int bandwidth, int? height});
+/// One variant from an HLS master playlist. The playback `HlsVariant` class
+/// is imported with the `hls` prefix above, so both names coexist here.
+typedef HlsVariant = ({int bandwidth, int? height});
 
 /// Variants listed in an HLS master playlist, fastest first. Media playlists
 /// (no `#EXT-X-STREAM-INF`) yield nothing — their bitrate isn't stated.
-List<HlsBandwidthVariant> parseHlsVariants(String manifest) {
-  final out = <HlsBandwidthVariant>[];
+List<HlsVariant> parseHlsVariants(String manifest) {
+  final out = <HlsVariant>[];
   final lines = manifest.split('\n');
   for (final raw in lines) {
     final line = raw.trim();
@@ -158,7 +161,7 @@ typedef SizeEstimate = DownloadSizeEstimate;
 /// Bytes for one episode at the wanted variant, or null when unknowable.
 /// Prefers the variant matching [wantedHeight]; otherwise the fastest.
 int? hlsVariantBytes(
-  List<HlsBandwidthVariant> variants, {
+  List<HlsVariant> variants, {
   int? wantedHeight,
   required int runtimeSec,
 }) {

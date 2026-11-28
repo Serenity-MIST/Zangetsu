@@ -1,7 +1,6 @@
 // Storage settings: cache and space used by the app.
 part of 'settings_screen.dart';
 
-
 // ---------------------------------------------------------------------------
 // Storage
 // ---------------------------------------------------------------------------
@@ -95,7 +94,7 @@ class _StorageSettingsScreenState extends State<StorageSettingsScreen> {
     return Scaffold(
       backgroundColor: settingsPageBackground(context),
       appBar: settingsAppBar(context.l10n.storage),
-      body: ListView(
+      body: SettingsSearchList(
         clipBehavior: sl<AppMode>().isTv ? Clip.none : Clip.hardEdge,
         padding: const EdgeInsets.only(top: 8, bottom: 28),
         children: [

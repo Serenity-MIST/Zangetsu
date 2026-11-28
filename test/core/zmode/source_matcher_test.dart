@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/models/media_item.dart';
@@ -102,6 +103,13 @@ class _GatedFakeSources extends _FakeSources {
   }
 }
 
+/// Runs the current test as the Windows desktop app, where Auto Resolve
+/// verifies manga chapters and the matched source owns the result.
+void _onWindows() {
+  debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+  addTearDown(() => debugDefaultTargetPlatformOverride = null);
+}
+
 void main() {
   late Directory dir;
   late MatchStore store;
@@ -126,6 +134,7 @@ void main() {
   test(
     'reading Auto Resolve continues after the last good source misses',
     () async {
+      _onWindows();
       const c = ZCanonical(ZKind.manga, 'mal:13');
       await prefs.rememberLastGood(c.kind, 'mihon:first');
       final repo = _FakeSources({
@@ -150,6 +159,7 @@ void main() {
   );
 
   test('explicit Auto Resolve retries sources with cached misses', () async {
+    _onWindows();
     await Hive.box<Map>(MatchStore.boxName).put('miss:${fma.key}@allanime', {});
     final repo = _FakeSources({
       'allanime': [_hit('wrong-owner', 'FMA')],
@@ -166,6 +176,7 @@ void main() {
   });
 
   test('manga Auto Resolve skips blocked and empty chapter lists', () async {
+    _onWindows();
     const c = ZCanonical(ZKind.manga, 'mal:13');
     final repo = _FakeSources({
       'mihon:blocked': [_hit('mihon:blocked', 'Solo Leveling')],
@@ -198,6 +209,7 @@ void main() {
   test(
     'a manual manga source stays selected until Auto Resolve is chosen',
     () async {
+      _onWindows();
       const c = ZCanonical(ZKind.manga, 'mal:13');
       final repo = _FakeSources({
         'mihon:first': [_hit('mihon:first', 'Solo Leveling')],
@@ -226,6 +238,67 @@ void main() {
       expect(matcher.sourceForTitle(c), isNull);
     },
   );
+
+  group('phone and TV keep upstream resolve rules', () {
+    test('a manga match is accepted without checking its chapters', () async {
+      const c = ZCanonical(ZKind.manga, 'mal:13');
+      final repo = _FakeSources({
+        'mihon:empty': [_hit('mihon:empty', 'Solo Leveling')],
+        'mihon:working': [_hit('mihon:working', 'Solo Leveling')],
+      });
+      repo.chapterLists['mihon:empty'] = [];
+      final matcher = SourceMatcher(
+        sources: repo,
+        store: store,
+        prefs: prefs,
+        candidates: (_) => [
+          for (final id in repo.bySource.keys) (id: id, name: id),
+        ],
+      );
+      expect(
+        (await matcher.resolve(c, title: 'Solo Leveling'))?.sourceId,
+        'mihon:empty',
+      );
+      expect(repo.searched, ['mihon:empty']);
+      expect(matcher.sourceForTitle(c), 'mihon:empty');
+    });
+
+    test('a remembered reading source that misses does not sweep', () async {
+      const c = ZCanonical(ZKind.manga, 'mal:13');
+      await prefs.rememberLastGood(c.kind, 'mihon:first');
+      final repo = _FakeSources({
+        'mihon:first': [],
+        'mihon:second': [_hit('mihon:second', 'Solo Leveling')],
+      });
+      final matcher = SourceMatcher(
+        sources: repo,
+        store: store,
+        prefs: prefs,
+        candidates: (_) => [
+          (id: 'mihon:first', name: 'First'),
+          (id: 'mihon:second', name: 'Second'),
+        ],
+      );
+      expect(await matcher.resolve(c, title: 'Solo Leveling'), isNull);
+      expect(repo.searched, ['mihon:first']);
+    });
+
+    test('the match keeps the result item own source id', () async {
+      final repo = _FakeSources({
+        'allanime': [_hit('wrong-owner', 'FMA')],
+      });
+      final matcher = SourceMatcher(
+        sources: repo,
+        store: store,
+        prefs: prefs,
+        candidates: (_) => two,
+      );
+      expect(
+        (await matcher.resolveOn(fma, 'allanime', title: 'FMA'))?.sourceId,
+        'wrong-owner',
+      );
+    });
+  });
 
   test(
     'legacy numeric extension matches recover their provider namespace',

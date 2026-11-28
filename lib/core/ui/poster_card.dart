@@ -10,16 +10,20 @@ import '../app_mode.dart';
 import '../cache/app_image_cache.dart';
 import '../di/injector.dart';
 import '../metadata/title_logo_service.dart';
+import '../metadata/tmdb.dart';
+import '../metadata/tmdb_poster_service.dart';
 import '../models/media_item.dart';
 import '../stremio/stremio_poster_shape.dart';
 import '../playback/playback_prefs.dart';
 
+import 'adaptive_layout.dart';
 import 'image_fade.dart';
 import '../aniyomi/aniyomi_image_provider.dart';
 import '../mihon/mihon_image_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import 'artwork_quality.dart';
+import 'desktop_tmdb_backdrop.dart';
 
 const _posterTextScrim = LinearGradient(
   begin: Alignment.bottomCenter,
@@ -43,6 +47,7 @@ class PosterCard extends StatefulWidget {
     this.logoItem,
     this.qualityBadge,
     this.dubBadge,
+    this.topLeftBadge,
     this.scoreBadge,
     this.genres = const [],
     this.isAdult = false,
@@ -71,6 +76,11 @@ class PosterCard extends StatefulWidget {
   /// "SUB" / "DUB" / "SUB DUB" for anime listings that report it. Sits opposite
   /// the quality badge and follows the audio-label setting.
   final String? dubBadge;
+
+  /// Behind-count ("3/12") for library cards: unwatched over released.
+  /// Top-left, sharing the corner with the dub badge; hidden when the
+  /// behind-badge setting is off.
+  final String? topLeftBadge;
 
   /// Community score, 0-100, from the metadata catalogue — see
   /// [MediaItem.score]. Follows the score-label setting.
@@ -159,7 +169,9 @@ int _responsiveColumns(
   return desired.clamp(1, widthLimit).toInt();
 }
 
-int posterGridColumns(BuildContext context) {
+/// [tabletFit] false keeps the phone count even on a wide screen, for grids
+/// that sit in a pane narrower than the screen (the TV detail tabs).
+int posterGridColumns(BuildContext context, {bool tabletFit = true}) {
   final wide = posterLayout(context) == PosterCardLayout.wide;
   final availableWidth = MediaQuery.sizeOf(context).width - 32;
   // Desktop grids use the same card scale as Home instead of stretching the
@@ -171,6 +183,15 @@ int posterGridColumns(BuildContext context) {
     );
   }
   final base = wide ? 2 : 3;
+  if (tabletFit && isTabletLayout(context)) {
+    // A tablet keeps the phone's card size and fits more of them, instead of
+    // stretching 3 posters across the screen.
+    final fit = ((availableWidth + 12) / ((wide ? 200 : 128) + 12)).floor();
+    return _columnsForSize(
+      fit > base ? fit : base,
+      _posterSize(wide ? PosterCardLayout.wide : PosterCardLayout.portrait),
+    ).clamp(2, 9).toInt();
+  }
   return _responsiveColumns(
     _columnsForSize(
       base,
@@ -266,7 +287,6 @@ bool posterTitleInside(
 
 class _PosterCardState extends State<PosterCard> {
   bool _pressed = false;
-  bool _hovered = false;
 
   @override
   void initState() {
@@ -309,13 +329,7 @@ class _PosterCardState extends State<PosterCard> {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => _buildCard(context, constraints),
-  );
-
-  /// Sizes decoding to the real card constraint, including desktop grids and
-  /// display scaling, instead of a caller's nominal phone-sized cell width.
-  Widget _buildCard(BuildContext context, BoxConstraints constraints) {
+  Widget build(BuildContext context) {
     final landscapeMode = posterLayout(context) == PosterCardLayout.wide;
     final wide = widget.wideOverride ?? landscapeMode;
     final titleInside = posterTitleInside(
@@ -333,12 +347,23 @@ class _PosterCardState extends State<PosterCard> {
         ? widget.wideImageUrl
         : widget.imageUrl;
     if (defaultTargetPlatform == TargetPlatform.windows) {
+      // A forced shape (wideOverride) already matches its own picture.
+      final art = widget.wideOverride == null
+          ? desktopShapedArtChoice(
+              widget.logoItem,
+              wide: wide,
+              chosen: artUrl,
+              headers: widget.headers,
+            )
+          : (url: artUrl, fallback: null);
       final card = desktopPosterCard(
         context,
         title: widget.title,
         wide: wide,
         titleInside: titleInside,
-        artUrl: artUrl,
+        artUrl: art.url,
+        fallbackArtUrl: art.fallback,
+        latchKey: _desktopLatchKey(widget.logoItem, art, wide: wide),
         sourceImageUrl: widget.imageUrl,
         headers: widget.headers,
         logoItem: widget.logoItem,
@@ -380,10 +405,7 @@ class _PosterCardState extends State<PosterCard> {
             artUrl == widget.logoItem!.banner);
     final artFit = BoxFit.cover;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final paintedWidth = constraints.hasBoundedWidth
-        ? constraints.maxWidth
-        : widget.cellWidth;
-    final memW = artworkDecodeWidth(paintedWidth, dpr, maximum: 2048);
+    final memW = (widget.cellWidth * dpr).round();
     final aniSrcId = artUrl == widget.imageUrl ? _aniSrcId : null;
     final mihonSrcId = artUrl == widget.imageUrl ? _mihonSrcId : null;
     // Only wire the press-scale handlers when this card is actually tappable.
@@ -439,185 +461,190 @@ class _PosterCardState extends State<PosterCard> {
     }
 
     return RepaintBoundary(
-      child: MouseRegion(
-        cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          onLongPress: defaultTargetPlatform == TargetPlatform.windows
-              ? null
-              : widget.onLongPress,
-          onSecondaryTap: defaultTargetPlatform == TargetPlatform.windows
-              ? widget.onLongPress
-              : null,
-          onTapDown: interactive ? _handleTapDown : null,
-          onTapUp: interactive ? _handleTapUp : null,
-          onTapCancel: interactive ? _handleTapCancel : null,
-          child: AnimatedScale(
-            scale: _pressed
-                ? 0.97
-                : _hovered && defaultTargetPlatform == TargetPlatform.windows
-                ? 1.025
-                : 1.0,
-            duration: const Duration(milliseconds: 120),
-            curve: Curves.easeOut,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: ClipRSuperellipse(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (artUrl == null)
-                          ColoredBox(color: AppColors.surface2)
-                        else if (aniSrcId != null || mihonSrcId != null)
-                          // Aniyomi/Mihon path: fetch bytes through the source's own
-                          // OkHttpClient (carries CF session cookies) instead of
-                          // going through CachedNetworkImage which can't pass CF.
-                          Image(
-                            // Resize to the cell's pixel width so a big cover
-                            // doesn't sit full-res in the image cache (matches the
-                            // memCacheWidth the non-native path already uses).
-                            image: ResizeImage(
-                              aniSrcId != null
-                                  ? AniyomiImage(aniSrcId, artUrl)
-                                  : MihonImage(mihonSrcId!, artUrl),
-                              width: memW,
-                            ),
-                            fit: artFit,
-                            frameBuilder: imageFadeIn,
-                            loadingBuilder: (_, child, progress) =>
-                                progress == null
-                                ? child
-                                : ColoredBox(color: AppColors.surface2),
-                            errorBuilder: (context, error, stackTrace) =>
-                                ColoredBox(color: AppColors.surface2),
-                          )
-                        else
-                          networkArtwork(artUrl),
-                        if (overlayTitle || hasBottomBadges || hasRightBadges)
-                          const DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: _posterTextScrim,
-                            ),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        onTapDown: interactive ? _handleTapDown : null,
+        onTapUp: interactive ? _handleTapUp : null,
+        onTapCancel: interactive ? _handleTapCancel : null,
+        child: AnimatedScale(
+          scale: _pressed ? 0.97 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOut,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: ClipRSuperellipse(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (artUrl == null)
+                        ColoredBox(color: AppColors.surface2)
+                      else if (aniSrcId != null || mihonSrcId != null)
+                        // Aniyomi/Mihon path: fetch bytes through the source's own
+                        // OkHttpClient (carries CF session cookies) instead of
+                        // going through CachedNetworkImage which can't pass CF.
+                        Image(
+                          // Resize to the cell's pixel width so a big cover
+                          // doesn't sit full-res in the image cache (matches the
+                          // memCacheWidth the non-native path already uses).
+                          image: ResizeImage(
+                            aniSrcId != null
+                                ? AniyomiImage(aniSrcId, artUrl)
+                                : MihonImage(mihonSrcId!, artUrl),
+                            width: memW,
                           ),
-                        if (widget.topRightBadge != null ||
-                            (widget.qualityBadge != null &&
-                                (prefs?.posterQualityBadge ?? true)) ||
-                            (widget.scoreBadge != null &&
-                                widget.qualityBadge == null &&
-                                (prefs?.posterScoreBadge ?? true)))
-                          Positioned(
-                            top: 6,
-                            right: 6,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (widget.qualityBadge != null &&
-                                    (prefs?.posterQualityBadge ?? true))
-                                  _PosterTag(widget.qualityBadge!)
-                                else if (widget.scoreBadge != null &&
-                                    widget.qualityBadge == null &&
-                                    (prefs?.posterScoreBadge ?? true))
-                                  _ScoreTag(widget.scoreBadge!),
-                                if (widget.topRightBadge != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(left: 4),
-                                    child: IgnorePointer(
-                                      child: widget.topRightBadge!,
-                                    ),
+                          fit: artFit,
+                          frameBuilder: imageFadeIn,
+                          loadingBuilder: (_, child, progress) =>
+                              progress == null
+                              ? child
+                              : ColoredBox(color: AppColors.surface2),
+                          errorBuilder: (context, error, stackTrace) =>
+                              ColoredBox(color: AppColors.surface2),
+                        )
+                      else
+                        networkArtwork(artUrl),
+                      if (overlayTitle || hasBottomBadges || hasRightBadges)
+                        const DecoratedBox(
+                          decoration: BoxDecoration(gradient: _posterTextScrim),
+                        ),
+                      if (widget.topRightBadge != null ||
+                          (widget.qualityBadge != null &&
+                              (prefs?.posterQualityBadge ?? true)) ||
+                          (widget.scoreBadge != null &&
+                              widget.qualityBadge == null &&
+                              (prefs?.posterScoreBadge ?? true)))
+                        Positioned(
+                          top: 6,
+                          right: 6,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.qualityBadge != null &&
+                                  (prefs?.posterQualityBadge ?? true))
+                                _PosterTag(widget.qualityBadge!)
+                              else if (widget.scoreBadge != null &&
+                                  widget.qualityBadge == null &&
+                                  (prefs?.posterScoreBadge ?? true))
+                                _ScoreTag(widget.scoreBadge!),
+                              if (widget.topRightBadge != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 4),
+                                  child: IgnorePointer(
+                                    child: widget.topRightBadge!,
                                   ),
-                              ],
-                            ),
+                                ),
+                            ],
                           ),
-                        if (widget.dubBadge != null &&
-                            (prefs?.posterAudioBadge ?? true))
-                          Positioned(
-                            top: 6,
-                            left: 6,
-                            child: _PosterTag(widget.dubBadge!),
+                        ),
+                      if ((widget.topLeftBadge != null &&
+                              (prefs?.posterBehindBadge ?? true)) ||
+                          (widget.dubBadge != null &&
+                              (prefs?.posterAudioBadge ?? true)))
+                        Positioned(
+                          top: 6,
+                          left: 6,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.topLeftBadge != null &&
+                                  (prefs?.posterBehindBadge ?? true))
+                                _CountChip(widget.topLeftBadge!),
+                              if (widget.dubBadge != null &&
+                                  (prefs?.posterAudioBadge ?? true))
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    left:
+                                        widget.topLeftBadge != null &&
+                                            (prefs?.posterBehindBadge ?? true)
+                                        ? 4
+                                        : 0,
+                                  ),
+                                  child: _PosterTag(widget.dubBadge!),
+                                ),
+                            ],
                           ),
-                        if (overlayTitle || hasBottomBadges || hasRightBadges)
-                          Positioned(
-                            left: 6,
-                            bottom: 6,
-                            right: 6,
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                if (overlayTitle || hasBottomBadges)
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (hasBottomBadges) ...[
-                                          bottomBadges,
-                                          if (overlayTitle &&
-                                              widget.title.isNotEmpty)
-                                            const SizedBox(height: 4),
-                                        ],
+                        ),
+                      if (overlayTitle || hasBottomBadges || hasRightBadges)
+                        Positioned(
+                          left: 6,
+                          bottom: 6,
+                          right: 6,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              if (overlayTitle || hasBottomBadges)
+                                Expanded(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (hasBottomBadges) ...[
+                                        bottomBadges,
                                         if (overlayTitle &&
                                             widget.title.isNotEmpty)
-                                          ExcludeSemantics(
-                                            excluding: !widget.showTitle,
-                                            child: PosterCardTitle(
-                                              title: widget.title,
-                                              logoItem: widget.logoItem,
-                                              width: widget.cellWidth - 12,
-                                              maxHeight: wide ? 34 : 54,
-                                              addonOverlay:
-                                                  stremio && !titleInside,
-                                            ),
-                                          ),
+                                          const SizedBox(height: 4),
                                       ],
-                                    ),
-                                  )
-                                else
-                                  const Spacer(),
-                                if (hasRightBadges) ...[
-                                  if (overlayTitle || hasBottomBadges)
-                                    const SizedBox(width: 4),
-                                  if (showGenre)
-                                    _PosterTag(
-                                      widget.genres.first,
-                                      maxWidth: widget.cellWidth * 0.3,
-                                    ),
-                                  if (showGenre && showAdult)
-                                    const SizedBox(width: 3),
-                                  if (showAdult) const _PosterTag('18+'),
-                                ],
+                                      if (overlayTitle &&
+                                          widget.title.isNotEmpty)
+                                        ExcludeSemantics(
+                                          excluding: !widget.showTitle,
+                                          child: PosterCardTitle(
+                                            title: widget.title,
+                                            logoItem: widget.logoItem,
+                                            width: widget.cellWidth - 12,
+                                            maxHeight: wide ? 34 : 54,
+                                            addonOverlay:
+                                                stremio && !titleInside,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                )
+                              else
+                                const Spacer(),
+                              if (hasRightBadges) ...[
+                                if (overlayTitle || hasBottomBadges)
+                                  const SizedBox(width: 4),
+                                if (showGenre)
+                                  _PosterTag(
+                                    widget.genres.first,
+                                    maxWidth: widget.cellWidth * 0.3,
+                                  ),
+                                if (showGenre && showAdult)
+                                  const SizedBox(width: 3),
+                                if (showAdult) const _PosterTag('18+'),
                               ],
-                            ),
+                            ],
                           ),
-                      ],
-                    ),
+                        ),
+                    ],
                   ),
                 ),
-                if (widget.showTitle && !titleInside) ...[
-                  const SizedBox(height: _kTitleGap),
-                  // A FIXED two-line box, even for a one-line title. The image
-                  // above is Expanded, so a shorter title used to hand it the
-                  // leftover space and posters came out different heights across
-                  // the same row. Pinning the text also pins the gap to whatever
-                  // follows the row.
-                  SizedBox(
-                    height: titleBoxHeight,
-                    child: PosterCardTitle(
-                      title: widget.title,
-                      logoItem: widget.logoItem,
-                      width: widget.cellWidth,
-                      maxHeight: titleBoxHeight,
-                      inside: false,
-                    ),
+              ),
+              if (widget.showTitle && !titleInside) ...[
+                const SizedBox(height: _kTitleGap),
+                // A FIXED two-line box, even for a one-line title. The image
+                // above is Expanded, so a shorter title used to hand it the
+                // leftover space and posters came out different heights across
+                // the same row. Pinning the text also pins the gap to whatever
+                // follows the row.
+                SizedBox(
+                  height: titleBoxHeight,
+                  child: PosterCardTitle(
+                    title: widget.title,
+                    logoItem: widget.logoItem,
+                    width: widget.cellWidth,
+                    maxHeight: titleBoxHeight,
+                    inside: false,
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
         ),
       ),
@@ -639,6 +666,8 @@ DesktopMediaCard desktopPosterCard(
   required bool wide,
   required bool titleInside,
   String? artUrl,
+  String? fallbackArtUrl,
+  Object? latchKey,
   String? sourceImageUrl,
   Map<String, String>? headers,
   MediaItem? logoItem,
@@ -677,6 +706,10 @@ DesktopMediaCard desktopPosterCard(
     // the desktop card; headers only belong to the source cover.
     image: artUrl,
     headers: artUrl == sourceImageUrl ? headers : null,
+    // Windows TMDB posters: the usual picture, shown if the TMDB file fails.
+    fallbackImage: fallbackArtUrl,
+    fallbackHeaders: fallbackArtUrl == sourceImageUrl ? headers : null,
+    latchKey: latchKey,
     onTap: onTap,
     onMenu: onMenu,
     showTitle: showTitle,
@@ -695,6 +728,147 @@ DesktopMediaCard desktopPosterCard(
   );
 }
 
+/// Windows: the picture whose shape matches the card. Wide (landscape) cards
+/// take the item's landscape poster, then its banner, and only then the
+/// portrait poster (which the card then shows whole over a soft fill).
+/// Poster cards keep [chosen] (the poster) and use a landscape picture only
+/// when the item has no poster at all. Stremio items already pick their own
+/// shapes, so [chosen] is kept for them, as it is when [item] is unknown.
+///
+/// Windows poster cards then take the sharper TMDB poster when one is known
+/// (see [desktopTmdbPoster]), and wide cards the TMDB backdrop (see
+/// [desktopTmdbBackdrop]) before their AniList / source landscape art.
+String? desktopShapedArt(
+  MediaItem? item, {
+  required bool wide,
+  String? chosen,
+  Map<String, String>? headers,
+}) => desktopShapedArtChoice(
+  item,
+  wide: wide,
+  chosen: chosen,
+  headers: headers,
+).url;
+
+/// [desktopShapedArt] with the picture it replaced: [fallback] is the usual
+/// picture when a TMDB poster was chosen instead (shown if the TMDB file
+/// fails to load), and null otherwise.
+({String? url, String? fallback}) desktopShapedArtChoice(
+  MediaItem? item, {
+  required bool wide,
+  String? chosen,
+  Map<String, String>? headers,
+}) {
+  String? clean(String? url) =>
+      url == null || url.trim().isEmpty ? null : url.trim();
+  if (item == null || item.sourceId == 'stremio') {
+    return (url: chosen, fallback: null);
+  }
+  final landscape = clean(item.landscapePoster) ?? clean(item.banner);
+  final poster = clean(chosen) ?? clean(item.cover);
+  final usual = wide ? landscape ?? poster : poster ?? landscape;
+  // Wide cards take the TMDB backdrop before the AniList / source landscape
+  // art (see [desktopTmdbBackdrop]); poster cards the TMDB poster.
+  final tmdb = wide
+      ? desktopTmdbBackdrop(item, wideArt: landscape, headers: headers)
+      : desktopTmdbPoster(item, chosen: poster, headers: headers);
+  final ({String? url, String? fallback}) art = tmdb == null || tmdb == usual
+      ? (url: usual, fallback: null)
+      : (url: tmdb, fallback: usual);
+  if (defaultTargetPlatform != TargetPlatform.windows) return art;
+  // The first choice for this card in this session is kept (see
+  // [DesktopArtPins]), so Home's preloader and the drawn card always ask
+  // for the same picture even when a TMDB lookup finishes in between.
+  final key = _desktopLatchKey(item, art, wide: wide);
+  return key == null ? art : DesktopArtPins.keep(key, art);
+}
+
+/// Windows: the TMDB poster for a portrait card of [item], or null to keep
+/// the usual picture. Phone and TV always get null.
+///
+/// A poster that already comes from TMDB only changes size: it is asked for
+/// in the w342 folder and [desktopArtworkUrl] then moves it up to w500 or
+/// w780 when the card is drawn wider than that. Anything else asks the
+/// [TmdbPosterService]: a saved poster is used at once, and when none is
+/// known yet a background lookup is queued and the usual picture stays.
+/// Local files and protected source covers are never replaced.
+String? desktopTmdbPoster(
+  MediaItem item, {
+  String? chosen,
+  Map<String, String>? headers,
+}) {
+  if (defaultTargetPlatform != TargetPlatform.windows) return null;
+  final picked = chosen?.trim();
+  final own = picked != null && picked.isNotEmpty ? picked : item.cover?.trim();
+  if (own != null && own.isNotEmpty) {
+    final resized = tmdbPosterAtW342(own);
+    if (resized != null) return resized;
+    final uri = Uri.tryParse(own);
+    // A downloaded (file:) cover or an app asset stays as it is.
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return null;
+    }
+  }
+  final TmdbPosterService service;
+  try {
+    if (!sl.isRegistered<TmdbPosterService>()) return null;
+    service = sl<TmdbPosterService>();
+  } catch (_) {
+    return null;
+  }
+  final path = service.posterPathFor(item, headers: headers);
+  return path == null ? null : '${Tmdb.img}/w342$path';
+}
+
+/// [url] moved to TMDB's w342 poster folder when it is a TMDB poster (a
+/// w-size or the original), or null when it is not one. Episode stills
+/// (w300) and cast photos (h sizes) are left alone.
+String? tmdbPosterAtW342(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.host != 'image.tmdb.org') return null;
+  final size = RegExp(r'^/t/p/(original|w\d+)/').firstMatch(uri.path);
+  if (size == null || size.group(1) == 'w300') return null;
+  if (size.group(1) == 'w342') return url;
+  return uri
+      .replace(path: uri.path.replaceFirst(size.group(0)!, '/t/p/w342/'))
+      .toString();
+}
+
+/// Keeps a card on the picture it first showed while it stays on screen:
+/// the item plus its usual picture, so a TMDB lookup finishing does not
+/// swap the picture, but a new item or a new card shape does. [wide] keeps
+/// a landscape card's pin (a TMDB backdrop) apart from a poster card's pin
+/// (a TMDB poster) when both start from the same usual picture.
+Object? _desktopLatchKey(
+  MediaItem? item,
+  ({String? url, String? fallback}) art, {
+  bool wide = false,
+}) => item == null
+    ? null
+    : '${wide ? 'wide|' : ''}${item.sourceId}|${item.url}|'
+          '${art.fallback ?? art.url}';
+
+/// The artwork a desktop shelf card shows for a catalogue [item], with the
+/// usual picture it replaced (see [desktopShapedArtChoice]).
+({String? url, String? fallback}) _desktopItemArt(
+  MediaItem item, {
+  required bool wide,
+}) => item.sourceId == 'stremio'
+    ? (url: stremioPosterImage(item, landscape: wide), fallback: null)
+    : desktopShapedArtChoice(item, wide: wide, chosen: item.cover);
+
+/// The picture [desktopPosterCardForItem] loads for [item] and the headers it
+/// sends, so Home can load it ahead of time. Both go through
+/// [desktopShapedArtChoice], so the preloaded picture is the drawn one.
+({String? url, Map<String, String>? headers}) desktopPosterArtForItem(
+  MediaItem item, {
+  required bool wide,
+}) {
+  final url = _desktopItemArt(item, wide: wide).url;
+  // Headers are only sent for the source's own cover, as on the card.
+  return (url: url, headers: url == item.cover ? item.coverHeaders : null);
+}
+
 /// [desktopPosterCard] for a catalogue [item], choosing its artwork the way
 /// [PosterCard] does for the current Shape setting (banner art in Landscape,
 /// Stremio's own shapes for addon items). Used by the desktop Home shelves.
@@ -710,17 +884,15 @@ DesktopMediaCard desktopPosterCardForItem(
   Key? artworkKey,
 }) {
   final wide = posterLayout(context) == PosterCardLayout.wide;
-  final artUrl = item.sourceId == 'stremio'
-      ? stremioPosterImage(item, landscape: wide)
-      : wide && item.banner?.isNotEmpty == true
-      ? item.banner
-      : item.cover;
+  final art = _desktopItemArt(item, wide: wide);
   return desktopPosterCard(
     context,
     title: item.title,
     wide: wide,
     titleInside: posterTitleInside(context, wide: wide),
-    artUrl: artUrl,
+    artUrl: art.url,
+    fallbackArtUrl: art.fallback,
+    latchKey: _desktopLatchKey(item, art, wide: wide),
     sourceImageUrl: item.cover,
     headers: item.coverHeaders,
     logoItem: item,
@@ -982,6 +1154,51 @@ class _ScoreTag extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Proper rounded count chip (the behind badge, e.g. "3/12"): an accent pill
+/// that hugs its text — width follows the label, height stays compact.
+class _CountChip extends StatelessWidget {
+  const _CountChip(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.accent,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.35),
+          width: 0.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.4),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.visible,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontFamily: AppText.fontFamily,
+          fontFamilyFallback: AppText.fontFamilyFallback,
+          fontSize: 11,
+          height: 1,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.2,
+          color: Colors.white,
+        ),
       ),
     );
   }

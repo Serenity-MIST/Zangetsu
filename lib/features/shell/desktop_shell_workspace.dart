@@ -6,6 +6,7 @@ import '../../core/desktop/desktop_chrome_colors.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/theme_controller.dart';
 import '../../core/ui/nav_prefs.dart';
+import '../../core/ui/desktop_svg.dart';
 import '../../l10n/ui_strings.dart';
 import '../../l10n/l10n.dart';
 import '../search/desktop_search_dropdown.dart';
@@ -122,6 +123,7 @@ class DesktopShellWorkspace extends StatelessWidget {
       'assets/icons/lucide/bell.svg',
       width: 21,
       height: 21,
+      renderingStrategy: desktopSvgStrategy,
       colorFilter: const ColorFilter.mode(
         AppColors.textSecondary,
         BlendMode.srcIn,
@@ -229,6 +231,8 @@ class DesktopShellWorkspace extends StatelessWidget {
                                                 'assets/icons/lucide/search.svg',
                                                 width: 18,
                                                 height: 18,
+                                                renderingStrategy:
+                                                    desktopSvgStrategy,
                                                 colorFilter:
                                                     const ColorFilter.mode(
                                                       AppColors.textSecondary,
@@ -360,6 +364,7 @@ class _DesktopRailButton extends StatelessWidget {
         'assets/icons/lucide/$icon.svg',
         width: 22,
         height: 22,
+        renderingStrategy: desktopSvgStrategy,
         colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
       ),
     );

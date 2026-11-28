@@ -49,6 +49,33 @@ endfunction()
 set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")
 add_subdirectory(${FLUTTER_MANAGED_DIR})
 
+# Discord's own SDK is copied in locally (it is not public source). With it,
+# Discord status uses the SDK like the phone app; without it the app builds and
+# works the same, using its own Discord connection.
+set(ZANGETSU_DISCORD_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/discord-sdk"
+  CACHE PATH "Discord Social SDK files for x64 Windows")
+set(ZANGETSU_DISCORD_SDK_DLL_SHA256
+  "0688b44b738148cb0df9beca00a64f2b8b351f87a7af39035bc378008df34f0d")
+set(ZANGETSU_DISCORD_SDK_LIB_SHA256
+  "6c0c2e2f1fc568a39378b5c7e4f43dfb512c286644f794686a8c8a3e38bd5cc2")
+if(EXISTS "${ZANGETSU_DISCORD_SDK_DIR}/discordpp.h"
+    AND EXISTS "${ZANGETSU_DISCORD_SDK_DIR}/cdiscord.h"
+    AND EXISTS "${ZANGETSU_DISCORD_SDK_DIR}/discord_partner_sdk.lib"
+    AND EXISTS "${ZANGETSU_DISCORD_SDK_DIR}/discord_partner_sdk.dll")
+  file(SHA256 "${ZANGETSU_DISCORD_SDK_DIR}/discord_partner_sdk.dll"
+    discord_sdk_dll_hash)
+  file(SHA256 "${ZANGETSU_DISCORD_SDK_DIR}/discord_partner_sdk.lib"
+    discord_sdk_lib_hash)
+  if(NOT discord_sdk_dll_hash STREQUAL ZANGETSU_DISCORD_SDK_DLL_SHA256
+      OR NOT discord_sdk_lib_hash STREQUAL ZANGETSU_DISCORD_SDK_LIB_SHA256)
+    message(FATAL_ERROR "Discord SDK files do not match the pinned checksums")
+  endif()
+  set(ZANGETSU_HAS_DISCORD_SDK ON)
+else()
+  set(ZANGETSU_HAS_DISCORD_SDK OFF)
+  message(STATUS "Discord SDK not staged: Discord status uses the app's own connection")
+endif()
+
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
@@ -93,6 +120,12 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
+
+if(ZANGETSU_HAS_DISCORD_SDK)
+  install(FILES "${ZANGETSU_DISCORD_SDK_DIR}/discord_partner_sdk.dll"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()
 
 if(PLUGIN_BUNDLED_LIBRARIES)
   install(FILES "${PLUGIN_BUNDLED_LIBRARIES}"

@@ -143,6 +143,18 @@ class MediaDetail extends Equatable {
 
   final bool isAdult;
 
+  /// The catalogue knows episodes exist but none are released yet (Stremio
+  /// `behaviorHints.hasScheduledVideos`). The detail screen says "not yet
+  /// aired" instead of "no episodes" — same empty list, honest reason.
+  /// Defaults off; only set by sources that actually report it.
+  final bool hasScheduledVideos;
+
+  /// A live channel or event (CloudStream `LiveStreamLoadResponse`). Android
+  /// plays these in the native player whatever the player setting says. Runtime
+  /// only, like [castMembers]: it comes from the source on every load.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  final bool isLive;
+
   const MediaDetail({
     required this.id,
     required this.title,
@@ -183,6 +195,8 @@ class MediaDetail extends Equatable {
     this.nativeTitle,
     this.synonyms = const [],
     this.isAdult = false,
+    this.hasScheduledVideos = false,
+    this.isLive = false,
   });
 
   factory MediaDetail.fromJson(Map<String, dynamic> json) =>
@@ -229,6 +243,8 @@ class MediaDetail extends Equatable {
     String? nativeTitle,
     List<String>? synonyms,
     bool? isAdult,
+    bool? hasScheduledVideos,
+    bool? isLive,
   }) => MediaDetail(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -269,6 +285,8 @@ class MediaDetail extends Equatable {
     nativeTitle: nativeTitle ?? this.nativeTitle,
     synonyms: synonyms ?? this.synonyms,
     isAdult: isAdult ?? this.isAdult,
+    hasScheduledVideos: hasScheduledVideos ?? this.hasScheduledVideos,
+    isLive: isLive ?? this.isLive,
   );
 
   @override
@@ -312,6 +330,8 @@ class MediaDetail extends Equatable {
     nativeTitle,
     synonyms,
     isAdult,
+    hasScheduledVideos,
+    isLive,
   ];
 }
 

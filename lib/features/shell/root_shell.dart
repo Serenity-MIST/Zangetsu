@@ -19,14 +19,13 @@ import '../settings/streaming_services_screen.dart';
 import '../notify/subscriptions_screen.dart';
 import 'dart:async';
 import 'desktop_shell_workspace.dart';
+import 'desktop_top_bar_avatar.dart';
 import '../../core/theme/theme_controller.dart';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter/foundation.dart';
-
 import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -38,6 +37,7 @@ import '../../core/app_mode.dart';
 import '../../core/di/injector.dart';
 import '../../core/playback/my_list.dart';
 import '../../core/playback/category_store.dart';
+import '../../core/playback/series_groups.dart';
 import '../../core/playback/watch_history.dart';
 import '../../core/profiles/viewer_profile.dart';
 import '../../core/profiles/viewer_profile_avatar.dart';
@@ -52,10 +52,13 @@ import '../../core/zmode/zmode_prefs.dart';
 import '../../l10n/ui_strings.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/nav_prefs.dart';
+import '../../core/ui/adaptive_layout.dart';
 import '../../core/ui/frosted_surface.dart';
 import '../downloads/downloads_screen.dart';
 import '../history/history_screen.dart';
-import '../profiles/profile_unlock.dart';
+import '../player/desktop_floating_player.dart';
+import '../profiles/profile_lock_gate.dart';
+import '../profiles/profile_unlock.dart' show ensureProfileAccess;
 import '../profiles/viewer_profiles_screen.dart';
 import '../profiles/viewer_profile_home_screen.dart';
 import '../auth/auth_cubit.dart';
@@ -69,22 +72,24 @@ import 'mode_bar.dart';
 import '../../core/ui/dock_visibility.dart';
 import 'root_shell_tv.dart';
 
-/// Shared pages for [RootShell] (phone bottom nav) and [RootShellTv] (TV left
-/// rail). TV uses Settings at index 3; phone uses its viewer overview instead.
+/// Main pages for [RootShellTv]'s navigation rail.
 ///
 /// [searchFocusSignal] is bumped each time the Search rail item is
 /// (re)selected on TV so the embedded search screen can auto-focus its
-/// field. [RootShell] always passes null — a tapped Search dock tab just
-/// shows its page, and the Home header icon pushes a fresh one.
+/// field.
 ///
 /// [searchFixedSourceId] pins the Search page to one source catalogue. TV
 /// leaves it null; the phone dock passes [dockSearchFixedSourceId].
 List<Widget> buildShellPages(
   ValueNotifier<int>? searchFocusSignal, {
   bool homeIsActive = true,
+  bool deferHomeStartupPrompts = false,
   String? searchFixedSourceId,
 }) => [
-  HomeScreen(isTabActive: homeIsActive),
+  HomeScreen(
+    isTabActive: homeIsActive,
+    deferStartupPrompts: deferHomeStartupPrompts,
+  ),
   SearchScreen(
     showBack: false,
     focusSignal: searchFocusSignal,
@@ -145,11 +150,16 @@ class _RootShellState extends State<RootShell>
   ///
   /// Starts wherever the user chose to land; [NavPrefs.startTab] falls back to
   /// the leftmost tab, so an untouched install still opens on Home.
-  late DockTab _tab = _navPrefs.startTab;
+  late final _selectedTab = ValueNotifier(_navPrefs.startTab);
+  DockTab get _tab => _selectedTab.value;
+  final _visitedTabs = <DockTab>{};
+  String? _visitedTabsProfileId;
 
   /// Extra Windows destinations do not alter the shared mobile dock schema.
   String? _desktopPage;
 
+  /// Shows the in-frame Windows page [page] (Schedule, Genres, History, ...)
+  /// over the current tab.
   void _selectDesktopPage(String page) {
     if (_desktopPage == page) return;
     _lastBackPress = null;
@@ -187,9 +197,6 @@ class _RootShellState extends State<RootShell>
     }
     _onTabSelected(DockTab.profile);
   }
-
-  // The Windows rail is always the compact icon rail now, so the saved
-  // DesktopPrefs.sidebarExpanded choice is no longer read here.
 
   /// Opens Settings as a full page pushed over the whole shell, so it covers
   /// the left rail and the top bar (the title bar stays: it sits above the
@@ -249,7 +256,8 @@ class _RootShellState extends State<RootShell>
 
   /// True while this shell's route is the one on screen, so app shortcuts
   /// never act behind a pushed page, dialog or the player.
-  bool get _shellOnTop => mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+  bool get _shellOnTop =>
+      mounted && (ModalRoute.of(context)?.isCurrent ?? true);
 
   /// Rail destinations in rail order, for Ctrl+1..N (shell-7): the primary
   /// tabs, then the extra shortcuts (Streaming, Schedule, Genres, Downloads).
@@ -327,6 +335,24 @@ class _RootShellState extends State<RootShell>
   /// within 2s exits the app; the first just shows the "press back again" toast.
   DateTime? _lastBackPress;
   DateTime? _lastProfileTap;
+  bool _deferTabsForPicker = false;
+  late final _homePage = HomeScreen(activeDockTab: _selectedTab);
+  late final _deferredHomePage = HomeScreen(
+    activeDockTab: _selectedTab,
+    deferStartupPrompts: true,
+  );
+  late final _profilePage = ViewerProfileHomeScreen(
+    onProfileSelected: () {
+      setState(() => _deferTabsForPicker = true);
+      _onTabSelected(DockTab.home);
+    },
+    onPickerClosed: () {
+      if (mounted && _deferTabsForPicker) {
+        setState(() => _deferTabsForPicker = false);
+      }
+    },
+  );
+  SearchScreen _searchPage = const SearchScreen(showBack: false);
 
   /// Tab-switch entrance: the visible page swaps immediately and the INCOMING
   /// tab fades + slides up into place (200ms, ease-out). We never fade the old
@@ -386,7 +412,8 @@ class _RootShellState extends State<RootShell>
     if (!sl.isRegistered<MyListStore>() ||
         !sl.isRegistered<WatchHistory>() ||
         !sl.isRegistered<ReadHistory>() ||
-        !sl.isRegistered<CategoryStore>()) {
+        !sl.isRegistered<CategoryStore>() ||
+        !sl.isRegistered<SeriesGroupStore>()) {
       return;
     }
     try {
@@ -401,6 +428,7 @@ class _RootShellState extends State<RootShell>
         sl<WatchHistory>().pullFromCloud(forProfileId: profileId),
         sl<ReadHistory>().pullFromCloud(forProfileId: profileId),
         sl<CategoryStore>().pullFromCloud(),
+        sl<SeriesGroupStore>().pullFromCloud(),
       ]).timeout(const Duration(seconds: 8));
       if (mounted && sl<ViewerProfileStore>().activeId == profileId) {
         sl<HomeCubit>().relayout();
@@ -421,7 +449,7 @@ class _RootShellState extends State<RootShell>
     setState(() {
       _modeBarOpen = false;
       final visible = _visibleTabs();
-      if (!visible.contains(_tab)) _tab = visible.first;
+      if (!visible.contains(_tab)) _selectedTab.value = visible.first;
     });
   }
 
@@ -436,17 +464,14 @@ class _RootShellState extends State<RootShell>
     }
     final visible = _visibleTabs();
     setState(() {
-      if (!visible.contains(_tab)) _tab = visible.first;
+      if (!visible.contains(_tab)) _selectedTab.value = visible.first;
     });
   }
 
   /// The dock as actually rendered. Every tab suits every content mode now
   /// that Schedule lives on Home instead (see `_scheduleCard` there), so this
-  /// is just the user's order.
-  List<DockTab> _visibleTabs() =>
-      (defaultTargetPlatform == TargetPlatform.windows)
-      ? DockTab.values
-      : _navPrefs.tabs;
+  /// is just the user's order. The Windows rail always carries every tab.
+  List<DockTab> _visibleTabs() => _windowsUi ? DockTab.values : _navPrefs.tabs;
 
   @override
   void dispose() {
@@ -459,6 +484,7 @@ class _RootShellState extends State<RootShell>
       );
     }
     _switchCtrl.dispose();
+    _selectedTab.dispose();
     // Only remove the Windows hooks this shell installed.
     // The Settings opener doubles as the "this shell installed the Windows
     // hooks" marker, so the app actions are cleared with it.
@@ -489,10 +515,9 @@ class _RootShellState extends State<RootShell>
   }
 
   void _onTabSelected(DockTab tab) {
-    // Upstream's double-tap-Profile-for-Settings shortcut is phone-only:
-    // Windows opens Settings from the Profile page and Ctrl+, instead.
-    if (tab == DockTab.profile &&
-        defaultTargetPlatform != TargetPlatform.windows) {
+    // The double-tap-Profile-for-Settings shortcut is phone-only: Windows
+    // opens Settings from the Profile page and Ctrl+, instead.
+    if (tab == DockTab.profile && !_windowsUi) {
       final now = DateTime.now();
       final lastTap = _lastProfileTap;
       _lastProfileTap = now;
@@ -509,14 +534,17 @@ class _RootShellState extends State<RootShell>
     } else {
       _lastProfileTap = null;
     }
-    // Re-tapping the current tab: no transition (unless leaving a desktop page).
+    // Re-tapping the current tab: no transition (unless leaving a desktop
+    // page on Windows).
     if (tab == _tab && _desktopPage == null) return;
     DockScrollCollapse.reset();
-    setState(() {
-      _tab = tab;
-      _desktopPage = null;
-    });
-    _repairFocusAfterSwitch();
+    _selectedTab.value = tab;
+    if (_windowsUi) {
+      // The Windows workspace is built in build(), so it needs a rebuild to
+      // show the new tab and drop any in-frame page.
+      setState(() => _desktopPage = null);
+      _repairFocusAfterSwitch();
+    }
     _switchCtrl.forward(from: 0);
     if (tab == DockTab.myList && sl.isRegistered<MyListStore>()) {
       unawaited(sl<MyListStore>().pullFromCloud());
@@ -572,103 +600,83 @@ class _RootShellState extends State<RootShell>
     );
   }
 
-  /// Retains visited dock destinations within the active viewer profile.
-  /// The viewer overview links to settings; TV keeps its separate settings rail.
-  final Map<DockTab, Widget> _mountedPages = {};
-  String? _mountedProfileId;
-
-  /// Theme revision the retained pages were built under (upstream remounts
-  /// tabs when theme colours change, since scaffolds read AppColors once).
-  int? _mountedThemeRevision;
-
-  /// Profile id whose data the tabs show (upstream's data profile scope).
-  String get _pageProfileId => sl.isRegistered<ViewerProfileStore>()
-      ? sl<ViewerProfileStore>().dataProfileId
-      : 'default';
-
-  /// Constructs a destination on its first visit; the shell retains that page
-  /// afterward so tab switches preserve navigation and avoid repeated startup.
-  ///
-  /// Search is an opt-in dock tab that searches what Home is showing (source
-  /// catalogue or metadata) — [dockSearchFixedSourceId].
-  Widget _createPage(DockTab tab) => switch (tab) {
-    DockTab.home => HomeScreen(
-      isTabActive: _tab == DockTab.home && _desktopPage == null,
-    ),
-    DockTab.search => SearchScreen(
-      showBack: false,
-      fixedSourceId: dockSearchFixedSourceId(),
-    ),
-    DockTab.myList => const MyListScreen(),
-    DockTab.profile => const ViewerProfileHomeScreen(),
-    // Both normally get pushed with a back button; as tabs they own the
-    // whole screen, so their own back affordance is suppressed.
-    DockTab.downloads => const DownloadsScreen(showBack: false),
-    DockTab.history => const HistoryScreen(showBack: false),
-    DockTab.sources => const BrowseSourcesScreen(),
-  };
-
   /// One page per visible tab, in the same order the dock draws them, so the
   /// [IndexedStack] index is just the tab's position in that list.
-  List<Widget> _pagesFor(List<DockTab> tabs, String profileId) {
-    final themeRevision = ThemeController.revision.value;
-    // Retain lazy tabs within a profile, but discard their cached state when
-    // changing viewers so one profile never sees another profile's library.
-    // A theme revision also remounts them (merged from upstream).
-    if (_mountedProfileId != profileId ||
-        _mountedThemeRevision != themeRevision) {
-      _mountedPages.clear();
-      if (_mountedProfileId != profileId) _desktopPage = null;
-      _mountedProfileId = profileId;
-      _mountedThemeRevision = themeRevision;
+  ///
+  /// Search is an opt-in dock tab that searches what Home is showing (source
+  /// catalogue or metadata) — [dockSearchFixedSourceId], re-read on every
+  /// rebuild so it follows catalogue picks. TV keeps its Settings rail
+  /// destination.
+  List<Widget> _pagesFor(
+    List<DockTab> tabs,
+    String profileId, {
+    required bool deferInactiveTabs,
+  }) {
+    if (_visitedTabsProfileId != profileId) {
+      _visitedTabsProfileId = profileId;
+      _visitedTabs.clear();
     }
-    _mountedPages.putIfAbsent(_tab, () => _createPage(_tab));
+    _visitedTabs
+      ..retainAll(tabs)
+      ..add(tabs.contains(_tab) ? _tab : tabs.first);
     // Windows: Home is the only page that publishes the catalogue choices
     // for the shell pill's catalogue picker ("AniList ▾"), and it clears them
-    // when it is disposed. Lazy mounting (and the remount after a theme or
-    // profile change) left Home unmounted whenever another tab was current,
-    // so the picker vanished on History, Settings and other pages. Keeping
-    // Home mounted (hidden, tickers muted, isTabActive false) makes the
-    // picker show on every screen that shows the pill. Phones keep lazy Home.
+    // when it is disposed. Keeping Home mounted (hidden, tickers muted) makes
+    // the picker show on every screen that shows the pill. Phones keep lazy
+    // Home.
     if (desktopKeepsHomeMounted(windowsUi: _windowsUi, tabs: tabs)) {
-      _mountedPages.putIfAbsent(
-        DockTab.home,
-        () => _createPage(DockTab.home),
-      );
+      _visitedTabs.add(DockTab.home);
     }
-    if (_mountedPages.containsKey(DockTab.home)) {
-      _mountedPages[DockTab.home] = _createPage(DockTab.home);
-    }
-    // Re-read on every rebuild so the Search tab follows catalogue picks.
-    if (_mountedPages.containsKey(DockTab.search)) {
-      _mountedPages[DockTab.search] = _createPage(DockTab.search);
+
+    if (_visitedTabs.contains(DockTab.search)) {
+      final sourceId = dockSearchFixedSourceId();
+      if (sourceId != _searchPage.fixedSourceId) {
+        _searchPage = SearchScreen(showBack: false, fixedSourceId: sourceId);
+      }
     }
     return [
-      for (final tab in tabs) _tabPage(tab, profileId, themeRevision),
+      for (final t in tabs)
+        KeyedSubtree(
+          // The revision in the key remounts the tabs when theme colours
+          // change: their scaffolds read AppColors once and would otherwise
+          // keep painting the old background.
+          key: ValueKey(
+            '$profileId:${t.name}:${ThemeController.revision.value}',
+          ),
+          child: _desktopTabPage(
+            t,
+            !_visitedTabs.contains(t)
+                ? const SizedBox.shrink()
+                : switch (t) {
+                    DockTab.home =>
+                      deferInactiveTabs ? _deferredHomePage : _homePage,
+                    DockTab.search => _searchPage,
+                    DockTab.myList => const MyListScreen(),
+                    DockTab.profile => _profilePage,
+                    // Both normally get pushed with a back button; as tabs they own the
+                    // whole screen, so their own back affordance is suppressed.
+                    DockTab.downloads => const DownloadsScreen(showBack: false),
+                    DockTab.history => const HistoryScreen(showBack: false),
+                    DockTab.sources => const BrowseSourcesScreen(),
+                  },
+          ),
+        ),
     ];
   }
 
-  /// One retained dock page for [_pagesFor]: tickers run only on the
-  /// current tab. On Windows the page is also wrapped in
-  /// [TooltipVisibility] so a tooltip label that was fading out when the tab
-  /// changed is removed at once instead of freezing on screen (its fade
-  /// animation stops when the page's tickers are muted). Phones keep the
-  /// plain [TickerMode] tree.
-  Widget _tabPage(DockTab tab, String profileId, int themeRevision) {
-    final key = ValueKey('$profileId:${tab.name}:$themeRevision');
-    final page = _mountedPages[tab] ?? const SizedBox.shrink();
-    if (!_windowsUi) {
-      return TickerMode(key: key, enabled: tab == _tab, child: page);
-    }
+  /// Windows only: tickers run only on the current tab, and the page is
+  /// wrapped in [TooltipVisibility] so a tooltip label that was fading out
+  /// when the tab changed is removed at once instead of freezing on screen
+  /// (its fade animation stops when the page's tickers are muted). Phones get
+  /// [page] back untouched.
+  Widget _desktopTabPage(DockTab tab, Widget page) {
+    if (!_windowsUi) return page;
     return TooltipVisibility(
-      key: key,
       visible: tab == _tab,
       child: TickerMode(enabled: tab == _tab, child: page),
     );
   }
 
-  /// Desktop rail retains lazy profile-local pages; search uses the real
-  /// search route so its provider filters and query behavior remain intact.
   /// Extra Windows rail destinations below the primary tabs, in rail order.
   List<({String id, String label, String icon, VoidCallback onTap})>
   _desktopShortcuts() => [
@@ -699,11 +707,16 @@ class _RootShellState extends State<RootShell>
     ),
   ];
 
+  /// The Windows window body: the icon rail, the top bar and the frame that
+  /// shows either an in-frame page or the retained dock tabs.
   Widget _buildDesktopWorkspace() {
     final tabs = _visibleTabs();
     final profile = sl.isRegistered<ViewerProfileStore>()
         ? sl<ViewerProfileStore>().activeProfile
         : null;
+    final profileId = sl.isRegistered<ViewerProfileStore>()
+        ? sl<ViewerProfileStore>().dataProfileId
+        : 'default';
     return DesktopShellWorkspace(
       active: _tab,
       activeShortcut: _desktopPage,
@@ -718,27 +731,9 @@ class _RootShellState extends State<RootShell>
       shortcuts: _desktopShortcuts(),
       // shell-9: results open in the frame instead of a full-window page.
       onSearch: _openDesktopSearch,
-      profile: profile == null
-          ? SvgPicture.asset(
-              'assets/icons/lucide/user-round.svg',
-              width: 24,
-              height: 24,
-              colorFilter: const ColorFilter.mode(
-                Colors.white,
-                BlendMode.srcIn,
-              ),
-            )
-          : ClipOval(
-              child: ColoredBox(
-                color: AppColors.surface2,
-                child: ProfileAvatarFace(
-                  profile: profile,
-                  photoUrl: profile.photoUrl,
-                  iconSize: 22,
-                  photoDiameter: 36,
-                ),
-              ),
-            ),
+      // The top-right avatar picks its picture the same way the Profile
+      // page does and redraws itself when the profile or account changes.
+      profile: const DesktopTopBarAvatar(),
       child: DesktopSidebarPages(
         key: ValueKey('desktop-pages:${profile?.id ?? 'default'}'),
         selected: _desktopPage,
@@ -759,13 +754,22 @@ class _RootShellState extends State<RootShell>
           // the tab underneath.
           'history': (_) => const HistoryScreen(showBack: false),
         },
-        // Rebuilds on theme revisions like the phone body, so retained
+        // Rebuilds on tab and theme changes like the phone body, so retained
         // desktop tabs pick up new colours too.
-        fallback: ValueListenableBuilder<int>(
-          valueListenable: ThemeController.revision,
-          builder: (context, _, _) => IndexedStack(
-            index: tabs.indexOf(_tab).clamp(0, tabs.length - 1),
-            children: _pagesFor(tabs, _pageProfileId),
+        fallback: ListenableBuilder(
+          listenable: Listenable.merge([
+            _selectedTab,
+            ThemeController.revision,
+          ]),
+          builder: (context, _) => IndexedStack(
+            index: math.max(0, tabs.indexOf(_tab)),
+            children: _pagesFor(
+              tabs,
+              profileId,
+              deferInactiveTabs:
+                  _deferTabsForPicker ||
+                  ProfileShellScope.shouldDeferTabs(context),
+            ),
           ),
         ),
       ),
@@ -785,8 +789,7 @@ class _RootShellState extends State<RootShell>
     // only built when visited, so launch checks (update dialog, daily
     // extension auto-update) start here once the shell is unlocked and shown.
     // AppLaunchChecks runs once per process, so Home mounting later is a no-op.
-    if (defaultTargetPlatform == TargetPlatform.windows &&
-        !AppLaunchChecks.started) {
+    if (_windowsUi && !AppLaunchChecks.started) {
       AppLaunchChecks.runOnce(this);
     }
     return PopScope(
@@ -802,7 +805,7 @@ class _RootShellState extends State<RootShell>
           // Always rebuild: the dock's items are computed in build(), so the
           // mode change has to reach it. No tab has to be bounced off any
           // more — the dock is the same in every mode now that Schedule is
-          // not in it.
+          // not in it. Windows drops the Streaming page in reading modes.
           setState(() {
             if (mode.isReading && _desktopPage == 'streaming') {
               _desktopPage = null;
@@ -814,68 +817,68 @@ class _RootShellState extends State<RootShell>
           // Content runs under the floating dock (screens keep their own bottom
           // padding so the last row scrolls clear of it).
           extendBody: true,
-          // Windows uses its sidebar workspace; phones keep upstream's dock
-          // body and navigation (dock or liquid glass).
-          body: (defaultTargetPlatform == TargetPlatform.windows)
+          // Windows uses its sidebar workspace; phones keep the dock body.
+          body: _windowsUi
               ? _buildDesktopWorkspace()
-              : deferContent
-              ? const SizedBox.expand()
-              : Row(
-                  children: [
-                    Expanded(
-                      key: const ValueKey('shell-content'),
-                      child: NotificationListener<ScrollNotification>(
-                        // One place, so no screen has to know the dock exists. Returns
-                        // false throughout — it reads the scroll, never eats it.
-                        onNotification: (notification) =>
-                            DockScrollCollapse.onNotification(
-                              notification,
-                              enabled: !_keepDockExpanded,
-                            ),
-                        child: Builder(
-                          builder: (context) {
-                            final visible = _visibleTabs();
-                            final active = visible.indexOf(_tab);
-                            return AnimatedBuilder(
-                              animation: _switch,
-                              builder: (context, child) {
-                                final v = _switch.value;
-                                // Incoming tab fades in from 0.4 and slides up 20px. Never blanks.
-                                return Opacity(
-                                  opacity: 0.4 + 0.6 * v,
-                                  child: Transform.translate(
-                                    offset: Offset(0, (1 - v) * 20),
-                                    child: child,
-                                  ),
-                                );
-                              },
-                              // RepaintBoundary → the page is a single cached layer the transition
-                              // just composites (opacity + translate), so no repaint per frame.
-                              child: RepaintBoundary(
-                                child: ValueListenableBuilder<int>(
-                                  valueListenable: ThemeController.revision,
-                                  builder: (context, _, _) => IndexedStack(
-                                    // indexOf can be -1 for one frame if the mode flipped before
-                                    // the listener ran; clamp rather than throw.
-                                    index: active < 0 ? 0 : active,
-                                    children: _pagesFor(
-                                      visible,
-                                      _pageProfileId,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+              : NotificationListener<ScrollNotification>(
+                  // One place, so no screen has to know the dock exists. Returns
+                  // false throughout — it reads the scroll, never eats it.
+                  onNotification: (notification) =>
+                      DockScrollCollapse.onNotification(
+                        notification,
+                        enabled: !_keepDockExpanded,
                       ),
-                    ),
-                  ],
+                  child: Builder(
+                    builder: (context) {
+                      final deferInactiveTabs =
+                          _deferTabsForPicker ||
+                          ProfileShellScope.shouldDeferTabs(context);
+                      final visible = _visibleTabs();
+                      return AnimatedBuilder(
+                        animation: _switch,
+                        builder: (context, child) {
+                          final v = _switch.value;
+                          // Incoming tab fades in from 0.4 and slides up 20px. Never blanks.
+                          return Opacity(
+                            opacity: 0.4 + 0.6 * v,
+                            child: Transform.translate(
+                              offset: Offset(0, (1 - v) * 20),
+                              child: child,
+                            ),
+                          );
+                        },
+                        // RepaintBoundary → the page is a single cached layer the transition
+                        // just composites (opacity + translate), so no repaint per frame.
+                        child: RepaintBoundary(
+                          child: ListenableBuilder(
+                            listenable: Listenable.merge([
+                              _selectedTab,
+                              ThemeController.revision,
+                            ]),
+                            builder: (context, _) => IndexedStack(
+                              // indexOf can be -1 for one frame if the mode flipped before
+                              // the listener ran; clamp rather than throw.
+                              index: math.max(0, visible.indexOf(_tab)),
+                              children: _pagesFor(
+                                visible,
+                                sl.isRegistered<ViewerProfileStore>()
+                                    ? sl<ViewerProfileStore>().dataProfileId
+                                    : 'default',
+                                deferInactiveTabs: deferInactiveTabs,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ),
-          bottomNavigationBar: (defaultTargetPlatform == TargetPlatform.windows)
+          // Windows navigates with its rail, so it has no bottom dock.
+          bottomNavigationBar: _windowsUi
               ? null
               : ListenableBuilder(
                   listenable: Listenable.merge([
+                    _selectedTab,
                     dockHiddenBySection,
                     HomeCataloguePrefs.revision,
                   ]),
@@ -926,8 +929,8 @@ class _RootShellState extends State<RootShell>
                           // Scaffold's bottomNavigationBar, and the shell sets
                           // extendBody. So every distinct value here relays out the
                           // Scaffold and rebuilds the body — and the body is an
-                          // IndexedStack, which builds EVERY tab, not just the one
-                          // on screen. Easing it smoothly meant ~14 rebuilds of
+                          // IndexedStack, which lays out all mounted tabs. Easing
+                          // it smoothly meant ~14 rebuilds of
                           // Home, My List and Sources for a dock animation, which
                           // measured 13-36ms of build per frame while raster sat
                           // at 3-5ms. It is why opening a Settings section stuttered
@@ -965,8 +968,7 @@ class _RootShellState extends State<RootShell>
                               ignoring: hide,
                               // Scoped to the dock subtree on purpose. The dock's
                               // HEIGHT never changes below, so the Scaffold keeps its
-                              // bottom inset and the body — an IndexedStack that
-                              // builds every tab — is never rebuilt by this.
+                              // bottom inset and the body is never rebuilt by this.
                               child: ValueListenableBuilder<bool>(
                                 valueListenable: dockCollapsedByScroll,
                                 builder: (context, collapsed, child) {
@@ -1069,25 +1071,23 @@ class _LiquidNavDock extends StatelessWidget {
           ? sl<ViewerProfileStore>().activeProfile
           : null;
       if (profile != null) {
-        // Hero landing spot for the profile-picker avatar flight — the old
-        // dock has the same tag, so the flight works on both navbars. Only
-        // one of icon/activeIcon is ever mounted, so the tag stays unique.
-        return Hero(
-          tag: viewerProfileHeroTag(profile.id),
-          child: ClipOval(
-            child: ProfileAvatarFace(
+        final avatar = ClipOval(
+          child: ProfileAvatarFace(
+            profile: profile,
+            photoUrl: profilePhotoForFace(
               profile: profile,
-              photoUrl: profilePhotoForFace(
-                profile: profile,
-                accountPhotoUrl: sl.isRegistered<AuthCubit>()
-                    ? sl<AuthCubit>().state.avatarUrl
-                    : null,
-              ),
-              iconSize: 18,
-              photoDiameter: 26,
+              accountPhotoUrl: sl.isRegistered<AuthCubit>()
+                  ? sl<AuthCubit>().state.avatarUrl
+                  : null,
             ),
+            iconSize: 18,
+            photoDiameter: 26,
           ),
         );
+        // The glass indicator renders a second, selected copy of nearby tabs.
+        return selected
+            ? avatar
+            : Hero(tag: viewerProfileHeroTag(profile.id), child: avatar);
       }
       return Icon(Icons.person_outline_rounded, color: color);
     }
@@ -1139,14 +1139,19 @@ class _LiquidNavDock extends StatelessWidget {
           semanticLabel: tab.localizedLabel(context),
         ),
     ];
+    // 12 on a phone, as before; on a tablet the dock keeps a phone-like width
+    // and sits centred instead of stretching across the screen.
+    final side = isTabletLayout(context)
+        ? math.max(12.0, (MediaQuery.sizeOf(context).width - 520) / 2)
+        : 12.0;
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: 96 + bottomInset),
       child: Align(
         alignment: Alignment.bottomCenter,
         child: Padding(
           padding: EdgeInsets.only(
-            left: 12,
-            right: 12,
+            left: side,
+            right: side,
             bottom: bottomInset + 12,
           ),
           child: Row(
@@ -1392,6 +1397,9 @@ class _FloatingDock extends StatelessWidget {
   /// can actually hit.
   static const double _tapMin = 48;
 
+  /// Widest the open dock gets on a tablet.
+  static const double _tabletDockMax = 520;
+
   /// iOS-ish: almost all of the travel happens early, then it eases into place
   /// instead of stopping. Slower than a Material fling on purpose — this is a
   /// shape settling, not a thing arriving.
@@ -1406,8 +1414,7 @@ class _FloatingDock extends StatelessWidget {
 
     // The SLOT stays the size of the open dock, always. The pill shrinks
     // inside it and hangs from the bottom, so the Scaffold's bottom inset
-    // never moves — and the body, an IndexedStack that builds every tab, is
-    // never relaid out while you scroll.
+    // never moves and the body is never relaid out while you scroll.
     //
     // Taken through the text scaler, not from a constant: at a larger system
     // font the label is taller, and a slot that assumed 10px would clip the
@@ -1465,19 +1472,23 @@ class _FloatingDock extends StatelessWidget {
         12; // the pill's own horizontal padding
     // Never past the open inset — on a screen too narrow to shrink into, the
     // dock simply stays where it is rather than growing.
-    final shutSide = math.max(16.0, (width - shutWidth) / 2);
-    final side = defaultTargetPlatform == TargetPlatform.windows
+    // On a tablet the open dock keeps a phone-sized width, centred, instead of
+    // stretching across the screen. 16 on a phone, exactly as before.
+    final openSide = isTabletLayout(context)
+        ? math.max(16.0, (width - _tabletDockMax) / 2)
+        : 16.0;
+    final shutSide = math.max(openSide, (width - shutWidth) / 2);
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    final side = windows
         ? math.max(
             16.0,
             (width - math.min(420.0, tabs.length * 60.0 + 60.0)) / 2,
           )
-        : 16 + (shutSide - 16) * t;
+        : openSide + (shutSide - openSide) * t;
     final labels = 1 - t;
     final fab = _fabOpen - (_fabOpen - _fabShut) * t;
     // 9 open, 4 closed — the room the taller tap box needs, given back.
-    final pillPad = defaultTargetPlatform == TargetPlatform.windows
-        ? 4.0
-        : 9 - 5 * t;
+    final pillPad = windows ? 4.0 : 9 - 5 * t;
     return Padding(
       padding: EdgeInsets.fromLTRB(side, 0, side, bottomInset + 12),
       child: FakeFrost(
@@ -1515,7 +1526,6 @@ class _FloatingDock extends StatelessWidget {
   DockTab.downloads => (Icons.download_outlined, Icons.download_rounded),
   DockTab.history => (Icons.history_outlined, Icons.history_rounded),
   DockTab.sources => (Icons.extension_outlined, Icons.extension_rounded),
-  DockTab.search => (Icons.search_rounded, Icons.search_rounded),
   _ => null,
 };
 
@@ -1685,13 +1695,24 @@ Future<void> _switchProfile(
   try {
     if (!context.mounted) return;
     final owner = profiles.ownerKey;
-    if (!await ensureProfileAccess(context, profile)) return;
+    // Windows also accepts (and moves) a PIN set by an older PC-only build.
+    final unlocked = defaultTargetPlatform == TargetPlatform.windows
+        ? await ensureProfileAccess(context, profile)
+        : await ensureProfileUnlocked(context, profile);
+    if (!unlocked) return;
     if (!context.mounted || profiles.ownerKey != owner) return;
     if (!profiles.profiles.any((p) => p.id == profile.id)) return;
     final locks = sl.isRegistered<ProfileLockStore>()
         ? sl<ProfileLockStore>()
         : null;
-    if (profiles.activeId != profile.id) locks?.approveSwitch(profile.id);
+    if (profiles.activeId != profile.id) {
+      // Windows: history is per profile, so a video in the floating mini
+      // player is saved to the profile that watched it and stopped first.
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        await closeFloatingPlayerBeforeProfileSwitch();
+      }
+      locks?.approveSwitch(profile.id);
+    }
     try {
       await profiles.switchTo(profile.id);
     } finally {

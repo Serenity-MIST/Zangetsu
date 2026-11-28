@@ -1,3 +1,4 @@
+import '../desktop/desktop_cf_flag_recovery.dart';
 import '../desktop/desktop_cloudflare.dart';
 import '../desktop/desktop_flaresolverr.dart';
 import 'dart:async';
@@ -565,6 +566,19 @@ class _JsHost {
         _cfCookie.remove(host);
         _cfStore.forget(host);
         CfSolveNeeded.needsSolve(host, url, sourceId: srcId);
+      } else if (Platform.isWindows &&
+          desktopShouldClearCfFlag(
+            hostFlagged: CfSolveNeeded.hostFlagged(host),
+            usesJsSolver: CfSolveNeeded.usesJsSolver(host),
+            challenged: false,
+            status: resp.statusCode ?? 0,
+            url: url,
+            challengeUrl: CfSolveNeeded.urlForHost(host),
+          )) {
+        // Windows: the page this flagged host challenged just answered
+        // normally, so it works again; lift its Verify flag so the banner
+        // stops asking.
+        CfSolveNeeded.clear(host);
       }
       // OWNER-DISABLED 2026-10-03 (see above): no blocked-lane retry, no
       // challenge solve + replay, no needs-solve recording. The raw response
@@ -1020,34 +1034,87 @@ class JsProvider implements BaseProvider, ReadingProvider {
       ], timeout: const Duration(seconds: 30));
       final decoded = await _decodeBig(raw);
       if (decoded is! List) return null;
-      final out = <HomeSection>[];
-      for (final s in decoded) {
-        if (s is! Map) continue;
-        final m = Map<String, dynamic>.from(s);
-        final title = (m['title'] ?? '').toString().trim();
-        if (title.isEmpty) continue;
-        final rawItems = m['items'];
-        final items = <MediaItem>[];
-        if (rawItems is List) {
-          for (final e in rawItems) {
-            if (e is Map) {
-              items.add(
-                MediaItem.fromJson({
-                  ...Map<String, dynamic>.from(e),
-                  'sourceId': sourceId,
-                }),
-              );
-            }
-          }
-        }
-        out.add(HomeSection(title: title, items: items));
-      }
-      return out;
+      return homeSectionsFromJson(decoded, sourceId);
     } catch (e) {
       final msg = e is JsRuntimeException ? e.message : e.toString();
       // The bootstrap signals an absent function with this exact phrase.
       if (msg.contains('missing method: getHome')) return null;
       rethrow;
+    }
+  }
+
+  /// Pure parse of a JS `getHome()` payload. A row with an `id` opts into
+  /// server-side paging via `getHomePage`; rows without one (every existing
+  /// provider) get the client-side lazy fallback in See All.
+  static List<HomeSection> homeSectionsFromJson(
+    List<dynamic> decoded,
+    String sourceId,
+  ) {
+    final out = <HomeSection>[];
+    for (final s in decoded) {
+      if (s is! Map) continue;
+      final m = Map<String, dynamic>.from(s);
+      final title = (m['title'] ?? '').toString().trim();
+      if (title.isEmpty) continue;
+      final rowId = (m['id'] ?? '').toString().trim();
+      final rawItems = m['items'];
+      final items = <MediaItem>[];
+      if (rawItems is List) {
+        for (final e in rawItems) {
+          if (e is Map) {
+            items.add(
+              MediaItem.fromJson({
+                ...Map<String, dynamic>.from(e),
+                'sourceId': sourceId,
+              }),
+            );
+          }
+        }
+      }
+      out.add(
+        HomeSection(
+          title: title,
+          items: items,
+          lazyFallback: rowId.isEmpty,
+          more: rowId.isEmpty
+              ? null
+              : BrowseMore(
+                  sourceId: sourceId,
+                  kind: 'js_home',
+                  categoryId: rowId,
+                ),
+        ),
+      );
+    }
+    return out;
+  }
+
+  Future<List<MediaItem>> getHomePage(
+    String rowId,
+    int page, {
+    String category = 'sub',
+  }) async {
+    try {
+      final raw = await _call('getHomePage', [
+        rowId,
+        page,
+        {'category': category},
+      ], timeout: const Duration(seconds: 20));
+      final decoded = await _decodeBig(raw);
+      final list = decoded is Map ? decoded['items'] : decoded;
+      if (list is! List) return const [];
+      final items = [
+        for (final e in list)
+          if (e is Map)
+            MediaItem.fromJson({
+              ...Map<String, dynamic>.from(e),
+              'sourceId': sourceId,
+            }),
+      ];
+      return items;
+    } catch (_) {
+      // Missing method, bad payload, provider error → no more items.
+      return const [];
     }
   }
 

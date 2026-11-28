@@ -24,6 +24,9 @@ Future<String?> showDesktopTextPrompt(
   TextInputType? keyboardType,
   TextCapitalization textCapitalization = TextCapitalization.none,
   List<TextInputFormatter>? inputFormatters,
+  bool allowEmpty = false,
+  bool selectInitialValue = false,
+  String? note,
 }) => showDialog<String>(
   context: context,
   // Stay in the nearest navigator so a fullscreen player stays fullscreen.
@@ -38,6 +41,9 @@ Future<String?> showDesktopTextPrompt(
     keyboardType: keyboardType,
     textCapitalization: textCapitalization,
     inputFormatters: inputFormatters,
+    allowEmpty: allowEmpty,
+    selectInitialValue: selectInitialValue,
+    note: note,
   ),
 );
 
@@ -56,6 +62,9 @@ class DesktopTextPromptDialog extends StatefulWidget {
     this.keyboardType,
     this.textCapitalization = TextCapitalization.none,
     this.inputFormatters,
+    this.allowEmpty = false,
+    this.selectInitialValue = false,
+    this.note,
   });
 
   final String title;
@@ -64,6 +73,17 @@ class DesktopTextPromptDialog extends StatefulWidget {
   final TextCapitalization textCapitalization;
   final List<TextInputFormatter>? inputFormatters;
 
+  /// Whether an empty field may be confirmed (it returns an empty text).
+  final bool allowEmpty;
+
+  /// Whether the dialog opens with [initialValue] selected, so typing
+  /// replaces it.
+  final bool selectInitialValue;
+
+  /// A hint under the field, on as many lines as it needs (the subtitle has
+  /// one).
+  final String? note;
+
   @override
   State<DesktopTextPromptDialog> createState() =>
       _DesktopTextPromptDialogState();
@@ -71,9 +91,19 @@ class DesktopTextPromptDialog extends StatefulWidget {
 
 class _DesktopTextPromptDialogState extends State<DesktopTextPromptDialog> {
   // Owned here (not by the caller) so it outlives the close animation.
-  late final TextEditingController _text = TextEditingController(
-    text: widget.initialValue ?? '',
+  late final TextEditingController _text = TextEditingController.fromValue(
+    _initialValue(),
   );
+
+  TextEditingValue _initialValue() {
+    final text = widget.initialValue ?? '';
+    final value = TextEditingValue(text: text);
+    return widget.selectInitialValue
+        ? value.copyWith(
+            selection: TextSelection(baseOffset: 0, extentOffset: text.length),
+          )
+        : value;
+  }
 
   @override
   void dispose() {
@@ -81,10 +111,10 @@ class _DesktopTextPromptDialogState extends State<DesktopTextPromptDialog> {
     super.dispose();
   }
 
-  /// Returns the trimmed text; an empty field does nothing.
+  /// Returns the trimmed text; an empty field does nothing unless allowed.
   void _submit() {
     final value = _text.text.trim();
-    if (value.isEmpty) return;
+    if (value.isEmpty && !widget.allowEmpty) return;
     Navigator.of(context).pop(value);
   }
 
@@ -137,6 +167,17 @@ class _DesktopTextPromptDialogState extends State<DesktopTextPromptDialog> {
                   onSubmitted: (_) => _submit(),
                 ),
               ),
+              if (widget.note case final note?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Text(
+                    note,
+                    key: const ValueKey('desktop-text-prompt-note'),
+                    style: AppText.caption.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 16, 14),
                 child: Row(
@@ -149,12 +190,15 @@ class _DesktopTextPromptDialogState extends State<DesktopTextPromptDialog> {
                     ),
                     const SizedBox(width: 8),
                     // Disabled until something is typed, so it never
-                    // returns an empty answer.
+                    // returns an empty answer (unless that is allowed).
                     ValueListenableBuilder<TextEditingValue>(
                       valueListenable: _text,
                       builder: (context, value, _) => FilledButton(
                         key: const ValueKey('desktop-text-prompt-confirm'),
-                        onPressed: value.text.trim().isEmpty ? null : _submit,
+                        onPressed:
+                            value.text.trim().isEmpty && !widget.allowEmpty
+                            ? null
+                            : _submit,
                         child: Text(widget.confirmLabel ?? l10n.ok),
                       ),
                     ),

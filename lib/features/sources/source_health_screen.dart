@@ -205,9 +205,7 @@ class _SourceHealthScreenState extends State<SourceHealthScreen> {
       }
     }
 
-    await Future.wait([
-      for (var i = 0; i < pool; i++) worker(),
-    ]);
+    await Future.wait([for (var i = 0; i < pool; i++) worker()]);
 
     if (mounted && gen == _runGen) setState(() => _testing = false);
   }

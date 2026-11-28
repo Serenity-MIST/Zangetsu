@@ -49,5 +49,19 @@ target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "runtimeobject.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
+# Discord status through Discord's SDK, when its files are in place (see the
+# parent CMakeLists.txt). Delay-loaded, so the app still starts when the DLL is
+# missing or cannot be loaded on that PC.
+if(ZANGETSU_HAS_DISCORD_SDK)
+  target_sources(${BINARY_NAME} PRIVATE "discord_presence.cpp")
+  target_compile_definitions(${BINARY_NAME} PRIVATE "ZANGETSU_DISCORD_SDK")
+  target_include_directories(${BINARY_NAME} PRIVATE "${ZANGETSU_DISCORD_SDK_DIR}")
+  target_link_libraries(${BINARY_NAME} PRIVATE
+    "${ZANGETSU_DISCORD_SDK_DIR}/discord_partner_sdk.lib"
+    "delayimp.lib")
+  target_link_options(${BINARY_NAME} PRIVATE
+    "/DELAYLOAD:discord_partner_sdk.dll")
+endif()
+
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)

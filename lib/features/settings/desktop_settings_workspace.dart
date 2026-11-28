@@ -412,8 +412,70 @@ class _WorkspaceDestinationState extends State<_WorkspaceDestination> {
   }
 }
 
-/// A desktop settings action inside a shared graphite panel. The full row is
-/// clickable, and trailing values remain supplied by their actual state owner.
+/// Keeps page content that is not a settings panel (a page's big title, a
+/// search box, the profile card) in the same column as the panels: left
+/// aligned, 22px in from the page edge, no wider than
+/// [kDesktopSettingsContentMaxWidth]. Panels place themselves the same way.
+class DesktopSettingsColumn extends StatelessWidget {
+  const DesktopSettingsColumn({super.key, required this.child});
+
+  final Widget child;
+
+  /// The panels' own side margin (GraphiteSettingsPanel.margin).
+  static const double _margin = 22;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: AlignmentDirectional.topStart,
+    // Inside a scrolling column the height must follow the child.
+    heightFactor: 1,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(
+        maxWidth: kDesktopSettingsContentMaxWidth + 2 * _margin,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: _margin),
+        child: SizedBox(width: double.infinity, child: child),
+      ),
+    ),
+  );
+}
+
+/// A row's current value and chevron at the right edge of the row, in the
+/// style the Reader page uses. A value too long for its share of the row
+/// wraps and, past three lines, ends in an ellipsis, so it never overflows.
+class DesktopSettingsValue extends StatelessWidget {
+  const DesktopSettingsValue(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Flexible(
+        child: Text(
+          text,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.end,
+          style: AppText.caption.copyWith(color: AppColors.textSecondary),
+        ),
+      ),
+      const SizedBox(width: 6),
+      const Icon(
+        Icons.chevron_right_rounded,
+        color: AppColors.textTertiary,
+        size: 20,
+      ),
+    ],
+  );
+}
+
+/// A row of a settings section page or of the search results. It is the same
+/// row the pages below use, so icons, titles, values and switches stand in the
+/// same columns everywhere; trailing values remain supplied by their actual
+/// state owner.
 class DesktopSettingsAction extends StatelessWidget {
   const DesktopSettingsAction({
     super.key,
@@ -431,47 +493,11 @@ class DesktopSettingsAction extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Colors.transparent,
-    child: InkWell(
-      onTap: onTap,
-      hoverColor: Colors.white.withValues(alpha: 0.035),
-      focusColor: AppColors.accent.withValues(alpha: 0.09),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
-        child: Row(
-          children: [
-            ExcludeSemantics(
-              child: Icon(icon, color: AppColors.textSecondary, size: 23),
-            ),
-            const SizedBox(width: 20),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: AppText.body.copyWith(color: AppColors.textPrimary),
-                  ),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: 5),
-                    Text(
-                      subtitle!,
-                      style: AppText.caption.copyWith(
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (trailing != null) ...[
-              const SizedBox(width: 16),
-              Flexible(child: trailing!),
-            ],
-          ],
-        ),
-      ),
-    ),
+  Widget build(BuildContext context) => GraphiteSettingsControl(
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    trailing: trailing,
+    onTap: onTap,
   );
 }

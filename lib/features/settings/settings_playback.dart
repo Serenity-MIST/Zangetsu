@@ -542,55 +542,17 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     if (mounted) setState(() {});
   }
 
+  // Phone only: Windows has no orientation row, the player always opens on
+  // the watch page there (see initialPresentation in player_screen.dart).
   Future<void> _pickOrientation() async {
-    final picked = _windowsUi
-        ? await _pickPlayerOpensIn()
-        : await _pick<String>(
-            title: context.l10n.orientationLock,
-            options: _orientationOptions,
-            current: _prefs.playerOrientation,
-          );
+    final picked = await _pick<String>(
+      title: context.l10n.orientationLock,
+      options: _orientationOptions,
+      current: _prefs.playerOrientation,
+    );
     if (picked == null) return;
     await _prefs.setPlayerOrientation(picked);
     if (mounted) setState(() {});
-  }
-
-  /// Windows title for the orientation row: a PC never rotates, the stored
-  /// value only picks the layout the player opens in.
-  String get _playerOpensInTitle => context.l10n.playerOpensIn;
-
-  /// Windows: same stored values as the phone orientation lock. 'portrait'
-  /// opens the theater watch page, 'landscape' the full window (see
-  /// initialPresentation in player_screen.dart). A legacy 'system' save is
-  /// still offered while it is the current value, so it is never lost silently.
-  Future<String?> _pickPlayerOpensIn() {
-    final current = _prefs.playerOrientation;
-    final options = <(String, String)>[
-      ...kWindowsPlayerOpensInOptions,
-      if (current == 'system') ('system', windowsPlayerOpensInLabel('system')),
-    ];
-    if (!DesktopSettingsScope.contains(context)) {
-      return _pick<String>(
-        title: _playerOpensInTitle,
-        options: options,
-        current: current,
-      );
-    }
-    return showGraphiteSettingsChoice<String>(
-      context,
-      title: _playerOpensInTitle,
-      options: options,
-      current: current,
-      optionDescriptions: const {
-        'portrait':
-            'Theater page with the episode list beside the video. '
-            'Double-click the video for the full window.',
-        'landscape':
-            'The video fills the app window. Esc or the mouse Back '
-            'button drops to the watch page.',
-        'system': 'Watch page in a tall window, full window in a wide one.',
-      },
-    );
   }
 
   Future<void> _pickCloseConfirmation() async {
@@ -684,9 +646,10 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     // extras they read, so external subtitles and the resume position may be
     // dropped. Flagged rather than hidden: it's a real caveat, not a blocker.
     final androidPlayerLabel = context.l10n.androidPlayer;
+    // Android first (the default), mpv second, then external apps.
     final options = <(String, String)>[
-      ('', context.l10n.builtInPlayer),
       (PlaybackPrefs.androidPlayerId, androidPlayerLabel),
+      ('', context.l10n.mpvPlayer),
       for (final p in players)
         (
           p.package,
@@ -869,7 +832,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
         max: PlaybackPrefs.megaSkipMax.toDouble(),
         divisions: PlaybackPrefs.megaSkipMax - PlaybackPrefs.megaSkipMin,
         format: (v) => '${v.round()}',
-        unit: (v) => v.round() == 1 ? 'second' : 'seconds',
+        unit: (v) => context.l10n.desktopSecondsUnit(v.round()),
         // 85 s is PlaybackPrefs.megaSkipSeconds' stored default.
         defaultValue: 85,
         onChangeEnd: (v) async {
@@ -878,7 +841,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
         },
       );
     }
-    return StatefulBuilder(
+    final slider = StatefulBuilder(
       builder: (context, setLocal) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: Column(
@@ -947,6 +910,11 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
         ),
       ),
     );
+    return SettingsSearchTarget.reveal(
+      context,
+      context.l10n.megaSkipDuration,
+      (_) => slider,
+    );
   }
 
   @override
@@ -954,7 +922,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     return Scaffold(
       backgroundColor: settingsPageBackground(context),
       appBar: settingsAppBar(context.l10n.playback),
-      body: ListView(
+      body: SettingsSearchList(
         // TV focus chrome paints outside the row, so it must not be clipped.
         // Phone has no focus ring — keep the normal clip so rows don't bleed
         // past the list edge while scrolling.
@@ -1005,7 +973,9 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                   subtitle: _labelFor(
                     _decoderOptions(context.l10n),
                     _prefs.videoDecoder,
-                    _decoderOptions(context.l10n).first.$2,
+                    _windowsUi
+                        ? kWindowsDecoderOptions.first.$2
+                        : context.l10n.decoderHardwareRecommended,
                   ),
                   onTap: _pickDecoder,
                 ),
@@ -1082,7 +1052,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                           PlaybackPrefs.androidPlayerId
                       ? context.l10n.androidPlayer
                       : _prefs.externalPlayerPackage.isEmpty
-                      ? context.l10n.builtIn
+                      ? context.l10n.mpvPlayer
                       : (_prefs.externalPlayerLabel.isNotEmpty
                             ? _prefs.externalPlayerLabel
                             : context.l10n.externalApp),
@@ -1196,16 +1166,19 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                       },
                 onTap: _pickCloseConfirmation,
               ),
-              SettingsTile(
-                icon: Icons.download_done_rounded,
-                title: context.l10n.playDownloadedCopyIfFails,
-                subtitle: switch (_prefs.localDownloadFallback) {
-                  'ask' => context.l10n.askFirst,
-                  'off' => context.l10n.off,
-                  _ => context.l10n.switchAutomatically,
-                },
-                onTap: _pickLocalDownloadFallback,
-              ),
+              // Windows only: play a finished download when every online
+              // source fails.
+              if (_windowsUi)
+                SettingsTile(
+                  icon: Icons.download_done_rounded,
+                  title: context.l10n.playDownloadedCopyIfFails,
+                  subtitle: switch (_prefs.localDownloadFallback) {
+                    'ask' => context.l10n.askFirst,
+                    'off' => context.l10n.off,
+                    _ => context.l10n.switchAutomatically,
+                  },
+                  onTap: _pickLocalDownloadFallback,
+                ),
               _toggleRow(
                 icon: Icons.skip_next_outlined,
                 title: context.l10n.autoplayNextEpisode,
@@ -1252,6 +1225,17 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 value: _prefs.skipIntro,
                 onChanged: (v) async {
                   await _prefs.setSkipIntro(v);
+                  if (mounted) setState(() {});
+                },
+              ),
+              _toggleRow(
+                icon: Icons.shield_outlined,
+                title: 'Content warnings',
+                subtitle:
+                    'A short card (violence, profanity…) when a movie or show starts. Asks a free community site, using only the title’s IMDb id',
+                value: _prefs.parentalGuide,
+                onChanged: (v) async {
+                  await _prefs.setParentalGuide(v);
                   if (mounted) setState(() {});
                 },
               ),
@@ -1342,24 +1326,43 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 },
               ),
               // Orientation also controls the phone player's opening layout.
-              // Windows shows it as "Player opens in" (watch page / full
-              // window); the stored value is the same.
-              if (!sl<AppMode>().isTv)
+              // Windows hides it: the player always opens on the watch page
+              // there, and theatre / full screen are picked from that page.
+              if (!sl<AppMode>().isTv && !_windowsUi)
                 SettingsTile(
-                  icon: _windowsUi
-                      ? Icons.picture_in_picture_outlined
-                      : Icons.screen_rotation,
-                  title: _windowsUi
-                      ? _playerOpensInTitle
-                      : context.l10n.orientationLock,
-                  subtitle: _windowsUi
-                      ? windowsPlayerOpensInLabel(_prefs.playerOrientation)
-                      : _labelFor(
-                          _orientationOptions,
-                          _prefs.playerOrientation,
-                          _prefs.playerOrientation,
-                        ),
+                  icon: Icons.screen_rotation,
+                  title: context.l10n.orientationLock,
+                  subtitle: _labelFor(
+                    _orientationOptions,
+                    _prefs.playerOrientation,
+                    _prefs.playerOrientation,
+                  ),
                   onTap: _pickOrientation,
+                ),
+              // Phone portrait watch-page options. Windows hides them: its
+              // player opens on the desktop watch page instead.
+              if (!sl<AppMode>().isTv && !_windowsUi)
+                _toggleRow(
+                  icon: Icons.width_full_outlined,
+                  title: context.l10n.portraitVideoEdgeToEdge,
+                  value: _prefs.portraitVideoEdgeToEdge,
+                  onChanged: (v) async {
+                    await _prefs.setPortraitVideoEdgeToEdge(v);
+                    if (mounted) setState(() {});
+                  },
+                ),
+              // Portrait-only concept — the TV player has no "watch page" for
+              // it to sit behind. Both engines (mpv and native) read this.
+              if (!sl<AppMode>().isTv && !_windowsUi)
+                _toggleRow(
+                  icon: Icons.gradient_outlined,
+                  title: context.l10n.ambientPlayer,
+                  subtitle: context.l10n.ambientPlayerDescription,
+                  value: _prefs.ambientPlayer,
+                  onChanged: (v) async {
+                    await _prefs.setAmbientPlayer(v);
+                    if (mounted) setState(() {});
+                  },
                 ),
               if (sl<AppMode>().isTv && !isAppleTv)
                 _toggleRow(
@@ -1382,21 +1385,18 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                   ),
                   onTap: _pickTvDecoderMode,
                 ),
-              // Seek preview (online) removed — the streaming engine was flaky
-              // and re-downloaded video just for thumbnails. Download-file
-              // previews still work (instant + free), so no toggle is needed.
-              /*
-              _toggleRow(
-                icon: Icons.image_outlined,
-                title: 'Seek preview (online)',
-                subtitle: 'Thumbnails while scrubbing streams — costs extra data',
-                value: _prefs.seekPreviewOnline,
-                onChanged: (v) async {
-                  await _prefs.setSeekPreviewOnline(v);
-                  if (mounted) setState(() {});
-                },
-              ),
-              */
+              if ((Platform.isAndroid || Platform.isIOS) && !sl<AppMode>().isTv)
+                _toggleRow(
+                  icon: Icons.close_fullscreen_rounded,
+                  title: context.l10n.inAppMiniPlayer,
+                  subtitle: context.l10n.inAppMiniPlayerSubtitle,
+                  value: _prefs.inAppMiniPlayer,
+                  onChanged: (value) async {
+                    await _prefs.setInAppMiniPlayer(value);
+                    if (!value) dockedPlayer.value?.onClose();
+                    if (mounted) setState(() {});
+                  },
+                ),
               if (Platform.isAndroid && !sl<AppMode>().isTv)
                 _toggleRow(
                   icon: Icons.picture_in_picture_alt_outlined,

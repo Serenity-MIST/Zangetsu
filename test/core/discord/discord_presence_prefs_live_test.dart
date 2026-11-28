@@ -5,12 +5,16 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:watch_app/core/desktop/desktop_prefs.dart';
 import 'package:watch_app/core/discord/discord_rpc.dart';
 import 'package:watch_app/core/privacy/incognito_mode.dart';
 
-/// Discord settings toggles change the visible presence immediately rather
-/// than on the next title page / player event. Observed through the presence
-/// transport channel (same seam as discord_browsing_adversarial_test).
+/// On Windows, Discord settings toggles change the visible presence
+/// immediately rather than on the next title page / player event; phone and
+/// TV keep upstream's event-driven behaviour. Observed through the presence
+/// transport channel (same seam as discord_browsing_adversarial_test): the
+/// session connects through the mocked phone SDK transport, then acts as
+/// Windows, like discord_away_presence_test.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('zangetsu/discord_presence');
@@ -30,6 +34,7 @@ void main() {
     directory = await Directory.systemTemp.createTemp('discord_prefs_live');
     Hive.init(directory.path);
     await Hive.openBox(DiscordRpc.boxName);
+    await Hive.openBox<dynamic>(DesktopPrefs.boxName);
     await Hive.box(DiscordRpc.boxName).putAll({
       'accessToken': 'fake-test-token',
       'expiresAt': DateTime.now()
@@ -45,10 +50,12 @@ void main() {
     await rpc.getValidAccessToken();
     await rpc.setEnabled(true);
     await settle();
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     calls.clear();
   });
 
   tearDown(() async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
     await rpc.setEnabled(false);
     await settle();
     calls.clear();
@@ -114,6 +121,16 @@ void main() {
     await rpc.setBrowsing(title: 'Title A');
     await settle();
     rpc.clear();
+    await settle();
+    calls.clear();
+    await rpc.setPresencePref('browsingTitle', false);
+    await settle();
+    expect(calls, isEmpty);
+  });
+
+  test('phone and TV keep the toggle event-driven (no replay)', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await rpc.setBrowsing(title: 'Title A');
     await settle();
     calls.clear();
     await rpc.setPresencePref('browsingTitle', false);

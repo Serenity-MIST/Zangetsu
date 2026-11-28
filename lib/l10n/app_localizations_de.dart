@@ -132,6 +132,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get dismiss => 'Verwerfen';
 
   @override
+  String get dragDownToDismiss => 'Drag down to dismiss';
+
+  @override
+  String get releaseToDismiss => 'Release to dismiss';
+
+  @override
   String get refresh => 'Aktualisieren';
 
   @override
@@ -1480,6 +1486,13 @@ class AppLocalizationsDe extends AppLocalizations {
       'Miniaturen beim Scrubben von Streams — extra Daten';
 
   @override
+  String get inAppMiniPlayer => 'In-app mini-player';
+
+  @override
+  String get inAppMiniPlayerSubtitle =>
+      'Keep watching while browsing Zangetsu. Pinch to resize.';
+
+  @override
   String get autoPictureInPicture => 'Auto-Bild-in-Bild';
 
   @override
@@ -1681,6 +1694,12 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get sortBy => 'Sortieren nach';
+
+  @override
+  String get newEpisodeBadges => 'New episode badges';
+
+  @override
+  String get comingSoonShort => 'Soon';
 
   @override
   String get newCategory => 'Neue Kategorie';
@@ -1900,6 +1919,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pictureInPicture => 'Bild-in-Bild';
 
   @override
+  String get switchPlayer => 'Switch Player';
+
+  @override
   String get cast => 'Übertragen';
 
   @override
@@ -1984,7 +2006,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get audioDelay => 'Audio-Delay';
 
   @override
-  String get androidPlayer => 'Android Player (Experimental)';
+  String get androidPlayer => 'Android Player';
 
   @override
   String get androidPlayerUnavailable => 'Android Player could not start';
@@ -2127,8 +2149,7 @@ class AppLocalizationsDe extends AppLocalizations {
       'Keine Folgen von dieser Quelle';
 
   @override
-  String get noChaptersAvailableFromThisSource =>
-      'No chapters available from this source';
+  String get episodesNotYetAired => 'Episodes not yet aired — check back later';
 
   @override
   String get noEpisodesMatchYourSearch => 'Keine Folge passt zu deiner Suche';
@@ -2215,9 +2236,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get selectEpisodes => 'Folgen wählen';
-
-  @override
-  String get selectShort => 'Select';
 
   @override
   String get startFrom => 'Starten ab';
@@ -2907,6 +2925,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get builtInPlayer => 'Eingebauter Player';
 
   @override
+  String get mpvPlayer => 'mpv';
+
+  @override
   String get otherApps => 'Andere Apps';
 
   @override
@@ -2945,6 +2966,22 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get customLists => 'Eigene Listen';
+
+  @override
+  String get addToSeries => 'Add to series';
+
+  @override
+  String get noSeries => 'No series';
+
+  @override
+  String get newSeries => 'New series';
+
+  @override
+  String get deleteSeries => 'Delete series';
+
+  @override
+  String get deleteSeriesConfirm =>
+      'Delete this series? Your titles stay on My List.';
 
   @override
   String get notInAny => 'In keiner';
@@ -3168,6 +3205,15 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get relations => 'Beziehungen';
+
+  @override
+  String get overview => 'Overview';
+
+  @override
+  String get director => 'Director';
+
+  @override
+  String get writer => 'Writer';
 
   @override
   String get characters => 'Figuren';
@@ -5795,6 +5841,23 @@ class AppLocalizationsDe extends AppLocalizations {
       'Experimental · Retry failed playback';
 
   @override
+  String get ambientPlayer => 'Ambient player screen';
+
+  @override
+  String get ambientPlayerDescription =>
+      'Tinted glow behind the portrait player, matched to the video';
+
+  @override
+  String get portraitVideoEdgeToEdge => 'Edge-to-edge portrait video';
+
+  @override
+  String get noChaptersAvailableFromThisSource =>
+      'No chapters available from this source';
+
+  @override
+  String get selectShort => 'Select';
+
+  @override
   String get cloudStreamEngine => 'CloudStream engine';
 
   @override
@@ -6901,6 +6964,14 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get taskbarProgressSubtitle =>
       'Fills the Zangetsu taskbar button and turns red if a download fails.';
+
+  @override
+  String get desktopParallelDownloadsNote =>
+      'Applies right away: raising it starts waiting episodes now, and the rest of a season joins as each episode\'s source is found. Lowering it lets running downloads finish first.';
+
+  @override
+  String get desktopConnectionsPerDownloadNote =>
+      'Direct-file and HLS episodes and manga pages use it. Hosts that can\'t split a file, DASH episodes and novel chapter images use one. Applies to downloads that start after the change.';
 
   @override
   String get dropFolderToImport => 'Drop a folder to import downloads from it.';
@@ -8117,6 +8188,15 @@ class AppLocalizationsDe extends AppLocalizations {
   String get fullPlayerDoubleClick => 'Full player · double-click';
 
   @override
+  String get theatreMode => 'Theatre mode';
+
+  @override
+  String get exitTheatreMode => 'Exit theatre mode';
+
+  @override
+  String get fullScreenMode => 'Full screen';
+
+  @override
   String get episodeRangeText => 'Episode range';
 
   @override
@@ -8270,4 +8350,89 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get desktopCouldntLoadRepository => 'Couldn\'t load this repository.';
+
+  @override
+  String get playerHardwareDecodeRetrying =>
+      'Hardware decoding failed. Retrying in software.';
+
+  @override
+  String get floatingPlayerExpand => 'Open the full player';
+
+  @override
+  String get floatingPlayerClose => 'Close the mini player';
+
+  @override
+  String desktopSourceLacksTitleStayAuto(String source) {
+    return '$source doesn\'t have this title, so it stays on Auto Resolve';
+  }
+
+  @override
+  String desktopDownloadedCut(String cut) {
+    return 'Downloaded · $cut';
+  }
+
+  @override
+  String desktopPlayingDownloadedCut(String cut) {
+    return 'Playing your downloaded $cut copy';
+  }
+
+  @override
+  String desktopSliderDefaultValue(String value) {
+    return 'Default: $value';
+  }
+
+  @override
+  String get desktopDownloadsAtOnceUnit => 'at once';
+
+  @override
+  String desktopConnectionsUnit(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'connections',
+      one: 'connection',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String desktopPagesAheadUnit(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'pages ahead',
+      one: 'page ahead',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String desktopSecondsUnit(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'seconds',
+      one: 'second',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String desktopSourcesUnit(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'sources',
+      one: 'source',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get desktopEpisodesAlreadyDownloaded =>
+      'These episodes are already downloaded.';
+
+  @override
+  String get desktopApproveInBrowserHint =>
+      'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.';
 }

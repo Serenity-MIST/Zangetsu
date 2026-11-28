@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:hive/hive.dart';
+import 'package:watch_app/core/desktop/desktop_memory.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
 
 /// Subtitle font families bundled in the app (registered in pubspec's
@@ -271,6 +272,23 @@ enum PosterTitleStyle { text, artwork }
 /// never reads the preference.
 enum PlayerPresentation { watchPage, fullscreen }
 
+/// One-time default-engine migration target (wired in injector after
+/// [PlaybackPrefs.init]). Returns [PlaybackPrefs.androidPlayerId] when the
+/// stored choice is absent (fresh install) or the old Built-in default (empty
+/// string); a real external package is left alone. Null means keep the box.
+/// Pure so it is unit-testable without Hive.
+String? resolveDefaultPlayerPackage({
+  required bool isAndroidPhone,
+  required String? storedPackage,
+  required bool alreadyMigrated,
+}) {
+  if (alreadyMigrated || !isAndroidPhone) return null;
+  if (storedPackage == null || storedPackage.isEmpty) {
+    return PlaybackPrefs.androidPlayerId;
+  }
+  return null;
+}
+
 class PlaybackPrefs {
   static const String boxName = 'playback_prefs';
   static const String androidPlayerId = 'zangetsu.android.player';
@@ -362,6 +380,11 @@ class PlaybackPrefs {
   Future<void> setPlayerOrientation(String value) =>
       _box.put('playerOrientation', value);
 
+  bool get portraitVideoEdgeToEdge =>
+      _box.get('portraitVideoEdgeToEdge', defaultValue: false) as bool;
+  Future<void> setPortraitVideoEdgeToEdge(bool value) =>
+      _box.put('portraitVideoEdgeToEdge', value);
+
   /// The [DeviceOrientation] lock for a saved [playerOrientation] choice.
   /// Unknown values fall back to landscape — never to portrait.
   static List<DeviceOrientation> orientationLockFor(String choice) {
@@ -381,6 +404,11 @@ class PlaybackPrefs {
 
   /// Auto-enter Picture-in-Picture when leaving the app mid-playback (Android).
   /// The manual PiP button works regardless of this setting.
+  bool get inAppMiniPlayer =>
+      _box.get('inAppMiniPlayer', defaultValue: true) as bool;
+  Future<void> setInAppMiniPlayer(bool value) =>
+      _box.put('inAppMiniPlayer', value);
+
   bool get autoPip => _box.get('autoPip', defaultValue: true) as bool;
   Future<void> setAutoPip(bool value) => _box.put('autoPip', value);
 
@@ -649,10 +677,11 @@ class PlaybackPrefs {
   static const List<String> bufferPresets = ['low', 'default', 'high', 'max'];
 
   /// Forward+back demuxer buffer SIZE preset: 'low' | 'default' | 'high'.
+  /// On Windows a stored 'max' size reads as 'high' (they share one cap).
   String get videoBufferSize {
     final value =
         _box.get('videoBufferSize', defaultValue: 'default') as String;
-    return value == 'max' ? 'high' : value;
+    return Platform.isWindows && value == 'max' ? 'high' : value;
   }
 
   Future<void> setVideoBufferSize(String value) =>
@@ -691,10 +720,22 @@ class PlaybackPrefs {
       _box.put('phoneDiskCacheGb', value.clamp(1, 20));
 
   /// mpv `demuxer-max-bytes` for the current size preset (default = 128MiB).
-  String get bufferMaxBytes => bufferMaxBytesFor(videoBufferSize);
+  String get bufferMaxBytes =>
+      _lightWindowsBuffer ? '64MiB' : bufferMaxBytesFor(videoBufferSize);
 
   /// mpv `demuxer-max-back-bytes`, scaled with the size preset (default = 48MiB).
-  String get bufferMaxBackBytes => bufferMaxBackBytesFor(videoBufferSize);
+  String get bufferMaxBackBytes =>
+      _lightWindowsBuffer ? '16MiB' : bufferMaxBackBytesFor(videoBufferSize);
+
+  /// Windows PCs with 8 GB of memory or less that never picked a buffer size
+  /// get a smaller default buffer (64 MiB ahead, 16 MiB behind, instead of
+  /// 128 + 48), saving about 90 MB while a video plays. The 60 seconds of
+  /// readahead stay. Any size the user chose in Settings still wins, and
+  /// phones and TV keep the normal default.
+  bool get _lightWindowsBuffer =>
+      Platform.isWindows &&
+      DesktopMemory.isLowMemory &&
+      !_box.containsKey('videoBufferSize');
 
   /// Seconds for mpv `cache-secs` + `demuxer-readahead-secs` (default = 60).
   int get bufferSecs => bufferSecsFor(videoBufferLength);
@@ -707,8 +748,7 @@ class PlaybackPrefs {
       case 'low':
         return '32MiB';
       case 'high':
-        return '512MiB';
-      case 'max':
+      case 'max': // length-only preset; if it ever lands here, don't shrink
         return '512MiB';
       default:
         return '128MiB';
@@ -772,7 +812,6 @@ class PlaybackPrefs {
       case 'low':
         return 32 * 1024 * 1024;
       case 'high':
-        return 512 * 1024 * 1024;
       case 'max':
         return 512 * 1024 * 1024;
       default:
@@ -800,14 +839,6 @@ class PlaybackPrefs {
   String get heroStyle =>
       _box.get('heroStyle', defaultValue: 'cinematic') as String;
   Future<void> setHeroStyle(String value) => _box.put('heroStyle', value);
-
-  /// Whether to show live scrub-preview thumbnails for ONLINE streams. Offline
-  /// downloads always preview (it's instant and free); online generates frames
-  /// live, which costs a little extra data, so it's user-toggleable.
-  bool get seekPreviewOnline =>
-      _box.get('seekPreviewOnline', defaultValue: false) as bool;
-  Future<void> setSeekPreviewOnline(bool value) =>
-      _box.put('seekPreviewOnline', value);
 
   /// Which fields the in-player info overlay shows (keys from
   /// [kPlayerInfoFields]). Empty = overlay off. Auto-shown with the controls.
@@ -903,6 +934,8 @@ class PlaybackPrefs {
       _box.get('posterAdultBadge', defaultValue: false) as bool;
   bool get posterProgressBadge =>
       _box.get('posterProgressBadge', defaultValue: false) as bool;
+  bool get posterBehindBadge =>
+      _box.get('posterBehindBadge', defaultValue: true) as bool;
 
   Future<void> _setPosterBadge(String key, bool value) async {
     await _box.put(key, value);
@@ -921,6 +954,8 @@ class PlaybackPrefs {
       _setPosterBadge('posterAdultBadge', value);
   Future<void> setPosterProgressBadge(bool value) =>
       _setPosterBadge('posterProgressBadge', value);
+  Future<void> setPosterBehindBadge(bool value) =>
+      _setPosterBadge('posterBehindBadge', value);
 
   Future<void> setQualityBadges(bool value) async {
     await _box.put('qualityBadges', value);
@@ -931,6 +966,12 @@ class PlaybackPrefs {
   /// when real OP/ED timings are detected).
   bool get skipIntro => _box.get('skipIntro', defaultValue: true) as bool;
   Future<void> setSkipIntro(bool value) => _box.put('skipIntro', value);
+
+  /// Short content-warnings card (Violence · Moderate …) when playback starts.
+  /// On by default; turning it off also stops the lookup that feeds it.
+  bool get parentalGuide =>
+      _box.get('parentalGuide', defaultValue: true) as bool;
+  Future<void> setParentalGuide(bool value) => _box.put('parentalGuide', value);
 
   /// Jump past the opening / ending on their own, no tap, when AniSkip has real
   /// timings for the episode. Independent of [skipIntro] (that one only governs
@@ -971,6 +1012,12 @@ class PlaybackPrefs {
   Future<void> setAutoPlayerFallback(bool value) =>
       _box.put('autoPlayerFallback', value);
 
+  /// The mpv-style ambient glow behind the portrait player (both mpv and the
+  /// native player sample the frame and tint the backdrop). On by default.
+  bool get ambientPlayer =>
+      _box.get('ambientPlayer', defaultValue: true) as bool;
+  Future<void> setAmbientPlayer(bool value) => _box.put('ambientPlayer', value);
+
   /// Default player. Empty string = the built-in player; otherwise the package
   /// id of an external player (e.g. 'org.videolan.vlc') to hand streams to.
   /// [externalPlayerLabel] is the human name shown in settings.
@@ -978,6 +1025,22 @@ class PlaybackPrefs {
       _box.get('externalPlayerPackage', defaultValue: '') as String;
   String get externalPlayerLabel =>
       _box.get('externalPlayerLabel', defaultValue: '') as String;
+
+  /// The external player the app should actually use right now. Windows has no
+  /// Android player apps, but a phone backup can still carry a package here
+  /// (migrated phones store [androidPlayerId]). Treating that as "use an
+  /// external player" on Windows would skip the mpv warm-up and force a link
+  /// prompt, so on Windows this always reads as the built-in player. The stored
+  /// value is left untouched so restoring the backup on a phone keeps it.
+  String get effectiveExternalPlayerPackage =>
+      windowsIgnoresExternalPlayer() ? '' : externalPlayerPackage;
+
+  /// True when the stored external player must be ignored (Windows desktop).
+  /// Split out so tests can flip the platform with
+  /// `debugDefaultTargetPlatformOverride`.
+  @visibleForTesting
+  static bool windowsIgnoresExternalPlayer() =>
+      defaultTargetPlatform == TargetPlatform.windows;
   Future<void> setExternalPlayer(String package, String label) async {
     await _box.put('externalPlayerPackage', package);
     await _box.put('externalPlayerLabel', label);

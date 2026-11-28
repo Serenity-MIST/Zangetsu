@@ -170,6 +170,7 @@ class StremioMeta {
     this.genres = const [],
     this.videos = const [],
     this.defaultVideoId,
+    this.hasScheduledVideos = false,
     this.externalIds = const {},
   });
 
@@ -186,6 +187,10 @@ class StremioMeta {
   final List<String> genres;
   final List<StremioVideo> videos;
   final String? defaultVideoId;
+
+  /// `behaviorHints.hasScheduledVideos`: episodes exist but none released
+  /// yet — clients should say "not yet aired", not "no episodes".
+  final bool hasScheduledVideos;
 
   /// Verified id families only: `imdb`, `tmdb`, `kitsu`, `mal`.
   final Map<String, String> externalIds;

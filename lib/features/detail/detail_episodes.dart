@@ -26,6 +26,18 @@ Widget? localDetailImage(String url, {int? cacheWidth}) {
   );
 }
 
+/// Windows: the show's wide picture (landscape poster, then banner) for an
+/// episode tile with no still of its own, so a 16:9 tile shows wide art
+/// before falling back to the portrait poster. Null on phone and TV.
+String? _desktopWideEpisodeArt(MediaItem item, MediaDetail detail) {
+  if (!_windowsDesktopUi) return null;
+  for (final url in [item.landscapePoster, detail.banner, item.banner]) {
+    final trimmed = url?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+  }
+  return null;
+}
+
 /// Whether an episode row shows as watched (row tick, thumbnail check,
 /// dimming): finished locally, OR at/below the tracker's watched count.
 /// The tracker rule only applies to single-season shows, where episode
@@ -51,12 +63,13 @@ bool episodeShowsWatched({
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Episodes tab — season selector (multi-season) + rich episode rows. PRESERVES
-// season filtering and _openPlayer. Sub/Dub selection now lives in the player.
+// season filtering and _openPlayer.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _EpisodesTab extends StatefulWidget {
   const _EpisodesTab({
     required this.loading,
+    this.versionPicker,
     this.downloadedFallback = const [],
     required this.category,
     required this.eps,
@@ -68,6 +81,7 @@ class _EpisodesTab extends StatefulWidget {
     required this.onSelectSeason,
     required this.coverUrl,
     required this.coverHeaders,
+    this.wideCoverUrl,
     required this.sourceId,
     required this.downloadSourceId,
     required this.showId,
@@ -88,7 +102,24 @@ class _EpisodesTab extends StatefulWidget {
     this.isReading = false,
     this.filmMeta,
     this.filmTitle,
+    this.hasScheduledVideos = false,
+    this.malId,
+    this.anyCutFallback = false,
   });
+
+  /// The catalogue knows episodes exist but none are released yet — the empty
+  /// state says "not yet aired" instead of "no episodes". Defaults off so
+  /// every existing caller is unchanged.
+  final bool hasScheduledVideos;
+
+  /// The page's MAL id, handed to each row's download tick for the Windows
+  /// any-cut lookup (B1). Null when the show has none.
+  final int? malId;
+
+  /// True only on the Windows online show page: a row's tick also shows a
+  /// copy saved in another cut (B1). False on phone, TV and the downloaded
+  /// show page, matching the right-click menu and Play.
+  final bool anyCutFallback;
 
   /// Windows downloaded show page: deletes the saved files of the selected
   /// episodes. When set, the selection bar offers Delete instead of
@@ -105,6 +136,7 @@ class _EpisodesTab extends StatefulWidget {
   /// rather than the "no episodes" empty state (see
   /// [DetailState.episodesLoading]).
   final bool loading;
+  final Widget? versionPicker;
 
   /// Windows: this show's finished downloads, listed in place of "No
   /// episodes available" when the source returned no episodes (offline).
@@ -120,6 +152,10 @@ class _EpisodesTab extends StatefulWidget {
   final ValueChanged<int> onSelectSeason;
   final String coverUrl;
   final Map<String, String>? coverHeaders;
+
+  /// Windows: the show's wide picture for episode rows with no still (see
+  /// [_desktopWideEpisodeArt]). Null on phone and TV.
+  final String? wideCoverUrl;
   final String sourceId;
 
   /// The source that owns the chapter FILES, which for a metadata title is
@@ -733,10 +769,22 @@ class _EpisodesTabState extends State<_EpisodesTab> {
           )),
         );
       }
-      // "Chapters" for reading titles; Windows gets the desktop chip.
-      return SourceEmptyState(
-        isReading: widget.isReading,
-        onSwitchSource: widget.onSwitchSource,
+      // Windows: "Chapters" for reading titles and the desktop chip.
+      if (_windowsDesktopUi && !widget.hasScheduledVideos) {
+        return SourceEmptyState(
+          isReading: widget.isReading,
+          onSwitchSource: widget.onSwitchSource,
+        );
+      }
+      return EmptyState(
+        icon: Icons.video_library_outlined,
+        message: widget.hasScheduledVideos
+            ? context.l10n.episodesNotYetAired
+            : context.l10n.noEpisodesAvailableFromThisSource,
+        actionLabel: widget.onSwitchSource == null
+            ? null
+            : context.l10n.switchSource,
+        onAction: widget.onSwitchSource,
       );
     }
     final store = sl<ResumeStore>();
@@ -784,6 +832,7 @@ class _EpisodesTabState extends State<_EpisodesTab> {
               _scrollContext = scrollContext;
               return _EpisodesHeader(
                 movieLabel: widget.filmMeta,
+                versionPicker: widget.versionPicker,
                 hasMultipleSeasons:
                     widget.hasMultipleSeasons && widget.filmMeta == null,
                 seasons: widget.seasonSet.toList()..sort(),
@@ -917,6 +966,7 @@ class _EpisodesTabState extends State<_EpisodesTab> {
           SliverToBoxAdapter(
             child: _RangeChips(
               count: _rangeCount,
+              episodeRanges: true,
               selected: rangeIndex,
               labelFor: (i) =>
                   episodeRangeLabel(displayEps, i, reversed: _reverseList),
@@ -1239,9 +1289,10 @@ class _EpisodesTabState extends State<_EpisodesTab> {
         epNum: epNum,
         isMovie: singleMovie,
         displayTitle: displayTitle,
-        filler: widget.fillerEps.contains(epNum),
+        filler: isFillerEpisode(ep, widget.fillerEps, fallbackNumber: epNum),
         coverUrl: widget.coverUrl,
         coverHeaders: widget.coverHeaders,
+        wideCoverUrl: widget.wideCoverUrl,
         isWatched: st.watched,
         isInProgress: st.inProgress,
         isResume: st.resume,
@@ -1253,6 +1304,8 @@ class _EpisodesTabState extends State<_EpisodesTab> {
         onDownload: () => widget.onDownload(ep),
         sourceId: widget.sourceId,
         showId: widget.showId,
+        malId: widget.malId,
+        anyCutFallback: widget.anyCutFallback,
       ),
     );
   }
@@ -1325,6 +1378,7 @@ class _MountedRow extends StatefulWidget {
   State<_MountedRow> createState() => _MountedRowState();
 }
 
+/// Registers its row while mounted so the jump reveal can find it.
 class _MountedRowState extends State<_MountedRow> {
   @override
   void initState() {
@@ -1355,13 +1409,13 @@ class _MountedRowState extends State<_MountedRow> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Episodes header — Netflix-style season dropdown (multi-season) that opens a
-// dark bottom sheet to pick a season, or a plain "Episodes" label otherwise.
+// Episodes header with a season picker for multi-season titles.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _EpisodesHeader extends StatelessWidget {
   const _EpisodesHeader({
     this.movieLabel,
+    this.versionPicker,
     required this.hasMultipleSeasons,
     required this.seasons,
     required this.currentSeason,
@@ -1386,6 +1440,9 @@ class _EpisodesHeader extends StatelessWidget {
   final VoidCallback? onStartSelecting;
 
   final String? movieLabel;
+
+  /// The episode version (Sub / Dub) picker shown in the header, if any.
+  final Widget? versionPicker;
   final bool hasMultipleSeasons;
   final List<int> seasons;
   final int currentSeason;
@@ -1545,9 +1602,13 @@ class _EpisodesHeader extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                context.l10n.seasonNumber(currentSeason),
-                                style: AppText.headline,
+                              Flexible(
+                                child: Text(
+                                  context.l10n.seasonNumber(currentSeason),
+                                  style: AppText.headline,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                               const SizedBox(width: 6),
                               const Icon(
@@ -1570,6 +1631,12 @@ class _EpisodesHeader extends StatelessWidget {
                     ),
             ),
           ),
+          if (versionPicker case final picker?) ...[
+            const SizedBox(width: 8),
+            picker,
+            const SizedBox(width: 8),
+          ],
+          // Right: episode actions.
           // Windows (show-7): the search box, shrinking on a narrow window,
           // with the "Select" button right before it (show-6).
           if (filter != null)
@@ -1804,66 +1871,74 @@ class _SeasonSheet extends StatelessWidget {
 // big anime stay navigable without endless scrolling. Selected chip is coral.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Horizontal episode ranges; Windows also accepts mouse dragging like Home rows.
+/// Horizontal episode ranges; Windows scrolls them like Home rows.
 class _RangeChips extends StatelessWidget {
   const _RangeChips({
     required this.count,
     required this.selected,
     required this.labelFor,
     required this.onSelect,
+    this.episodeRanges = false,
   });
 
   final int count;
   final int selected;
   final String Function(int) labelFor;
   final ValueChanged<int> onSelect;
+  final bool episodeRanges;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 42,
-      child: ScrollConfiguration(
-        behavior: _windowsDesktopUi
-            ? ScrollConfiguration.of(context).copyWith(
-                dragDevices: {
-                  ...ScrollConfiguration.of(context).dragDevices,
-                  PointerDeviceKind.mouse,
-                  PointerDeviceKind.trackpad,
-                },
-              )
-            : ScrollConfiguration.of(context),
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          itemCount: count,
-          separatorBuilder: (_, _) => const SizedBox(width: 8),
-          itemBuilder: (context, i) {
-            final sel = i == selected;
-            return Material(
-              color: sel ? AppColors.accent : AppColors.surface2,
-              borderRadius: BorderRadius.circular(9),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => onSelect(i),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Center(
-                    child: Text(
-                      labelFor(i),
-                      style: AppText.caption.copyWith(
-                        color: sel ? Colors.white : AppColors.textSecondary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
+      height: episodeRanges ? 40 : 42,
+      // Windows: the desktop row controls (arrows, Shift+wheel and a mouse
+      // drag that only starts after a few pixels, so a chip clicked with a
+      // slightly moving mouse still selects). Elsewhere the upstream list.
+      child: _windowsDesktopUi
+          ? DesktopSmoothScroll(
+              builder: (context, controller) => DesktopRowScroller(
+                controller: controller!,
+                arrowSize: 28,
+                child: _list(controller),
               ),
-            );
-          },
-        ),
-      ),
+            )
+          : _list(null),
     );
   }
+
+  /// The horizontal chip list, driven by [controller] when one is given.
+  Widget _list(ScrollController? controller) => ListView.separated(
+    controller: controller,
+    scrollDirection: Axis.horizontal,
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    itemCount: count,
+    separatorBuilder: (_, _) => const SizedBox(width: 8),
+    itemBuilder: (context, i) {
+      final sel = i == selected;
+      return Material(
+        color: sel ? AppColors.accent : AppColors.surface2,
+        borderRadius: BorderRadius.circular(episodeRanges ? 999 : 9),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => onSelect(i),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: episodeRanges ? 12 : 14,
+            ),
+            child: Center(
+              child: Text(
+                labelFor(i),
+                style: AppText.caption.copyWith(
+                  color: sel ? Colors.white : AppColors.textSecondary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2222,6 +2297,7 @@ class _EpisodeRow extends StatelessWidget {
     required this.displayTitle,
     required this.coverUrl,
     required this.coverHeaders,
+    this.wideCoverUrl,
     required this.isWatched,
     required this.isInProgress,
     required this.isResume,
@@ -2232,7 +2308,15 @@ class _EpisodeRow extends StatelessWidget {
     required this.sourceId,
     required this.showId,
     this.filler = false,
+    this.malId,
+    this.anyCutFallback = false,
   });
+
+  /// Passed on to the row's download tick for the Windows any-cut lookup
+  /// (B1); see [_EpisodeDownloadIcon.malId] and
+  /// [_EpisodeDownloadIcon.anyCutFallback].
+  final int? malId;
+  final bool anyCutFallback;
 
   final bool isMovie;
   final Episode ep;
@@ -2242,6 +2326,10 @@ class _EpisodeRow extends StatelessWidget {
   final bool filler;
   final String coverUrl;
   final Map<String, String>? coverHeaders;
+
+  /// Windows: the show's wide picture, used before the portrait poster
+  /// when the episode has no still. Null on phone and TV.
+  final String? wideCoverUrl;
   final bool isWatched;
   final bool isInProgress;
   final bool isResume;
@@ -2269,9 +2357,25 @@ class _EpisodeRow extends StatelessWidget {
         ? AppColors.accent
         : (isWatched ? AppColors.textSecondary : AppColors.textPrimary);
 
-    final thumbUrl = (ep.thumbnail != null && ep.thumbnail!.isNotEmpty)
+    final hasStill = ep.thumbnail != null && ep.thumbnail!.isNotEmpty;
+    // Windows: with no still, the show's wide picture comes before the
+    // portrait poster, and a poster that is left is shown whole over a soft
+    // fill instead of cropped to 16:9. Phone and TV keep the poster as is.
+    // The downloaded show page draws its saved poster from disk (works
+    // offline), so it never swaps to an online wide picture.
+    final wide = hasStill || coverUrl.startsWith('file:')
+        ? ''
+        : (wideCoverUrl?.trim() ?? '');
+    final useWide = wide.isNotEmpty;
+    final thumbUrl = hasStill
         ? ep.thumbnail!
+        : useWide
+        ? wide
         : coverUrl;
+    final wholePoster = _windowsDesktopUi && !hasStill && !useWide;
+    // The wide picture comes from a public artwork site, so the source's
+    // cover headers are not sent with it.
+    final thumbHeaders = useWide ? null : coverHeaders;
 
     // Air date stays as a small line next to the title; the episode synopsis
     // (AniZip/TMDB, ~3 lines) spans full width below the row — under the image
@@ -2333,11 +2437,28 @@ class _EpisodeRow extends StatelessWidget {
                               // Downloaded show page: a thumbnail saved next
                               // to the download (file: URI) loads from disk.
                               ? localDetailImage(thumbUrl, cacheWidth: 320) ??
+                                    (wholePoster
+                                        ? ProgressiveArtwork(
+                                            preview: ResizeImage(
+                                              CachedNetworkImageProvider(
+                                                thumbUrl,
+                                                headers: thumbHeaders,
+                                                cacheManager: AppImageCache
+                                                    .cacheManagerOrDefault,
+                                              ),
+                                              width: 320,
+                                            ),
+                                            fitWhole: true,
+                                            fallback: ColoredBox(
+                                              color: AppColors.surface2,
+                                            ),
+                                          )
+                                        : null) ??
                                     CachedNetworkImage(
                                       imageUrl: thumbUrl,
                                       cacheManager:
                                           AppImageCache.cacheManagerOrDefault,
-                                      httpHeaders: coverHeaders,
+                                      httpHeaders: thumbHeaders,
                                       fit: BoxFit.cover,
                                       memCacheWidth: 320,
                                       placeholder: (c, u) => ColoredBox(
@@ -2492,6 +2613,10 @@ class _EpisodeRow extends StatelessWidget {
                     sourceId: sourceId,
                     showId: showId,
                     episodeId: ep.id,
+                    episodeNumber: ep.number,
+                    season: ep.season,
+                    malId: malId,
+                    anyCutFallback: anyCutFallback,
                     onTap: onDownload,
                   ),
                 ],
@@ -2655,9 +2780,9 @@ class _ChapterDownloadIcon extends StatelessWidget {
 
 // Per-episode download icon — self-updates from the DownloadManager so the
 // row reflects live progress without the whole list rebuilding.
-// Merge note: upstream moved this to the shared EpisodeDownloadIcon, which has
-// no sub/dub [category]. Our variant keys the record by category, so it stays
-// local and reuses the shared Pause/Cancel menu.
+/// Per-episode download tick. Phone and TV use the shared [EpisodeDownloadIcon]
+/// unchanged; Windows keys the record by sub/dub [category], finds copies saved
+/// in another cut and opens the finished-download menu.
 class _EpisodeDownloadIcon extends StatelessWidget {
   const _EpisodeDownloadIcon({
     required this.sourceId,
@@ -2665,6 +2790,10 @@ class _EpisodeDownloadIcon extends StatelessWidget {
     required this.episodeId,
     required this.category,
     required this.onTap,
+    this.episodeNumber,
+    this.season,
+    this.malId,
+    this.anyCutFallback = false,
   });
 
   final String sourceId;
@@ -2673,14 +2802,73 @@ class _EpisodeDownloadIcon extends StatelessWidget {
   final String category;
   final VoidCallback onTap;
 
+  /// Episode number and season, used only by the Windows any-cut fallback
+  /// (B1) to also find files that were recovered from disk.
+  final double? episodeNumber;
+  final int? season;
+
+  /// The page's MAL id, for the same any-cut lookup (matches a copy saved
+  /// from another source page of this show).
+  final int? malId;
+
+  /// True only on the Windows online show page: look for this episode saved
+  /// in another cut when this cut has nothing (B1). False on the phone, TV
+  /// and the downloaded show page.
+  final bool anyCutFallback;
+
   @override
   Widget build(BuildContext context) {
+    if (!_windowsDesktopUi) {
+      return EpisodeDownloadIcon(
+        sourceId: sourceId,
+        showId: showId,
+        episodeId: episodeId,
+        onTap: onTap,
+      );
+    }
     final manager = sl<DownloadManager>();
     return ListenableBuilder(
-      listenable: manager,
+      listenable: Listenable.merge([manager, SavedStubCheck.changes]),
       builder: (context, _) {
-        final rec = manager.recordFor(sourceId, showId, episodeId, category: category);
-        final s = rec?.status;
+        final exactFound = manager.recordFor(
+          sourceId,
+          showId,
+          episodeId,
+          category: category,
+        );
+        // Windows online page: a finished stub (by its recorded size, or by
+        // its file on disk) is not shown as downloaded, the same as the
+        // right-click menu (Download / Delete) and Play (streams).
+        final exact =
+            anyCutFallback &&
+                tickCopyIsStub(exactFound, _DetailViewState._savedFileSize)
+            ? null
+            : exactFound;
+        // B1 (Windows only): nothing live or finished in this cut, so look
+        // for this episode saved in another cut (e.g. a Dub download on a
+        // page that looks things up as Sub) and show that file's tick,
+        // labelled with its cut. The manager lookup itself stays cut-exact.
+        // Same malId as the right-click menu and Play use, so all three
+        // agree; one shared record list per manager change (not per row).
+        // Off on the downloaded show page, like the menu and Play.
+        final other = anyCutFallback && !_liveOrDone(exact?.status)
+            ? savedEpisodeAnyCut(
+                SavedRecordsSnapshot.of(manager),
+                sourceId: sourceId,
+                showId: showId,
+                episodeId: episodeId,
+                episodeNumber: episodeNumber,
+                season: season,
+                malId: malId,
+                preferredCategory: category,
+              )
+            : null;
+        final rec = other ?? exact;
+        final otherCut = other != null && other.category != category
+            ? savedCutName(other.category, context.l10n)
+            : null;
+        // Windows: a failed or unsupported download shows as not downloaded.
+        final s = shownDownloadStatus(rec?.status);
         // While a download is live (or paused/queued/resolving), tapping the ring
         // opens a Pause/Cancel menu instead of re-opening the server picker.
         final inProgress =
@@ -2700,6 +2888,7 @@ class _EpisodeDownloadIcon extends StatelessWidget {
             context.l10n,
             s,
             rec?.progress ?? 0,
+            otherCut: otherCut,
             onPressed: inProgress
                 ? () => EpisodeDownloadIcon.showDownloadMenu(
                     context,
@@ -2722,11 +2911,26 @@ class _EpisodeDownloadIcon extends StatelessWidget {
     );
   }
 
+  /// True when this cut's own record is moving or finished, so the Windows
+  /// any-cut fallback must not hide it (B1).
+  static bool _liveOrDone(DownloadStatus? s) => switch (s) {
+    DownloadStatus.done ||
+    DownloadStatus.downloading ||
+    DownloadStatus.paused ||
+    DownloadStatus.queued ||
+    DownloadStatus.resolving ||
+    DownloadStatus.finalizing => true,
+    _ => false,
+  };
+
   Widget _glyph(
     AppLocalizations l10n,
     DownloadStatus? status,
     double progress, {
     required VoidCallback onPressed,
+    // Windows (B1): the cut of a file saved in another cut, for the tooltip
+    // "Downloaded · Dub". Null keeps the plain wording.
+    String? otherCut,
   }) {
     final child = switch (status) {
       DownloadStatus.done => Icon(
@@ -2770,7 +2974,8 @@ class _EpisodeDownloadIcon extends StatelessWidget {
       ),
     };
     final label = switch (status) {
-      DownloadStatus.done => l10n.downloaded,
+      DownloadStatus.done =>
+        otherCut == null ? l10n.downloaded : l10n.desktopDownloadedCut(otherCut),
       DownloadStatus.downloading || DownloadStatus.paused => l10n.downloading,
       DownloadStatus.queued || DownloadStatus.resolving => l10n.downloading,
       DownloadStatus.unsupported => l10n.downloadUnsupported,

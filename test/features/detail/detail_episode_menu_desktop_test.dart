@@ -51,6 +51,22 @@ void main() {
       );
     });
 
+    test('a broken saved copy offers Download again and Delete download', () {
+      final items = episodeDesktopMenuItems(
+        isWatched: false,
+        downloadState: EpisodeDownloadMenuState.broken,
+      );
+      final labels = _labels(items);
+      expect(labels, contains('Download'));
+      expect(labels, contains('Show in folder'));
+      expect(labels, contains('Delete download'));
+      // Never offered as a playable saved file.
+      expect(labels, isNot(contains('Play offline')));
+      final delete = items.firstWhere((i) => i.label == 'Delete download');
+      expect(delete.value, EpisodeAction.deleteDownload);
+      expect(delete.destructive, isTrue);
+    });
+
     test('an active download is a disabled row', () {
       final items = episodeDesktopMenuItems(
         isWatched: false,

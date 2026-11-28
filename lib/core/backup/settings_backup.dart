@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart';
+import 'package:hive/hive.dart';
+
 import 'backup_boxes.dart';
 
 /// Codec that dumps and restores the plain preference Hive boxes.
@@ -63,6 +66,20 @@ class SettingsBackup {
   /// names remembered for them are backed up; see the class comment.
   static const String matchesBox = 'zmode_matches';
 
+  /// Boxes only a Windows backup includes. Phone and TV build the same
+  /// settings bundle upstream does, so these are skipped there.
+  static const Set<String> windowsOnlyBoxNames = {
+    'manga_lang_prefs',
+    'aniyomi_lang_prefs',
+    'mangayomi_lang_prefs',
+  };
+
+  /// True on the Windows desktop app (target platform, so tests can override
+  /// it). Only Windows uses the wider box lookup, the extra language boxes and
+  /// the pinned-matches export and restore; phone and TV keep upstream's.
+  static bool get _windowsBackup =>
+      defaultTargetPlatform == TargetPlatform.windows;
+
   /// Prefix of the remembered title-name entries in [matchesBox].
   static const String _matchLabelPrefix = 'label:';
 
@@ -75,14 +92,17 @@ class SettingsBackup {
   Map<String, dynamic> build() {
     final out = <String, dynamic>{};
     for (final name in boxNames) {
+      if (!_windowsBackup && windowsOnlyBoxNames.contains(name)) continue;
       final box = _boxFor(name);
       if (box == null) continue;
       out[name] = Map<String, dynamic>.from(
         (box.toMap() as Map).map((k, v) => MapEntry(k.toString(), v)),
       );
     }
-    final matches = _buildPinnedMatches();
-    if (matches != null) out[matchesBox] = matches;
+    if (_windowsBackup) {
+      final matches = _buildPinnedMatches();
+      if (matches != null) out[matchesBox] = matches;
+    }
     return out;
   }
 
@@ -149,8 +169,9 @@ class SettingsBackup {
       final kv = entry.value;
       if (kv is! Map) continue;
       // Hand-made matches merge on their own (pins stay exclusive per title).
+      // Windows only: phone and TV never restore the match box.
       if (entry.key == matchesBox) {
-        await _mergePinnedMatches(kv);
+        if (_windowsBackup) await _mergePinnedMatches(kv);
         continue;
       }
       final box = _boxFor(entry.key);
@@ -172,8 +193,31 @@ class SettingsBackup {
   dynamic _boxFor(String name) {
     // The match box is only ever read and written through its pinned-only path.
     if (name == matchesBox) return null;
-    // Shared lookup that also knows Box<List> (zmode_source_order), which the
-    // old Map/String/dynamic tries missed.
+    if (!_windowsBackup) return _upstreamBoxFor(name);
+    // Windows: shared lookup that also knows Box<List> (zmode_source_order),
+    // which the Map/String/dynamic tries miss.
     return anyOpenBox(name);
+  }
+
+  /// Phone/TV lookup, unchanged from upstream: a `Box<Map>`, `Box<String>` or
+  /// `Box<dynamic>` for [name], otherwise null.
+  static dynamic _upstreamBoxFor(String name) {
+    if (!Hive.isBoxOpen(name)) return null;
+    try {
+      return Hive.box<Map>(name);
+    } catch (_) {
+      /* not a Box<Map> */
+    }
+    try {
+      return Hive.box<String>(name);
+    } catch (_) {
+      /* not a Box<String> */
+    }
+    try {
+      return Hive.box(name);
+    } catch (_) {
+      /* not a Box<dynamic> either */
+    }
+    return null;
   }
 }

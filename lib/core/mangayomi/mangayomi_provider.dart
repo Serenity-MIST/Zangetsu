@@ -270,7 +270,9 @@ class MangayomiProvider implements BaseProvider, ReadingProvider {
     // in that case instead of assuming every session contains cf_clearance.
     if (clearance != null && clearance.isNotEmpty) {
       final cookieKey = existingKey('cookie');
-      final existingCookie = cookieKey == null ? null : headers.remove(cookieKey);
+      final existingCookie = cookieKey == null
+          ? null
+          : headers.remove(cookieKey);
       headers['Cookie'] = existingCookie == null || existingCookie.isEmpty
           ? clearance
           : '$clearance; $existingCookie';

@@ -115,12 +115,15 @@ class BrowseSourcesList extends StatelessWidget {
       if (sl.isRegistered<CloudStreamManager>()) sl<CloudStreamManager>(),
       if (sl.isRegistered<AniyomiManager>()) sl<AniyomiManager>(),
       if (sl.isRegistered<MihonManager>()) sl<MihonManager>(),
-      // These engines persist inventory directly rather than notifying a
-      // manager. Observe metadata only: redrawing must not load plugin JS.
-      // Startup opens both boxes before the shell; lightweight hosts may omit them.
-      if (Hive.isBoxOpen(ProviderRegistry.boxName))
+      // Windows: these engines persist inventory directly rather than
+      // notifying a manager. Observe metadata only: redrawing must not load
+      // plugin JS. Startup opens both boxes before the shell; lightweight
+      // hosts may omit them.
+      if (defaultTargetPlatform == TargetPlatform.windows &&
+          Hive.isBoxOpen(ProviderRegistry.boxName))
         Hive.box<Map>(ProviderRegistry.boxName).listenable(),
-      if (Hive.isBoxOpen(LnReaderExtensionService.boxName))
+      if (defaultTargetPlatform == TargetPlatform.windows &&
+          Hive.isBoxOpen(LnReaderExtensionService.boxName))
         Hive.box<Map>(LnReaderExtensionService.boxName).listenable(),
       if (sl.isRegistered<MangayomiManager>()) sl<MangayomiManager>(),
       // The language prefs too. Turning a language back on changes which

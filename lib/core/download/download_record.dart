@@ -4,6 +4,11 @@ import 'download_server_preference.dart';
 const missingSavedDownloadMessage =
     'The saved file is unavailable at its recorded location. Choose its download folder to recover local files.';
 
+/// How a show title is compared to tell whether files found on disk belong to
+/// a provider's show: case, underscores and extra spaces do not matter.
+String downloadTitleKey(String title) =>
+    title.toLowerCase().replaceAll(RegExp(r'[_\s]+'), ' ').trim();
+
 /// Lifecycle of one downloaded episode/movie.
 enum DownloadStatus {
   queued, // accepted, waiting to resolve a source
@@ -218,6 +223,23 @@ class DownloadRecord {
       status == DownloadStatus.downloading ||
       status == DownloadStatus.finalizing ||
       status == DownloadStatus.paused;
+
+  /// A finished download whose file is away (moved, or its folder is gone).
+  /// Stored as failed, but the download itself never failed and the entry
+  /// comes back when the file does.
+  bool get isSavedFileAway =>
+      status == DownloadStatus.failed && error == missingSavedDownloadMessage;
+
+  /// Older complete copies of this episode, replaced but still kept.
+  Set<String> get olderMediaPaths => {
+    if (supersededPath?.isNotEmpty ?? false) supersededPath!,
+    ...retainedMediaPaths.where((path) => path.isNotEmpty),
+  };
+
+  /// Names a saved file of its own: the finished one, or an older copy kept
+  /// while this entry was being downloaded again.
+  bool get ownsSavedMedia =>
+      (filePath?.isNotEmpty ?? false) || olderMediaPaths.isNotEmpty;
 
   DownloadRecord copyWith({
     String? episodeThumbnail,

@@ -398,6 +398,38 @@ void main() {
         findsOneWidget,
       );
     });
+
+    windowsTest('restore-to-cloud prompt uses the graphite confirm', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => Hive.box(ViewerProfileStore.boxName).put('recoverable:local', [
+          const ViewerProfile(id: 'offline-guest', name: 'Guest').toJson(),
+        ]),
+      );
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(home: ViewerProfilesScreen(onSwitchProfile: () {})),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Recover Guest'));
+      await tester.pumpAndSettle();
+      expect(find.text('Guest is on this device only'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.widgetWithText(FilledButton, 'Restore to cloud'),
+        findsOneWidget,
+      );
+
+      // Esc means Later: the dialog closes and the profile stays offered.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Guest is on this device only'), findsNothing);
+      expect(find.text('Recover Guest'), findsOneWidget);
+    });
   });
 }
 

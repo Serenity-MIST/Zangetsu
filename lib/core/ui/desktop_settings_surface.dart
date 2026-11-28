@@ -60,7 +60,40 @@ abstract final class GraphiteSettingsColors {
 /// Marks the Windows settings content navigator. Shared controls opt into the
 /// desktop design only here, leaving mobile, TV and unrelated app pages alone.
 class DesktopSettingsScope extends InheritedWidget {
-  const DesktopSettingsScope({super.key, required super.child});
+  const DesktopSettingsScope({
+    super.key,
+    this.standalone = false,
+    required super.child,
+  });
+
+  /// True for a settings page that fills the whole window because it was
+  /// opened from somewhere else (for example Manage on the Downloads page),
+  /// without the Settings sidebar beside it.
+  final bool standalone;
+
+  /// Padding for a settings page's list. Inside Settings the cards start at
+  /// the left edge, next to the sidebar. On a [standalone] page the same
+  /// column is centred, because a lone column at the left of an empty window
+  /// looks lopsided. Narrow windows have no room to spare and stay as they
+  /// are.
+  static EdgeInsets listPadding(
+    BuildContext context, {
+    double top = 0,
+    double bottom = 0,
+  }) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<DesktopSettingsScope>();
+    final spare = scope?.standalone ?? false
+        ? MediaQuery.sizeOf(context).width -
+              (kDesktopSettingsContentMaxWidth + 44)
+        : 0.0;
+    return EdgeInsets.fromLTRB(
+      spare > 0 ? spare / 2 : 0,
+      top,
+      spare > 0 ? spare / 2 : 0,
+      bottom,
+    );
+  }
 
   static bool contains(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<DesktopSettingsScope>() !=

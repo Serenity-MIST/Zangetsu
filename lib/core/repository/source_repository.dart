@@ -592,9 +592,10 @@ class SourceRepository implements CatalogueRepository {
         _isLnReader(sourceId) ||
         _isMangayomi(sourceId) ||
         _isStremio(sourceId)) {
-      // Non-JS ecosystems need no loading, but an ecosystem being supported
-      // does not mean this plugin is installed — report actual presence.
-      return hasSource(sourceId);
+      // Windows: an ecosystem being supported does not mean this plugin is
+      // installed, so report actual presence there.
+      if (Platform.isWindows) return hasSource(sourceId);
+      return true; // non-JS sources are always available
     }
     if (_manager.get(sourceId) != null) return true; // already loaded
     if (!sl.isRegistered<ProviderRegistry>()) return false;
@@ -713,6 +714,7 @@ class SourceRepository implements CatalogueRepository {
   ///   * `mihon_latest`  → the Mihon manga provider's `latest(page:)`
   ///   * `lnr_popular` → the LNReader novel provider's `popular(page:)`
   ///   * `cs_mainpage` → the CloudStream provider's `browseMainPage(id, page)`
+  ///   * `js_home`    → a JS provider's `getHomePage(rowId, page)`
   ///
   /// Never throws — any failure (unknown kind, wrong provider type, provider
   /// error) degrades to an empty list so the caller just stops the scroll.
@@ -731,32 +733,41 @@ class SourceRepository implements CatalogueRepository {
         );
       }
       final p = await _providerReady(more.sourceId);
-      // Each page load is awaited so a failure is caught by the surrounding
-      // try block instead of escaping as an unawaited Future.
-      switch (more.kind) {
-        case 'ani_popular':
-          return await p.popular(page: page);
-        case 'ani_latest':
-          return p is AniyomiProvider ? await p.latest(page: page) : const [];
-        case 'mihon_popular':
-          return await p.popular(page: page);
-        case 'mihon_latest':
-          return p is MihonProvider ? await p.latest(page: page) : const [];
-        case 'lnr_popular':
-          return await p.popular(page: page);
-        case 'mg_popular':
-          return await p.popular(page: page);
-        case 'mg_latest':
-          return p is MangayomiProvider
-              ? await p.latest(page: page)
-              : const [];
-        case 'cs_mainpage':
-          return (p is CloudStreamProvider && more.categoryId != null)
-              ? await p.browseMainPage(more.categoryId!, page)
-              : const [];
-        default:
-          return const [];
+
+      /// Starts the page load for [more]'s kind on provider [p].
+      Future<List<MediaItem>> load() async {
+        switch (more.kind) {
+          case 'ani_popular':
+            return p.popular(page: page);
+          case 'ani_latest':
+            return p is AniyomiProvider ? p.latest(page: page) : const [];
+          case 'mihon_popular':
+            return p.popular(page: page);
+          case 'mihon_latest':
+            return p is MihonProvider ? p.latest(page: page) : const [];
+          case 'lnr_popular':
+            return p.popular(page: page);
+          case 'mg_popular':
+            return p.popular(page: page);
+          case 'mg_latest':
+            return p is MangayomiProvider ? p.latest(page: page) : const [];
+          case 'cs_mainpage':
+            return (p is CloudStreamProvider && more.categoryId != null)
+                ? p.browseMainPage(more.categoryId!, page)
+                : const [];
+          case 'js_home':
+            return (p is JsProvider && more.categoryId != null)
+                ? p.getHomePage(more.categoryId!, page)
+                : const [];
+          default:
+            return const [];
+        }
       }
+
+      // Windows awaits the page here so a failure is caught below instead of
+      // escaping as an unawaited Future.
+      if (Platform.isWindows) return await load();
+      return load();
     } catch (_) {
       return const [];
     }
@@ -858,10 +869,10 @@ class SourceRepository implements CatalogueRepository {
         if (p is! CloudStreamProvider) {
           return (items: const <MediaItem>[], outcome: SourceOutcome.error);
         }
-        if (page > 1) {
-          // The native status search has no page argument, so later pages
-          // ("Load more" in Wrong title?) go through the plain paged search.
-          // It swallows errors itself, so a failure reads as "no more".
+        if (Platform.isWindows && page > 1) {
+          // The status search has no page argument, so later pages ("Load
+          // more" in Wrong title?) go through the plain paged search. It
+          // swallows errors itself, so a failure reads as "no more".
           final more = await p.search(query, page, category: category);
           return (
             items: more,
@@ -985,7 +996,10 @@ class SourceRepository implements CatalogueRepository {
         '[detail] source fetch done title="${d.title}" eps=${d.episodes.length} '
         '${sw.elapsedMilliseconds}ms',
       );
-      return d;
+      // Providers disagree on order (Aniyomi/Tachiyomi extensions are
+      // newest-first); the toggle only flips, so normalize here, once.
+      final ordered = normalizeEpisodeOrder(d.episodes);
+      return identical(ordered, d.episodes) ? d : d.copyWith(episodes: ordered);
     } catch (e, st) {
       AppLogger.instance.log(
         '[detail] source fetch failed ${sw.elapsedMilliseconds}ms: $e',
@@ -1006,8 +1020,9 @@ class SourceRepository implements CatalogueRepository {
     String url, {
     String category = 'sub',
     String? sourceId,
-  }) async =>
-      (await _providerReady(sourceId)).getEpisodes(url, category: category);
+  }) async => normalizeEpisodeOrder(
+    await (await _providerReady(sourceId)).getEpisodes(url, category: category),
+  );
 
   /// The links resolved SO FAR for [episodeUrl], plus whether more may arrive.
   ///
@@ -1285,10 +1300,10 @@ class SourceRepository implements CatalogueRepository {
     final future = _providerFor(sourceId)
         .getVideoSources(episodeUrl, fast: true)
         .then((found) {
-          // Also keep the result in the 20-minute resolved cache: the player
-          // preloads the next episode ~5 minutes before the end, which
-          // outlives the 2-minute one-shot prefetch entry.
-          if (found.isNotEmpty) {
+          // Windows also keeps the result in the 20-minute resolved cache:
+          // the player preloads the next episode ~5 minutes before the end,
+          // which outlives the 2-minute one-shot prefetch entry.
+          if (Platform.isWindows && found.isNotEmpty) {
             _resolved[key] = (at: DateTime.now(), sources: found);
           }
           return found;
@@ -1316,6 +1331,37 @@ extension SourceNameTag on SourceRepository {
     final tag = SourceRepository.ecosystemTag(sourceId);
     return tag == null ? name : '$tag · $name';
   }
+}
+
+/// Chronological episode order (1→N) regardless of which provider served the
+/// list. Aniyomi/Tachiyomi extensions — and several other ecosystems — return
+/// episodes newest-first (N→1); without this, a title opens "reversed" with
+/// the reverse toggle off, identically on TV and phone (both share this
+/// funnel — the toggle only flips, it never sorts).
+///
+/// Sorts by (season, number) when every episode is numbered (keeps
+/// 12 → 12.5 → 13 and multi-season lists correct) and returns the list
+/// untouched when already ordered. Unnumbered lists keep arrival order:
+/// direction is unprovable there, and flipping blindly would break
+/// oldest-first sources. ponytail: one funnel, not one fix per provider.
+List<Episode> normalizeEpisodeOrder(List<Episode> eps) {
+  if (eps.length < 2 || eps.any((e) => e.number == null)) return eps;
+  var ordered = true;
+  for (var i = 1; i < eps.length; i++) {
+    final p = eps[i - 1];
+    final c = eps[i];
+    final ps = p.season ?? 0;
+    final cs = c.season ?? 0;
+    if (cs < ps || (cs == ps && c.number! < p.number!)) {
+      ordered = false;
+      break;
+    }
+  }
+  if (ordered) return eps;
+  return [...eps]..sort((a, b) {
+    final s = (a.season ?? 0).compareTo(b.season ?? 0);
+    return s != 0 ? s : a.number!.compareTo(b.number!);
+  });
 }
 
 /// One chapter's page list plus when it was fetched — see

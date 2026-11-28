@@ -1,19 +1,23 @@
 import 'desktop_download_episode_groups.dart';
 import '../../core/ui/artwork_quality.dart';
 import '../../core/ui/progressive_artwork.dart';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path/path.dart' as p;
 import 'desktop_download_bulk_delete.dart';
+import 'download_thumbnail.dart';
 
 import '../../core/desktop/desktop_focus_repair.dart';
 import '../../core/desktop/desktop_context_menu.dart';
 import '../../core/desktop/desktop_dialogs.dart' show showDesktopConfirm;
 import '../../core/desktop/desktop_multi_select.dart';
+import '../../core/desktop/desktop_storage.dart';
 import '../../core/download/chapter_download.dart';
 import '../../core/download/download_prefs.dart' show isUriPath;
 import '../../core/download/download_record.dart';
@@ -30,25 +34,32 @@ typedef DownloadLibraryKey = ({String kind, String sourceId, String showId});
 /// A presentation snapshot; authoritative records and actions stay in stores.
 class DesktopDownloadCollection {
   DesktopDownloadCollection(this.key, this.title, this.cover, this.coverHeaders,
-      this.videos, this.chapters);
+      this.videos, this.chapters,
+      {this.failedVideos = const [], this.failedChapters = const []});
   final DownloadLibraryKey key;
   final String title;
   final String? cover;
   final Map<String, String>? coverHeaders;
   final List<DownloadRecord> videos;
   final List<ChapterDownload> chapters;
-  // Summary and detail use the same episode grouping. Historical failures do
-  // not invent missing episodes when a recovered saved file exists beside them.
+
+  /// Failed or unsupported downloads of this show. Never shown, counted or
+  /// searched here (the queue panel lists them); kept so deleting the show
+  /// also clears them, and so the show keeps its page and ids.
+  final List<DownloadRecord> failedVideos;
+  final List<ChapterDownload> failedChapters;
+
+  /// Windows: the show posters saved next to the video files
+  /// (`.zangetsu/art/poster.png`, one per folder), so the card still has a
+  /// picture when the web cover cannot load or the app is offline.
+  late final List<String> savedPosters = downloadSavedPosterPaths(videos);
+
+  // Summary and detail use the same episode grouping.
   late final _episodeGroups = desktopDownloadEpisodeGroups(videos);
   int get total => _episodeGroups.length + chapters.length;
   int get saved => _episodeGroups.where((group) =>
       group.any((r) => r.status == DownloadStatus.done)).length +
       chapters.where((r) => r.status == ChapterDownloadStatus.done).length;
-  int get failed => _episodeGroups.where((group) =>
-      !group.any((r) => r.status == DownloadStatus.done) &&
-      group.any((r) => r.status == DownloadStatus.failed ||
-          r.status == DownloadStatus.unsupported)).length +
-      chapters.where((r) => r.status == ChapterDownloadStatus.failed).length;
   int get pending => videos.where((r) => r.isActive).length +
       chapters.where((r) => r.isActive).length;
   int get newest => [...videos.map((r) => r.createdAt),
@@ -64,7 +75,7 @@ class DesktopDownloadCollection {
 
   /// The provider page this show came from, for "Open show page" (dl-4).
   /// Files recovered from disk carry no provider page, so they are skipped.
-  String? get showUrl => videos
+  String? get showUrl => [...videos, ...failedVideos]
       .where((r) => !r.recoveredFromDisk && r.showUrl.isNotEmpty)
       .map((r) => r.showUrl).firstOrNull;
 
@@ -114,7 +125,15 @@ String? desktopDownloadFolder(Iterable<String> files) {
   return p.joinAll(common);
 }
 
+/// A download that failed or turned out unsupported: there is no episode to
+/// show, so the library leaves it out. A finished download whose file was
+/// moved is stored as failed too, but it did not fail: it stays.
+bool isFailedDownload(DownloadRecord r) => !r.isSavedFileAway &&
+    (r.status == DownloadStatus.failed || r.status == DownloadStatus.unsupported);
+
 /// Pure grouping allows identity/status regressions without opening live Hive.
+/// Failed entries help identify their show but are never among its episodes;
+/// a show with nothing else is left out.
 List<DesktopDownloadCollection> desktopDownloadCollections({
   required List<DownloadRecord> videos,
   required List<ChapterDownload> chapters,
@@ -132,19 +151,17 @@ List<DesktopDownloadCollection> desktopDownloadCollections({
   // Recovered files have no provider identity. Attach them for presentation only
   // when exactly one provider collection has the same normalized title. Never
   // rewrite source/audio metadata or guess between remakes from several sources.
-  String titleKey(String title) => title.toLowerCase()
-      .replaceAll(RegExp(r'[_\s]+'), ' ').trim();
   // Snapshot provider identities before attaching files so one recovered group
   // cannot make the next group disappear from its unique provider candidate.
   final providerGroups = videoGroups.entries
       .where((e) => e.value.every((r) => !r.recoveredFromDisk)).toList();
   for (final entry in videoGroups.entries.toList()) {
     if (!entry.value.every((r) => r.recoveredFromDisk)) continue;
-    final titles = entry.value.map((r) => titleKey(r.showTitle)).toSet();
+    final titles = entry.value.map((r) => downloadTitleKey(r.showTitle)).toSet();
     if (titles.length != 1 || titles.single.isEmpty) continue;
     final targets = providerGroups.where((candidate) =>
       candidate.key != entry.key &&
-      candidate.value.every((r) => titleKey(r.showTitle) == titles.single)).toList();
+      candidate.value.every((r) => downloadTitleKey(r.showTitle) == titles.single)).toList();
     if (targets.length == 1) {
       targets.single.value.addAll(entry.value);
       videoGroups.remove(entry.key);
@@ -152,16 +169,28 @@ List<DesktopDownloadCollection> desktopDownloadCollections({
   }
   final out = <DesktopDownloadCollection>[];
   for (final e in videoGroups.entries) {
-    final records = e.value..sort((a,b) => b.createdAt.compareTo(a.createdAt));
-    final artwork = records.where((r) => r.cover?.isNotEmpty == true).firstOrNull;
+    final all = e.value..sort((a,b) => b.createdAt.compareTo(a.createdAt));
+    final failed = all.where(isFailedDownload).toList();
+    final records = all.where((r) => !isFailedDownload(r)).toList();
+    if (records.isEmpty) continue;
+    // The newest real download's cover first: a file found on disk beside it
+    // only carries a saved copy of the poster (or none at all).
+    final withCover = [...records, ...failed].where((r) => r.cover?.isNotEmpty == true).toList();
+    final artwork = withCover.where((r) => !r.recoveredFromDisk).firstOrNull ??
+        withCover.firstOrNull;
     out.add(DesktopDownloadCollection(e.key, records.first.showTitle,
-        artwork?.cover, artwork?.coverHeaders, records, const []));
+        artwork?.cover, artwork?.coverHeaders, records, const [],
+        failedVideos: failed));
   }
   for (final e in chapterGroups.entries) {
-    final records = e.value..sort((a,b) => b.createdAt.compareTo(a.createdAt));
-    final artwork = records.where((r) => r.cover?.isNotEmpty == true).firstOrNull;
+    final all = e.value..sort((a,b) => b.createdAt.compareTo(a.createdAt));
+    bool failed(ChapterDownload c) => c.status == ChapterDownloadStatus.failed;
+    final records = all.where((c) => !failed(c)).toList();
+    if (records.isEmpty) continue;
+    final artwork = all.where((r) => r.cover?.isNotEmpty == true).firstOrNull;
     out.add(DesktopDownloadCollection(e.key, records.first.showTitle,
-        artwork?.cover, artwork?.coverHeaders, const [], records));
+        artwork?.cover, artwork?.coverHeaders, const [], records,
+        failedChapters: all.where(failed).toList()));
   }
   out.sort((a,b) {
     final recent = b.newest.compareTo(a.newest);
@@ -191,7 +220,7 @@ class DesktopDownloadCollectionsCache {
       for (final r in videos)
         (r.id, r.storageKey, r.status, r.sourceId, r.showId, r.showTitle,
           r.cover, r.createdAt, r.bytesTotal, r.filePath, r.recoveredFromDisk,
-          r.episodeNumber, r.season),
+          r.episodeNumber, r.season, r.isSavedFileAway),
       null, // separator so a video can never pose as a chapter
       for (final c in chapters)
         (c.id, c.status, c.sourceId, c.showId, c.showTitle, c.cover,
@@ -547,31 +576,47 @@ class _DesktopDownloadLibraryState extends State<DesktopDownloadLibrary> {
         ])),
         if (widget.trailing != null) ...[const SizedBox(width: 12), widget.trailing!],
       ])),
-      ?widget.header,
-      Expanded(child: visible.isEmpty
-        ? Center(child: Text(widget.collections.isEmpty
-            ? l10n.episodesYouDownloadAppearHere : l10n.noDownloadsMatchYourSearch))
-        : LayoutBuilder(builder: (context, bounds) {
-            // Responsive column count, never a screen-resolution assumption.
-            final width = math.max(1.0, bounds.maxWidth - 40);
-            final columns = math.max(1, (width / 184).floor());
-            final cardWidth = (width - (columns - 1) * 16) / columns;
-            final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-            return GridView.builder(key: const PageStorageKey('desktop-download-library'),
+      // The header (the download queue) and the poster grid share ONE
+      // scroll view: the queue sits above the grid and scrolls away with
+      // the page, so a long bulk queue can never sit on top of the saved
+      // shows. The queue caps its own height and scrolls its rows inside.
+      Expanded(child: LayoutBuilder(builder: (context, bounds) {
+        // Responsive column count, never a screen-resolution assumption.
+        final width = math.max(1.0, bounds.maxWidth - 40);
+        final columns = math.max(1, (width / 184).floor());
+        final cardWidth = (width - (columns - 1) * 16) / columns;
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        return CustomScrollView(key: const PageStorageKey('desktop-download-library'),
+          slivers: [
+            if (widget.header != null) SliverToBoxAdapter(child: widget.header),
+            if (visible.isEmpty)
+              // The empty message fills what is left under the queue.
+              SliverFillRemaining(hasScrollBody: false,
+                child: Center(child: Text(widget.collections.isEmpty
+                    ? l10n.episodesYouDownloadAppearHere
+                    : l10n.noDownloadsMatchYourSearch)))
+            else SliverPadding(
               padding: const EdgeInsets.fromLTRB(20, 2, 20, 24),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns, crossAxisSpacing: 16, mainAxisSpacing: 18,
-                mainAxisExtent: cardWidth * 1.25 + 100 * textScale),
-              itemCount: visible.length, itemBuilder: (context, i) {
-                final c = visible[i];
-                return DesktopContextMenuRegion(
-                  items: () => _menuFor(c),
-                  child: _DownloadPoster(key: ValueKey(c.key), collection: c,
-                    onTap: () => _click(c, visible),
-                    selecting: _selecting, selected: _selection.isSelected(c.key),
-                    onToggle: _canSelect && !_busy ? () => _toggle(c) : null));
-              });
-          })),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns, crossAxisSpacing: 16, mainAxisSpacing: 18,
+                  // Windows: the art box is a true 2:3 poster (width x 1.5),
+                  // the same shape as the other poster cards, so posters are
+                  // never cropped. Other platforms keep the older shape.
+                  mainAxisExtent: cardWidth * (defaultTargetPlatform == TargetPlatform.windows
+                      ? 1.5 : 1.25) + 100 * textScale),
+                delegate: SliverChildBuilderDelegate(childCount: visible.length,
+                  (context, i) {
+                    final c = visible[i];
+                    return DesktopContextMenuRegion(
+                      items: () => _menuFor(c),
+                      child: _DownloadPoster(key: ValueKey(c.key), collection: c,
+                        onTap: () => _click(c, visible),
+                        selecting: _selecting, selected: _selection.isSelected(c.key),
+                        onToggle: _canSelect && !_busy ? () => _toggle(c) : null));
+                  }))),
+          ]);
+      })),
     ]);
     // R1: same autofocus Focus, registered with the focus repair.
     if (!_canSelect) {
@@ -596,7 +641,7 @@ class _DesktopDownloadLibraryState extends State<DesktopDownloadLibrary> {
   }
 }
 
-/// Focusable poster with restrained hover motion and honest saved/error counts.
+/// Focusable poster with restrained hover motion and honest saved counts.
 class _DownloadPoster extends StatefulWidget {
   const _DownloadPoster({super.key, required this.collection, required this.onTap,
       this.selecting = false, this.selected = false, this.onToggle});
@@ -614,9 +659,25 @@ class _DownloadPoster extends StatefulWidget {
   State<_DownloadPoster> createState() => _DownloadPosterState();
 }
 
+/// The picture file a saved cover points to (a `file:` link), or null when
+/// the cover is a web picture. A link that cannot be read as a path counts
+/// as no file.
+File? _localCover(String cover) {
+  final uri = Uri.tryParse(cover);
+  if (uri == null || uri.scheme != 'file') return null;
+  try {
+    return File(DesktopStorage.relocatedAppPath(File.fromUri(uri).path));
+  } catch (_) {
+    return null;
+  }
+}
+
 class _DownloadPosterState extends State<_DownloadPoster> {
   bool _hover = false;
   bool _focus = false;
+
+  /// Set once this card was drawn while offline with a saved poster.
+  bool _preferSaved = false;
   @override
   Widget build(BuildContext context) {
     final c = widget.collection;
@@ -640,12 +701,58 @@ class _DownloadPosterState extends State<_DownloadPoster> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(child: Stack(fit: StackFit.expand, children: [
             ColoredBox(color: AppColors.surface2,
-            child: c.cover?.isNotEmpty == true ? LayoutBuilder(builder: (context, box) =>
-              ProgressiveArtwork(
-                preview: ResizeImage(CachedNetworkImageProvider(artworkPreviewUrl(c.cover!), headers: c.coverHeaders), width: 96),
-                full: ResizeImage(CachedNetworkImageProvider(desktopArtworkUrl(c.cover!), headers: c.coverHeaders),
-                  width: artworkDecodeWidth(box.maxWidth, MediaQuery.devicePixelRatioOf(context))),
-                fallback: fallback)) : fallback),
+            child: c.cover?.isNotEmpty == true || c.savedPosters.isNotEmpty
+                ? ValueListenableBuilder<bool>(
+                valueListenable: downloadArtworkOffline,
+                builder: (context, offline, _) {
+              // Offline: the saved poster opens at once. A card drawn offline
+              // keeps it, so the network coming back never swaps the picture.
+              if (offline && c.savedPosters.isNotEmpty) _preferSaved = true;
+              return LayoutBuilder(builder: (context, box) {
+              // Decode at the real screen pixels of the tile and fetch the
+              // smallest CDN size that covers them (sharp, but not a
+              // several-megabyte original for a small tile).
+              final decode = desktopArtworkDecodeWidth(box.maxWidth, MediaQuery.devicePixelRatioOf(context));
+              final fitWhole = defaultTargetPlatform == TargetPlatform.windows;
+              // The saved posters, then [next] when none of them opens.
+              Widget savedOr(Widget next, {String? except}) => SavedArtwork(
+                paths: [for (final path in c.savedPosters)
+                  if (except == null || !p.equals(path, except)) path],
+                fallback: next, decodeWidth: decode, fitWhole: fitWhole);
+              final cover = c.cover;
+              if (cover == null || cover.isEmpty) return savedOr(fallback);
+              // A show known only from files on disk has its poster saved
+              // next to them (file: link). The web image loader cannot read
+              // that, so the card stayed blank; open the file instead.
+              final local = _localCover(cover);
+              if (local != null) {
+                return ProgressiveArtwork(
+                  preview: ResizeImage(FileImage(local), width: decode),
+                  full: null,
+                  fitWhole: fitWhole,
+                  fallback: savedOr(fallback, except: local.path));
+              }
+              final previewUrl = artworkPreviewUrl(cover);
+              final fullUrl = desktopArtworkUrl(cover, targetWidth: decode);
+              // Same URL for both: the preview already has enough pixels, so
+              // load it once at the full decode width.
+              final staged = previewUrl != fullUrl;
+              Widget webOr(Widget next) => ProgressiveArtwork(
+                preview: ResizeImage(CachedNetworkImageProvider(previewUrl, headers: c.coverHeaders),
+                  width: staged ? 96 : decode),
+                full: staged
+                    ? ResizeImage(CachedNetworkImageProvider(fullUrl, headers: c.coverHeaders), width: decode)
+                    : null,
+                // Windows: art that is not poster-shaped is shown whole over
+                // a soft blurred copy instead of being cropped.
+                fitWhole: fitWhole,
+                fallback: next);
+              // Online: the web cover, and the saved poster only when it
+              // fails (no swap while it loads). Offline: the saved poster
+              // first, the web cover (maybe still cached) only after it.
+              return _preferSaved ? savedOr(webOr(fallback)) : webOr(savedOr(fallback));
+            });
+            }) : fallback),
             // Selection checkbox, shown only in selection mode.
             if (widget.selecting) Positioned(top: 8, left: 8, child: DecoratedBox(
               decoration: BoxDecoration(color: Colors.black.withValues(alpha: .55),
@@ -666,9 +773,9 @@ class _DownloadPosterState extends State<_DownloadPoster> {
                 maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
               const SizedBox(height: 4),
-              Text('${c.videos.any((r) => r.recoveredFromDisk) && c.videos.any((r) => !r.recoveredFromDisk) ? context.l10n.savedEpisodes : downloadSourceLabel(c.key.sourceId, c.videos)}${c.failed > 0 ? ' - ${context.l10n.queueCountFailed(c.failed)}' : ''}${c.pending > 0 ? ' - ${context.l10n.countActive(c.pending)}' : ''}',
+              Text('${c.videos.any((r) => r.recoveredFromDisk) && [...c.videos, ...c.failedVideos].any((r) => !r.recoveredFromDisk) ? context.l10n.savedEpisodes : downloadSourceLabel(c.key.sourceId, c.videos)}${c.pending > 0 ? ' - ${context.l10n.countActive(c.pending)}' : ''}',
                 maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: c.failed > 0 ? AppColors.accent : AppColors.textTertiary, fontSize: 11)),
+                style: const TextStyle(color: AppColors.textTertiary, fontSize: 11)),
             ])),
         ]))));
   }

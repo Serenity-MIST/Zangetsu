@@ -618,6 +618,50 @@ void main() {
     expect(src.log, contains('sources:https://b/3:src-b'));
   });
 
+  test('a source pinned by hand is asked again after it timed out', () async {
+    // The viewer picked it, so a slow answer must not put it on the skip list:
+    // that turned their next tap into "no sources" without trying anything.
+    await store.pin(_show, const SourceMatch(
+      sourceId: 'src-a',
+      showUrl: 'https://a/show',
+      showId: 'a',
+      showTitle: 'FMA',
+      pinned: true,
+    ));
+    final src = _SweepSrc(
+      aEps: const [
+        Episode(id: '1', title: 'Ep 1', number: 1, url: 'https://a/1'),
+        Episode(id: '2', title: 'Ep 2', number: 2, url: 'https://a/2'),
+      ],
+      bEps: const [
+        Episode(id: '1', title: 'Ep 1', number: 1, url: 'https://b/1'),
+        Episode(id: '2', title: 'Ep 2', number: 2, url: 'https://b/2'),
+      ],
+      hangs: const {'src-a'},
+    );
+    final matcher = SourceMatcher(
+      sources: src, store: store, prefs: prefs,
+      candidates: (_) => src.loadedSources,
+    );
+    final r = resolver(
+      sources: src,
+      matcher: matcher,
+      budget: const Duration(milliseconds: 60),
+    );
+
+    await expectLater(r.resolveForPlayback(_ep2), throwsA(anything));
+    src.log.clear();
+    // Another episode, so the remembered "nothing has it" for ep 2 isn't what
+    // answers — only the over-budget skip is under test.
+    await expectLater(
+      r.resolveForPlayback('zm://anime/mal:100/ep/1'),
+      throwsA(anything),
+    );
+
+    expect(src.log.where((l) => l.endsWith(':src-a')), isNotEmpty,
+        reason: 'a pinned source is tried every time, not skipped');
+  });
+
   test(
     'invalidateWinner clears over-budget so an episode tap retries',
     () async {
@@ -851,6 +895,60 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(src.log, isEmpty, reason: 'cancelled means cancelled');
   });
+
+  // Windows plan item R5: the late-mirror poll reads with the player's own
+  // Sub/Dub cut. The player plays dub while the show's detail was last
+  // loaded as sub: the old shared read (polledSources with the detail's cut)
+  // started a new sweep for sub; the poll's read must not.
+  test('polledWinnerSources reads only the winner of its own cut', () async {
+    final src = _PolledSrc(
+      aEps: const [
+        Episode(id: '1', title: 'Ep 1', number: 1, url: 'https://a/1'),
+        Episode(id: '2', title: 'Ep 2', number: 2, url: 'https://a/2'),
+      ],
+      bEps: const [],
+    );
+    final matcher = SourceMatcher(
+      sources: src,
+      store: store,
+      prefs: prefs,
+      candidates: (_) => src.loadedSources,
+    );
+    final r = resolver(sources: src, matcher: matcher, preferred: 'src-a');
+    // The player resolved dub; only a dub winner exists.
+    await r.resolveForPlayback(_ep2, category: 'dub');
+    expect(r.resolvedSourceId(_ep2, category: 'dub'), 'src-a');
+    src.log.clear();
+
+    // The other cut has no winner: "nothing more", and no search at all.
+    final sub = await r.polledWinnerSources(_ep2, category: 'sub');
+    expect(sub.done, isTrue);
+    expect(sub.sources, isEmpty);
+    expect(src.log, isEmpty, reason: 'a late-mirror read started a sweep');
+    expect(r.resolvedSourceId(_ep2, category: 'sub'), isNull);
+
+    // The playing cut reads the dub winner's own episode, nothing else.
+    final dub = await r.polledWinnerSources(_ep2, category: 'dub');
+    expect(dub.sources.map((s) => s.url), ['https://a/late-dub']);
+    expect(src.log, ['polled:https://a/2:src-a']);
+  });
+}
+
+/// Records late-link reads, and answers them with one extra mirror.
+class _PolledSrc extends _SweepSrc {
+  _PolledSrc({required super.aEps, required super.bEps});
+
+  @override
+  Future<({List<VideoSource> sources, bool done})> polledSources(
+    String episodeUrl, {
+    String? sourceId,
+  }) async {
+    log.add('polled:$episodeUrl:$sourceId');
+    return (
+      sources: const [VideoSource(url: 'https://a/late-dub')],
+      done: false,
+    );
+  }
 }
 
 /// Simulates a companion which answers after the in-process JS deadline.
@@ -872,7 +970,18 @@ class _SlowCompanion extends _SweepSrc {
     String query, {
     String category = 'sub',
     String? sourceId,
-  }) => super.search(query, category: category, sourceId: 'src-a');
+  }) async {
+    // Reuse src-a's catalogue, but tag the hits as this companion's own, as a
+    // real CloudStream provider would: the matcher keeps a hit's own source
+    // id outside Windows' try-first mode.
+    final hits = await super.search(
+      query,
+      category: category,
+      sourceId: 'src-a',
+    );
+    return [for (final h in hits) h.copyWith(sourceId: 'cs:Slow')];
+  }
+
   @override
   Future<List<Episode>> episodes(
     String url, {

@@ -13,9 +13,12 @@ import 'package:path/path.dart' as p;
 import 'file_audio_transaction.dart';
 import 'desktop_file_audio.dart';
 import 'desktop_audio_mux.dart';
+import 'desktop_dash_downloader.dart';
+import 'download_link_label.dart' show downloadServerName;
 import 'download_server_preference.dart';
 import 'transfer_slots.dart';
 import 'direct_file_connections.dart';
+import 'desktop_direct_resume.dart';
 import 'subtitle_selection.dart';
 import '../playback/playback_prefs.dart';
 import '../playback/skip_service.dart';
@@ -33,6 +36,7 @@ import 'package:hive/hive.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../boot_network.dart';
 import '../logging/app_logger.dart';
 import '../models/episode.dart';
 import '../models/video_source.dart';
@@ -129,9 +133,13 @@ class DownloadManager extends ChangeNotifier {
   static const String boxName = 'downloads';
   static const String _sharedDir = 'Zangetsu';
 
-  /// Never replace an explicitly requested cut with a known different cut.
-  /// Fully unlabelled lists may contain multi-audio files; keep those intact,
-  /// without treating this cut filter as proof of a file's audio language.
+  /// Keep only the requested cut's links.
+  ///
+  /// Phone and TV (upstream): filter only when the list clearly supplies both
+  /// cuts; single-cut and unlabelled lists stay untouched.
+  /// Windows: never replace an explicitly requested cut with a known different
+  /// cut, so any known cut filters. Fully unlabelled lists may contain
+  /// multi-audio files and stay intact on every platform.
   static List<VideoSource> sourcesForDownloadCategory(
     List<VideoSource> sources,
     String category,
@@ -143,10 +151,16 @@ class DownloadManager extends ChangeNotifier {
     };
     if (wanted == AudioKind.unknown) return sources;
 
-    final hasKnownCut = sources.any(
-      (source) => source.kind != AudioKind.unknown,
-    );
-    if (!hasKnownCut) return sources;
+    if (defaultTargetPlatform != TargetPlatform.windows) {
+      final hasSub = sources.any((source) => source.kind == AudioKind.sub);
+      final hasDub = sources.any((source) => source.kind == AudioKind.dub);
+      if (!hasSub || !hasDub) return sources;
+    } else {
+      final hasKnownCut = sources.any(
+        (source) => source.kind != AudioKind.unknown,
+      );
+      if (!hasKnownCut) return sources;
+    }
 
     return sources.where((source) => source.kind == wanted).toList();
   }
@@ -255,9 +269,15 @@ class DownloadManager extends ChangeNotifier {
     );
     _sub = dl.updates.listen(_onUpdate);
     if (Platform.isWindows) {
+      _raiseDesktopEngineLimit(dl);
+      // Rows waiting for the network try again the moment it is back.
+      BootConnectivity.instance.addReconnectTask(wakeNetworkWaiters);
       _desktopRecovery = _recoverDesktopTransfers();
       _retiredCleanup = _desktopRecovery!.then((_) async {
         if (_desktopRecoveryError == null) {
+          // First, so the queue panel does not list last session's dead
+          // entries for long (the library never shows them).
+          await _removeDeadRecords();
           await _cleanupRetiredCompletedFiles();
           await recoverLocalFiles();
           // Only boot-restored intent is rearmed here. Jobs accepted while
@@ -300,6 +320,55 @@ class DownloadManager extends ChangeNotifier {
     _listenTorrentDownloads();
     unawaited(_publishPreviouslyDownloadedSubtitles());
     unawaited(_recoverBackgroundHlsJobs());
+  }
+
+  /// How many tasks the Windows download engine may run at once: every
+  /// episode "Parallel downloads" allows, plus every connection
+  /// "Connections per download" gives each of them (a split file runs as one
+  /// parent task and one task per connection).
+  static const int desktopEngineTaskLimit =
+      DownloadPrefs.parallelMax * (DownloadPrefs.connectionsMax + 1);
+
+  /// background_downloader's desktop engine runs at most 10 tasks by
+  /// default, and a split file's connection tasks queue in that same line
+  /// behind their parent, which keeps its place while it waits for them. So
+  /// with 3 episodes at 8 connections only 7 connections ran in all, and 10
+  /// split episodes at once never moved. Our own slots already cap how many
+  /// episodes run, so the engine only needs room for all of them plus their
+  /// connections.
+  void _raiseDesktopEngineLimit(FileDownloader dl) {
+    try {
+      unawaited(
+        dl
+            .configure(
+              desktopConfig: (
+                Config.holdingQueue,
+                (desktopEngineTaskLimit, null, null),
+              ),
+            )
+            .then((results) {
+              for (final (item, error) in results) {
+                if (error.isEmpty) continue;
+                AppLogger.instance.log(
+                  '[download] engine config $item not applied — $error',
+                  level: 'W',
+                );
+              }
+            })
+            .catchError((Object e) {
+              AppLogger.instance.log(
+                '[download] engine limit not raised — $e',
+                level: 'W',
+              );
+            }),
+      );
+    } catch (e) {
+      // Test doubles of FileDownloader without configure().
+      AppLogger.instance.log(
+        '[download] engine limit not raised — $e',
+        level: 'W',
+      );
+    }
   }
 
   /// Desktop workers live in this process. Reconcile their real inventory
@@ -347,6 +416,26 @@ class DownloadManager extends ChangeNotifier {
           await _storeRestoredState(
             rec.copyWith(status: DownloadStatus.queued),
           );
+        } else if (await _hasSavedHlsProgress(rec) ||
+            await _hasDirectPartial(rec)) {
+          if (_disposed) return;
+          // An HLS or direct-file download the app closed on, with its
+          // progress saved: it carries on by itself from the saved segment
+          // (HLS) or the saved bytes (a Range request) after start-up.
+          await _storeRestoredState(
+            rec.copyWith(
+              status: DownloadStatus.queued,
+              autoResumePending: true,
+              retryAt: () => null,
+              retryHost: () => null,
+            ),
+          );
+          final restored = _records[rec.id];
+          if (restored != null &&
+              restored.storageKey == rec.storageKey &&
+              restored.status == DownloadStatus.queued) {
+            _restoredPendingRetries[rec.id] = rec.storageKey;
+          }
         } else {
           // Preserve partial bytes and metadata. Resume resolves a fresh URL
           // rather than leaving a dead process's job permanently downloading.
@@ -360,6 +449,16 @@ class DownloadManager extends ChangeNotifier {
       // Fail closed: an unknown native inventory cannot safely admit more work.
       _desktopRecoveryError = error;
     }
+  }
+
+  /// Windows: true when [rec] has a resumable HLS partial (and its progress
+  /// file) on disk.
+  Future<bool> _hasSavedHlsProgress(DownloadRecord rec) async {
+    if (!Platform.isWindows || rec.isTorrent || rec.filePath != null) {
+      return false;
+    }
+    final output = _windowsHlsOutputOrNull(rec);
+    return output != null && await HlsDownloader.hasResumableProgress(output);
   }
 
   /// Startup completion includes durable state/compaction, not just labels.
@@ -376,6 +475,180 @@ class DownloadManager extends ChangeNotifier {
   /// Snapshot barrier for background restart cleanup without blocking Home.
   @visibleForTesting
   Future<void> get retiredCleanupCompleted => _retiredCleanup;
+
+  /// Subtitle files share the video's name but are not video data.
+  static const Set<String> _sidecarExtensions = {
+    '.vtt',
+    '.srt',
+    '.ass',
+    '.ssa',
+    '.sub',
+  };
+
+  /// Windows start-up: removes downloads that failed (or turned out
+  /// unsupported) in an earlier session and left nothing behind. The queue
+  /// panel showed the reason when it happened; afterwards such an entry could
+  /// never turn into a file, yet it stayed for ever. Entries with any file or
+  /// partial data stay until the user retries or deletes them.
+  Future<void> _removeDeadRecords() async {
+    var removed = 0;
+    // One directory listing per show folder, however many entries it has.
+    final listings = <String, List<FileSystemEntity>>{};
+    // Oldest first, so the entry kept for a show (below) is its newest.
+    final records = _records.values.toList()
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    for (final rec in records) {
+      if (_disposed) return;
+      try {
+        if (!await _isDeadRecord(rec, listings)) continue;
+        // A retry or a new download started during the disk checks wins.
+        if (_disposed || !identical(_records[rec.id], rec)) continue;
+        if (_isLastLinkToShow(rec)) {
+          _keptForShowLink[rec.id] = rec.storageKey;
+          continue;
+        }
+        await delete(rec);
+        removed++;
+      } catch (_) {
+        // Unsure, or it could not be removed: keep it, the next start retries.
+      }
+    }
+    if (removed > 0) {
+      AppLogger.instance.log(
+        '[download] removed $removed failed download(s) with nothing saved',
+      );
+    }
+  }
+
+  /// Dead entries kept only because they hold a show's page link, ids and
+  /// cover (record id to storage key). Never listed or retried; a new
+  /// download of that episode gets a new storage key and is listed as usual.
+  final Map<String, String> _keptForShowLink = {};
+
+  bool _isHiddenLink(DownloadRecord r) =>
+      (r.status == DownloadStatus.failed ||
+          r.status == DownloadStatus.unsupported) &&
+      _keptForShowLink.containsKey(r.id) &&
+      _keptForShowLink[r.id] == r.storageKey;
+
+  /// Files found on disk know no provider: the library opens their show page
+  /// through a provider entry with the same title. True when [rec] is the
+  /// last such entry of its show.
+  bool _isLastLinkToShow(DownloadRecord rec) {
+    final title = downloadTitleKey(rec.showTitle);
+    if (title.isEmpty) return false;
+    var foundOnDisk = false;
+    for (final other in _records.values) {
+      if (other.id == rec.id) continue;
+      final sameShow =
+          other.sourceId == rec.sourceId && other.showId == rec.showId;
+      if (!other.recoveredFromDisk) {
+        if (sameShow) return false;
+      } else if (sameShow || downloadTitleKey(other.showTitle) == title) {
+        foundOnDisk = true;
+      }
+    }
+    return foundOnDisk;
+  }
+
+  /// True only for a failed / unsupported entry with no file, no partial
+  /// bytes, nothing to resume and no work in progress. Anything that cannot
+  /// be checked (a drive that is not plugged in) counts as alive.
+  Future<bool> _isDeadRecord(
+    DownloadRecord rec,
+    Map<String, List<FileSystemEntity>> listings,
+  ) async {
+    if (rec.status != DownloadStatus.failed &&
+        rec.status != DownloadStatus.unsupported) {
+      return false;
+    }
+    if (rec.recoveredFromDisk || rec.pendingAudioFinalization) return false;
+    // A finished download whose file is away (drive unplugged, folder moved)
+    // is not a failed download: it comes back when the file does.
+    if (rec.isSavedFileAway) return false;
+    // An interrupted audio swap left a journal beside the file.
+    if (rec.error == FileAudioTransaction.recoveryError) return false;
+    if (_tasks.containsKey(rec.id) ||
+        _finalizationDone.containsKey(rec.id) ||
+        _foregroundHlsAttempts.containsKey(rec.id) ||
+        _sweeping.contains(rec.id) ||
+        torrentProgress.containsKey(rec.id)) {
+      return false;
+    }
+    if (rec.isTorrent && rec.progress > 0) return false;
+    // Media this entry owns, including older copies a retry kept.
+    for (final path in {
+      rec.filePath,
+      rec.supersededPath,
+      ...rec.retainedMediaPaths,
+    }.whereType<String>()) {
+      if (path.isEmpty) continue;
+      if (isUriPath(path)) return false;
+      if (await File(path).exists()) return false;
+      if (!await _storageAccessible(path)) return false;
+      // An interrupted audio swap holds the video in a hidden folder beside
+      // its place, also after a Retry cleared the message that said so.
+      final siblings = await _cachedListing(p.dirname(path), listings);
+      for (final entity in siblings) {
+        if (entity is Directory &&
+            p.basename(entity.path).startsWith('.zangetsu-file-audio-') &&
+            await File(
+              p.join(entity.path, FileAudioTransaction.journalName),
+            ).exists()) {
+          return false;
+        }
+      }
+    }
+    // Partial HLS / DASH files sit in the show folder under the entry's name.
+    String? folder;
+    try {
+      folder = _windowsVideoDirectory(rec);
+    } catch (_) {
+      // No download folder was ever chosen: nothing can be in it.
+    }
+    if (folder != null) {
+      if (!await _storageAccessible(p.join(folder, 'x'))) return false;
+      final listing = await _cachedListing(folder, listings);
+      final stem = _mediaFileStem(rec);
+      for (final entity in listing) {
+        final name = p.basename(entity.path);
+        if (!name.startsWith(stem) ||
+            _sidecarExtensions.contains(p.extension(name).toLowerCase())) {
+          continue;
+        }
+        if (entity is! File || await entity.length() > 0) return false;
+      }
+    }
+    // Partial direct-file bytes are kept by the native downloader in its own
+    // temp folder; its resume data tells whether there are any. (The HLS job
+    // journal is not asked: Windows never writes one.) An unsupported
+    // episode has no Retry, so leftover bytes of an older try are no use.
+    if (rec.status == DownloadStatus.unsupported) return true;
+    bool partial;
+    try {
+      partial = await _fileDownloader
+          .taskCanResume(
+            DownloadTask(taskId: rec.id, url: 'https://localhost/'),
+          )
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+      partial = rec.progress > 0;
+    }
+    return !partial;
+  }
+
+  /// The entries of [folder], read once per clean-up; none when it is gone.
+  static Future<List<FileSystemEntity>> _cachedListing(
+    String folder,
+    Map<String, List<FileSystemEntity>> listings,
+  ) async {
+    final cached = listings[folder];
+    if (cached != null) return cached;
+    final dir = Directory(folder);
+    return listings[folder] = await dir.exists()
+        ? await dir.list(followLinks: false).toList()
+        : const [];
+  }
 
   /// Retire only files backed by an intact saved replacement. Keep metadata
   /// for unavailable volumes so an unplugged drive is never mistaken for a
@@ -624,6 +897,12 @@ class DownloadManager extends ChangeNotifier {
     });
   }
 
+  /// Apply completion markers the background service wrote while the UI was
+  /// away (app backgrounded or killed), finalizing + marking done. Safe to
+  /// call on every resume: handled markers are deleted, and records already
+  /// done/canceled are skipped. Non-blocking; call with unawaited.
+  Future<void> reconcileBackgroundResults() => _reconcileServiceResults();
+
   /// Read completion markers written by the service while the app was killed,
   /// apply them to records, then delete them.
   Future<void> _reconcileServiceResults() async {
@@ -723,6 +1002,7 @@ class DownloadManager extends ChangeNotifier {
       _registeredBackgroundWork = false;
     }
     _disposed = true;
+    BootConnectivity.instance.removeReconnectTask(wakeNetworkWaiters);
     _retryScheduler.dispose();
     _pendingAudioResumes.clear();
     _sub?.cancel();
@@ -751,8 +1031,9 @@ class DownloadManager extends ChangeNotifier {
       _records.values.where((r) => runningStatuses.contains(r.status)).length;
 
   /// Everything the Windows queue panel lists (dl-5): running, waiting,
-  /// paused and failed items, in queue order (oldest first) with the item
-  /// currently transferring before the ones still waiting.
+  /// paused, failed and unsupported items, in queue order (oldest first) with
+  /// the item currently transferring before the ones still waiting. The
+  /// library hides failed ones, so this is where they are told and cleared.
   List<DownloadRecord> get queueItems {
     int rank(DownloadRecord r) => switch (r.status) {
       DownloadStatus.downloading || DownloadStatus.finalizing => 0,
@@ -767,7 +1048,9 @@ class DownloadManager extends ChangeNotifier {
               (r) =>
                   runningStatuses.contains(r.status) ||
                   r.status == DownloadStatus.paused ||
-                  r.status == DownloadStatus.failed,
+                  ((r.status == DownloadStatus.failed ||
+                          r.status == DownloadStatus.unsupported) &&
+                      !_isHiddenLink(r)),
             )
             .toList()
           ..sort((a, b) {
@@ -1271,8 +1554,17 @@ class DownloadManager extends ChangeNotifier {
       await Permission.notification.request();
     } catch (_) {}
 
+    // First-episode-first: dispatch in (season, number) order so E1 resolves +
+    // starts before later episodes, regardless of selection order upstream.
+    // The HLS queue and MP4 queue are both FIFO, so dispatch order is start
+    // order. ponytail: sort here, not in every caller.
+    final ordered = [...episodes]
+      ..sort((a, b) {
+        final s = (a.season ?? 0).compareTo(b.season ?? 0);
+        return s != 0 ? s : (a.number ?? 0).compareTo(b.number ?? 0);
+      });
     final pending = <DownloadRecord>[];
-    for (final ep in episodes) {
+    for (final ep in ordered) {
       final id = _idFor(sourceId, showId, ep.id, category: category);
       // Taken up front so a skipped (active/done) episode cannot leave a stale
       // source hint behind for a later, unrelated enqueue of the same id.
@@ -1440,6 +1732,15 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
     // The user's chosen source first, then the other mirrors as fallback (so a
     // dead mirror auto-advances instead of just failing).
+    if (!Platform.isWindows) {
+      // Phone and TV keep upstream's order: the picked source, every mirror.
+      _candidates[rec.id] = [
+        source,
+        ...fallbacks.where((s) => s.url != source.url),
+      ];
+      await _enqueueTaskFor(rec, source);
+      return;
+    }
     final eligible = rec.serverPreference!.prioritize(
       sourcesForDownloadCategory([
         source,
@@ -1498,9 +1799,70 @@ class DownloadManager extends ChangeNotifier {
     DownloadRecord rec,
     List<VideoSource> sources,
   ) {
+    // Windows: a batch the viewer pointed at a DASH server ("MovieBox
+    // (Original) DASH") downloads that server through the bundled engine.
+    // Auto and every other server keep the old order, where DASH is skipped.
+    return rankForRecord(
+      rec,
+      sources,
+      desktopDash: Platform.isWindows && _dashDownloader.available,
+    );
+  }
+
+  /// The ranking behind [_rankedForRecord], free of platform checks so it
+  /// can be tested. [desktopDash] says this build can save DASH (Windows
+  /// with the bundled engine). Without a DASH pin it is the old order:
+  /// non-DASH links by quality, then the server preference.
+  @visibleForTesting
+  static List<VideoSource> rankForRecord(
+    DownloadRecord rec,
+    List<VideoSource> sources, {
+    required bool desktopDash,
+  }) {
+    final dash = desktopDash ? _dashRankedForRecord(rec, sources) : null;
+    if (dash != null) return dash;
     final byQuality = _ranked(sources, rec.quality, category: rec.category);
     return rec.serverPreference?.prioritize(byQuality) ?? byQuality;
   }
+
+  /// The DASH links of the server [rec] was pinned to, when that server is a
+  /// DASH one; null otherwise (the caller then keeps its normal, DASH-free
+  /// ranking). The other links stay behind them as fallbacks. Encrypted
+  /// (DRM) DASH never counts: ffmpeg would copy the locked tracks into a
+  /// file that cannot play.
+  static List<VideoSource>? _dashRankedForRecord(
+    DownloadRecord rec,
+    List<VideoSource> sources,
+  ) {
+    final pref = rec.serverPreference;
+    if (pref == null || pref.label.isEmpty) return null;
+    final picked = pref.label.toLowerCase();
+    final byCategory = sourcesForDownloadCategory(sources, rec.category);
+    // Only clear (non-DRM) DASH links carrying the picked server's name.
+    final dashOfPick = pref
+        .prioritize(byCategory.where((s) => isDash(s) && !s.isDrm).toList())
+        .where((s) => downloadServerName(s).toLowerCase() == picked)
+        .toList();
+    if (dashOfPick.isEmpty) return null;
+    final rest = _ranked(sources, rec.quality, category: rec.category);
+    return [...dashOfPick, ...pref.prioritize(rest)];
+  }
+
+  /// Saves DASH streams on Windows (bundled ffmpeg). Made on first use.
+  late final DesktopDashDownloader _dashDownloader = DesktopDashDownloader(
+    dio: _dio,
+    // Offline time is not a stall, and a run the network ended starts again.
+    networkDown: () => networkOffline(),
+    waitForNetwork: () => waitForNetwork(),
+  );
+
+  /// True when [source] is clear (non-DRM) DASH and this Windows build can
+  /// download it. Encrypted DASH keeps the old path, which refuses it.
+  bool _usesDesktopDash(VideoSource source) =>
+      Platform.isWindows &&
+      isDash(source) &&
+      !source.isDrm &&
+      _dashDownloader.available;
 
   /// Source resolution must not revive a paused, replaced or disposed Windows job.
   bool _resolutionRetired(DownloadRecord rec) => Platform.isWindows
@@ -1514,10 +1876,22 @@ class DownloadManager extends ChangeNotifier {
     _put(rec.copyWith(status: DownloadStatus.resolving));
     notifyListeners();
     try {
-      final sources = await _sourcesForSavedCategory(rec);
+      // Windows resolves the saved cut (and any source the viewer picked);
+      // phone and TV keep asking the record's own source.
+      final sources = Platform.isWindows
+          ? await _sourcesForSavedCategory(rec)
+          : await _repo.sources(rec.episodeUrl, sourceId: rec.sourceId);
       if (_resolutionRetired(rec)) return; // canceled while resolving
-      final ranked = _rankedForRecord(rec, sources);
+      var ranked = Platform.isWindows
+          ? _rankedForRecord(rec, sources)
+          : _ranked(sources, rec.quality, category: rec.category);
       if (ranked.isEmpty) {
+        // Windows, network down: an empty answer is the drop, not a stream
+        // the app cannot save. Wait for the network and resolve again.
+        if (Platform.isWindows && networkOffline()) {
+          await _queueNetworkWait(rec);
+          return;
+        }
         // Everything this source offers is a manifest. Another source may
         // serve real files — that is worth trying before saying no.
         if (await _tryAnotherSource(rec) || _resolutionRetired(rec)) return;
@@ -1536,6 +1910,13 @@ class DownloadManager extends ChangeNotifier {
         notifyListeners();
         return;
       }
+      // Windows: go back to the server the saved HLS progress came from, so
+      // a network wait or a link refresh carries on there instead of
+      // restarting on the first server of the list.
+      if (Platform.isWindows) {
+        ranked = await _preferSavedHlsSource(rec, ranked);
+      }
+      if (_resolutionRetired(rec)) return;
       _candidates[rec.id] = ranked;
       await _enqueueTaskFor(rec, ranked.first);
     } catch (e) {
@@ -1550,6 +1931,22 @@ class DownloadManager extends ChangeNotifier {
         );
         await _queueHostRetry(rec, response.realUri, received429: true);
         return;
+      }
+      // Windows: the lookup failed because the connection did. Try again
+      // later (sooner on reconnect) rather than fail the row; capped so a
+      // provider that is really down still fails visibly.
+      if (Platform.isWindows && (networkOffline() || isNetworkFailure(e))) {
+        final strikes = (_networkStrikes[rec.id] ?? 0) + 1;
+        _networkStrikes[rec.id] = strikes;
+        if (networkOffline() || strikes <= _networkStrikeLimit) {
+          AppLogger.instance.log(
+            '[download] resolve network-wait — ${rec.showTitle} · '
+            '${rec.episodeTitle}',
+            level: 'W',
+          );
+          await _queueNetworkWait(rec);
+          return;
+        }
       }
       AppLogger.instance.log(
         'download resolve failed (${rec.showTitle}): $e',
@@ -1569,6 +1966,13 @@ class DownloadManager extends ChangeNotifier {
   /// enqueued or the record was canceled, false when mirrors are exhausted.
   Future<bool> _tryNext(DownloadRecord rec) async {
     if (_isCanceled(rec.id)) return true;
+    // Windows: with the network down every mirror fails at once, so moving
+    // on would burn through all of them in seconds and fail the row. Wait
+    // for the network instead, then resolve the episode again.
+    if (Platform.isWindows && !rec.isTorrent && networkOffline()) {
+      await _queueNetworkWait(rec);
+      return true;
+    }
     final cands = _candidates[rec.id];
     if (cands != null && cands.length > 1) {
       cands.removeAt(0); // drop the one that just failed
@@ -1605,7 +2009,9 @@ class DownloadManager extends ChangeNotifier {
     // A job tied to a source the viewer picked (or to a hand-picked server)
     // must not silently switch sources: that is how a download came back as
     // a different show or episode. It fails visibly instead.
-    if (rec.resolveSourceId != null || rec.serverPreference?.exact == true) {
+    // Windows only; phone and TV keep upstream's sweep for every job.
+    if (Platform.isWindows &&
+        (rec.resolveSourceId != null || rec.serverPreference?.exact == true)) {
       return false;
     }
     if (_sweeping.contains(rec.id)) {
@@ -1615,8 +2021,13 @@ class DownloadManager extends ChangeNotifier {
     try {
       final next = await GetIt.I<MetadataRepository>().sourcesWhere(
         rec.episodeUrl,
-        (streams) => _rankedForRecord(rec, streams).isNotEmpty,
-        category: rec.category,
+        Platform.isWindows
+            ? (streams) => _rankedForRecord(rec, streams).isNotEmpty
+            : (streams) => sourcesForDownloadCategory(
+                streams,
+                rec.category,
+              ).any((s) => !isDash(s)),
+        category: Platform.isWindows ? rec.category : null,
       );
       if (_isCanceled(rec.id)) return true;
       final byQuality = _ranked(
@@ -1624,7 +2035,9 @@ class DownloadManager extends ChangeNotifier {
         rec.quality,
         category: rec.category,
       );
-      final ranked = rec.serverPreference?.prioritize(byQuality) ?? byQuality;
+      final ranked = Platform.isWindows
+          ? rec.serverPreference?.prioritize(byQuality) ?? byQuality
+          : byQuality;
       if (ranked.isEmpty) return false;
       AppLogger.instance.log(
         '[download] ${rec.showTitle} · ${rec.episodeTitle}: swept past the '
@@ -1839,11 +2252,17 @@ class DownloadManager extends ChangeNotifier {
       lease.release();
       return;
     }
-    if (_isHls(source)) {
+    // DASH (Windows) uses the same detached-worker bookkeeping as HLS: an
+    // in-process transfer that holds the lease until it ends.
+    final dash = _usesDesktopDash(source);
+    if (_isHls(source) || dash) {
       _scheduleSubtitles(rec, source);
       // Scheduling returns now, allowing a bulk operation to queue its other
       // episodes. The lease lasts until the actual HLS transfer finishes.
-      final work = _startHlsDownload(rec, source, lease: lease)
+      final transfer = dash
+          ? _startDashDownload(rec, source, lease: lease)
+          : _startHlsDownload(rec, source, lease: lease);
+      final work = transfer
           .whenComplete(lease.release)
           .catchError((Object error) {
             // Cleanup/storage failures must finish this detached operation too.
@@ -1921,6 +2340,15 @@ class DownloadManager extends ChangeNotifier {
       await _startTorrentDownload(rec, source);
       return;
     }
+    if (Platform.isWindows && _directDiscards.containsKey(rec.id)) {
+      // An older attempt's leftovers are still being removed; its chunk
+      // names equal this attempt's, so start only once that is done.
+      await _awaitDirectDiscard(rec.id);
+      if (_isCanceled(rec.id) || _disposed) {
+        _desktopSlots.release(rec.id);
+        return;
+      }
+    }
     final filename = '${_mediaFileStem(rec)}${_ext(source.url)}';
     final displayName =
         '${rec.showTitle} · E${rec.episodeNumber?.toInt() ?? ''}';
@@ -1973,7 +2401,9 @@ class DownloadManager extends ChangeNotifier {
                 ? BaseDirectory.root
                 : BaseDirectory.applicationDocuments,
             updates: Updates.statusAndProgress,
-            retries: 5,
+            // Windows: the engine's most (10). A weak connection drops often,
+            // and each engine retry is cheaper than the app's own wait.
+            retries: Platform.isWindows ? 10 : 5,
             allowPause: true,
             displayName: displayName,
           );
@@ -2071,14 +2501,379 @@ class DownloadManager extends ChangeNotifier {
   }
 
   /// Windows HLS requests share persisted host limits with direct-file jobs.
-  HlsDownloader _desktopHlsDownloader({HlsAudioMux? muxAudio}) => HlsDownloader(
+  /// [resilient] is for the episode video itself: it waits out network drops
+  /// and carries on from the saved segment (see [HlsDownloader.resilient]).
+  HlsDownloader _desktopHlsDownloader({
+    HlsAudioMux? muxAudio,
+    bool resilient = false,
+  }) => HlsDownloader(
     _dio,
     muxAudio: muxAudio,
     isHostCoolingDown: (uri) =>
         _downloadPrefs.hostCooldownUntil(uri, now: _retryScheduler.now()) !=
         null,
     onRateLimited: _rememberDownloadHostCooldown,
+    resilient: resilient,
+    waitForNetwork: resilient ? () => waitForNetwork() : null,
+    retryDelays: resilient ? hlsRetryDelays : null,
+    networkPatience: hlsNetworkPatience,
   );
+
+  // ── Weak network (Windows) ────────────────────────────────────────────────
+
+  /// True while the app knows the network is down. Tests replace it.
+  @visibleForTesting
+  bool Function() networkOffline = () =>
+      BootConnectivity.instance.offline.value;
+
+  /// Completes when the network is up again (at once when it already is).
+  /// Tests replace it.
+  @visibleForTesting
+  Future<void> Function() waitForNetwork = _waitUntilOnline;
+
+  /// Waits between tries of one failed HLS request; null keeps the
+  /// downloader's own (1, 2, 4, 8, then 15 s). Tests make them short.
+  @visibleForTesting
+  List<Duration>? hlsRetryDelays;
+
+  /// How long one HLS request may keep failing while the network looks up
+  /// before the run stops and the row waits (see [networkRetryDelay]).
+  @visibleForTesting
+  Duration hlsNetworkPatience = const Duration(minutes: 3);
+
+  /// How long a row waits before trying again after the network failed it.
+  /// The reconnect hook wakes it sooner when the network comes back.
+  @visibleForTesting
+  Duration networkRetryDelay = const Duration(seconds: 15);
+
+  /// Network give-ups in a row with no new segment saved. After this many
+  /// while the network looks up, the host itself is treated as down and the
+  /// normal next-mirror path runs, so a dead host cannot wait forever.
+  static const int _networkStrikeLimit = 5;
+  final Map<String, int> _networkStrikes = {};
+
+  /// Fresh stream links fetched after a 403/410 in a row; capped so an
+  /// always-refusing host cannot loop.
+  static const int _linkRefreshLimit = 3;
+  final Map<String, int> _linkRefreshes = {};
+
+  static Future<void> _waitUntilOnline() {
+    final net = BootConnectivity.instance;
+    // A request just failed: check now instead of at the next timer tick.
+    net.suspectOffline();
+    if (!net.offline.value) return Future.value();
+    final back = Completer<void>();
+    void check() {
+      if (net.offline.value || back.isCompleted) return;
+      net.offline.removeListener(check);
+      back.complete();
+    }
+
+    net.offline.addListener(check);
+    return back.future;
+  }
+
+  /// Puts [snapshot] back in line to try again after [delay], keeping its
+  /// storage key and file so the next run carries on where this one stopped.
+  /// Holds no transfer slot while it waits. Returns false when the row is no
+  /// longer this job's (canceled, replaced) or the user paused it.
+  Future<bool> _queueNetworkWait(
+    DownloadRecord snapshot, {
+    Duration? delay,
+    String message = 'Waiting for the network to come back',
+  }) async {
+    if (!_ownsDownloadGeneration(snapshot)) return false;
+    final current = _records[snapshot.id]!;
+    if (current.status == DownloadStatus.paused) return false;
+    final wait =
+        delay ??
+        (networkOffline() ? const Duration(seconds: 60) : networkRetryDelay);
+    final waiting = current.copyWith(
+      status: DownloadStatus.queued,
+      retryAt: () => _retryScheduler.now().add(wait).millisecondsSinceEpoch,
+      retryHost: () => null,
+      autoResumePending: true,
+      error: () => message,
+    );
+    _tasks.remove(waiting.id);
+    _records[waiting.id] = waiting;
+    try {
+      await _box.put(waiting.id, waiting.toMap());
+    } catch (_) {
+      // Not saved: the timer below still brings it back while the app runs.
+    }
+    if (!_ownsDownloadGeneration(waiting) ||
+        _records[waiting.id]?.status != DownloadStatus.queued) {
+      return false;
+    }
+    _armPendingRetry(_records[waiting.id]!);
+    if (!_disposed) notifyListeners();
+    return true;
+  }
+
+  /// Reconnect hook: every row waiting for the network tries again now
+  /// instead of waiting out its timer. Rows waiting on a host's rate limit
+  /// (they name a host) keep their wait.
+  @visibleForTesting
+  Future<void> wakeNetworkWaiters() async {
+    if (_disposed || !Platform.isWindows) return;
+    final now = _retryScheduler.now().millisecondsSinceEpoch;
+    for (final rec in _records.values.toList()) {
+      if (rec.isTorrent ||
+          rec.status != DownloadStatus.queued ||
+          !rec.autoResumePending ||
+          rec.retryAt == null ||
+          rec.retryHost != null ||
+          rec.retryAt! <= now) {
+        continue;
+      }
+      final ready = rec.copyWith(retryAt: () => now);
+      _records[rec.id] = ready;
+      _armPendingRetry(ready);
+    }
+  }
+
+  /// One log line per stopped Windows HLS run: the reason code and how far
+  /// it got, never a link.
+  void _logHlsStop(DownloadRecord rec, HlsDownloader? hls, String failure) {
+    final reason = failure.length > 120 ? failure.substring(0, 120) : failure;
+    final episode = rec.episodeNumber?.toInt();
+    final at = hls == null
+        ? ''
+        : ' seg ${hls.segmentsWritten}/${hls.segmentsTotal}'
+              '${hls.resumedFrom > 0 ? ' (resumed at ${hls.resumedFrom})' : ''}';
+    AppLogger.instance.log(
+      '[download] HLS $reason — ${rec.showTitle} · '
+      '${episode == null ? rec.episodeTitle : 'E$episode'}$at',
+      level: failure == HlsDownloader.networkResult ? 'W' : 'E',
+    );
+  }
+
+  /// Windows HLS outcomes that should try again later on the same file
+  /// rather than move to another mirror. Returns true when handled.
+  Future<bool> _retryHlsLater(
+    DownloadRecord rec,
+    HlsDownloader hls,
+    String failure,
+    TransferLease? lease,
+  ) async {
+    switch (failure) {
+      case HlsDownloader.networkResult:
+        final strikes = hls.segmentsWritten > hls.resumedFrom
+            ? 1
+            : (_networkStrikes[rec.id] ?? 0) + 1;
+        _networkStrikes[rec.id] = strikes;
+        if (strikes > _networkStrikeLimit && !networkOffline()) return false;
+        lease?.release();
+        await _queueNetworkWait(rec);
+        return true;
+      case HlsDownloader.expiredResult:
+        // Counted only while no new segment is saved between refreshes: on
+        // a slow line, links that expire every so often must not end a
+        // download that keeps moving.
+        final refreshes = hls.segmentsWritten > hls.resumedFrom
+            ? 1
+            : (_linkRefreshes[rec.id] ?? 0) + 1;
+        _linkRefreshes[rec.id] = refreshes;
+        if (refreshes > _linkRefreshLimit) return false;
+        lease?.release();
+        // Fetch the stream link again now; the saved segments are kept.
+        await _queueNetworkWait(
+          rec,
+          delay: Duration.zero,
+          message: 'Refreshing the stream link',
+        );
+        return true;
+      case HlsDownloader.busyResult:
+        lease?.release();
+        await _queueNetworkWait(
+          rec,
+          delay: const Duration(seconds: 5),
+          message: 'Waiting for the earlier attempt to stop',
+        );
+        return true;
+      case HlsDownloader.finishLaterResult:
+        // Every segment is saved; only the final rename failed. Nothing is
+        // lost by waiting, and the next run only renames the file.
+        lease?.release();
+        await _queueNetworkWait(
+          rec,
+          delay: const Duration(seconds: 30),
+          message: 'Waiting to save the finished file (is it open somewhere?)',
+        );
+        return true;
+    }
+    return false;
+  }
+
+  /// Where the Windows HLS download of [rec] is saved.
+  String _windowsHlsOutput(DownloadRecord rec) =>
+      '${_windowsVideoDirectory(rec)}/${_mediaFileStem(rec)}.ts';
+
+  /// [_windowsHlsOutput], or null when the folder cannot be worked out (no
+  /// download folder chosen yet).
+  String? _windowsHlsOutputOrNull(DownloadRecord rec) {
+    try {
+      return _windowsHlsOutput(rec);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The server and quality of [source], saved with HLS progress so a later
+  /// run can find the same server again. No link in it.
+  static String _hlsSourceTag(VideoSource source) =>
+      '${downloadServerName(source)}|${source.quality ?? ''}'.toLowerCase();
+
+  /// True when [rec] still owns a finished file at [path] (its saved file, or
+  /// an older copy it keeps until a replacement is done).
+  static bool _keepsMediaPath(DownloadRecord rec, String path) {
+    String norm(String value) =>
+        p.normalize(value).replaceAll('/', r'\').toLowerCase();
+    final target = norm(path);
+    return [
+      rec.filePath,
+      rec.supersededPath,
+      ...rec.retainedMediaPaths,
+    ].any((kept) => kept != null && norm(kept) == target);
+  }
+
+  /// Windows: moves the server the saved HLS progress of [rec] came from to
+  /// the front of [ranked]. Leaves the order alone when there is no saved
+  /// progress or that server is not offered this time.
+  Future<List<VideoSource>> _preferSavedHlsSource(
+    DownloadRecord rec,
+    List<VideoSource> ranked,
+  ) async {
+    if (rec.isTorrent || ranked.length < 2) return ranked;
+    final output = _windowsHlsOutputOrNull(rec);
+    if (output == null) return ranked;
+    final tag = await HlsDownloader.readSourceTag(output);
+    if (tag == null) return ranked;
+    final at = ranked.indexWhere((s) => _hlsSourceTag(s) == tag);
+    if (at <= 0) return ranked;
+    return [ranked[at], ...ranked.take(at), ...ranked.skip(at + 1)];
+  }
+
+  /// Windows: removes the resumable leftovers of an HLS download once its
+  /// running attempt (if any) has stopped. Used by cancel and delete.
+  Future<void> _discardHlsPartial(DownloadRecord rec) async {
+    if (!Platform.isWindows || rec.isTorrent) return;
+    try {
+      final output = _windowsHlsOutput(rec);
+      final running = _foregroundHlsAttempts[rec.id];
+      if (running != null && running.storageKey == rec.storageKey) {
+        await running.done.catchError((Object _) {});
+      }
+      await HlsDownloader.discardPartial(output);
+    } catch (_) {
+      // Best effort: a leftover partial is never shown as an episode.
+    }
+  }
+
+  /// Windows: true when a direct-file download of [rec] left a partial and its
+  /// validators on disk, so a new attempt carries on with a Range request
+  /// instead of starting at 0 (see [DesktopDirectResume]).
+  Future<bool> _hasDirectPartial(DownloadRecord rec) async {
+    if (!Platform.isWindows || rec.isTorrent || rec.filePath != null) {
+      return false;
+    }
+    try {
+      final directory = _windowsVideoDirectory(rec);
+      final stem = _mediaFileStem(rec);
+      if (await DesktopDirectResume.hasProgress(directory, stem)) return true;
+      // A DASH save keeps its finished video or audio part the same way.
+      if (await DesktopDashDownloader.hasProgress(
+        p.join(directory, '$stem.mp4'),
+      )) {
+        return true;
+      }
+    } catch (_) {
+      // No download folder chosen yet; chunk partials may still exist.
+    }
+    // A multi-connection download keeps its partials per chunk in the temp
+    // folder instead of `<video>.dlpart`.
+    try {
+      return await DesktopDirectResume.hasChunkProgress(
+        (await getTemporaryDirectory()).path,
+        rec.id,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Windows: removes the resumable leftovers of a direct-file download of
+  /// [rec] (its `.dlpart` files and any chunk partials). Used by cancel,
+  /// delete and a Retry that starts a new file name.
+  ///
+  /// Chunk partials are named by the record id, which a new attempt keeps,
+  /// so the clean-up is remembered in [_directDiscards] and a new attempt
+  /// waits for it (see [_awaitDirectDiscard]) instead of racing it.
+  Future<void> _discardDirectPartial(DownloadRecord rec) {
+    if (!Platform.isWindows || rec.isTorrent) return Future<void>.value();
+    final previous = _directDiscards[rec.id];
+    late final Future<void> run;
+    run = () async {
+      if (previous != null) await previous;
+      await _discardDirectPartialNow(rec);
+    }().whenComplete(() {
+      if (identical(_directDiscards[rec.id], run)) {
+        _directDiscards.remove(rec.id);
+      }
+    });
+    _directDiscards[rec.id] = run;
+    return run;
+  }
+
+  /// Windows: the direct-file clean-ups still running, by record id.
+  final Map<String, Future<void>> _directDiscards = {};
+
+  /// Windows: waits until no clean-up of [id]'s direct-file leftovers is
+  /// running, so a new attempt's chunk files are never removed by an older
+  /// cancel, delete or Retry.
+  Future<void> _awaitDirectDiscard(String id) async {
+    while (true) {
+      final pending = _directDiscards[id];
+      if (pending == null) return;
+      await pending.catchError((Object _) {});
+    }
+  }
+
+  /// Does the work of [_discardDirectPartial].
+  Future<void> _discardDirectPartialNow(DownloadRecord rec) async {
+    try {
+      String? temp;
+      try {
+        temp = (await getTemporaryDirectory()).path;
+      } catch (_) {
+        temp = null;
+      }
+      // A DASH save's finished video/audio parts and their note.
+      await DesktopDashDownloader.discardLeftovers(
+        p.join(_windowsVideoDirectory(rec), '${_mediaFileStem(rec)}.mp4'),
+      );
+      await DesktopDirectResume.discard(
+        _windowsVideoDirectory(rec),
+        _mediaFileStem(rec),
+        taskId: rec.id,
+        tempDirectory: temp,
+      );
+    } catch (_) {
+      // Best effort: a leftover partial is never shown as an episode.
+    }
+  }
+
+  /// Windows: removes the chunk partials of a finished download of [id].
+  Future<void> _discardDirectChunks(String id) async {
+    if (!Platform.isWindows) return;
+    try {
+      await DesktopDirectResume.discardChunks(
+        (await getTemporaryDirectory()).path,
+        id,
+      );
+    } catch (_) {}
+  }
 
   /// Hand an HLS source to the foreground-service isolate so it downloads in
   /// true background. We resolve the path here (UI isolate owns path_provider),
@@ -2093,7 +2888,14 @@ class DownloadManager extends ChangeNotifier {
       lease?.release();
       return;
     }
-    _put(rec.copyWith(status: DownloadStatus.downloading, progress: 0));
+    // Windows keeps the row's progress: the download carries on from its
+    // saved segment and reports the real figure as soon as it starts.
+    _put(
+      rec.copyWith(
+        status: DownloadStatus.downloading,
+        progress: Platform.isWindows ? rec.progress : 0,
+      ),
+    );
     notifyListeners();
     HlsDownloadJournal? journal;
     HlsDownloader? desktopHls;
@@ -2116,9 +2918,13 @@ class DownloadManager extends ChangeNotifier {
         final destination = '${folder.path}/${outputPath.split('/').last}';
         if (!_ownsDownloadGeneration(rec)) return;
         var lastProgressUpdate = 0;
+        // The last figure the downloader reported, even one the throttle
+        // below skipped, so a stopped run shows how far it really got.
+        var latestProgress = rec.progress;
         final audioMux = DesktopAudioMux();
         desktopHls = _desktopHlsDownloader(
           muxAudio: audioMux.available ? audioMux.merge : null,
+          resilient: true,
         );
         final failure = await desktopHls.download(
           url: source.url,
@@ -2127,14 +2933,23 @@ class DownloadManager extends ChangeNotifier {
           preferredQuality: rec.quality,
           connections: _downloadPrefs.connectionsPerDownload,
           preferredAudioLanguage: rec.serverPreference?.audioLanguage,
-          // A user pause (dl-5 Pause all / dl-6) stops the in-process
-          // stream the same way a cancel does; resume starts it again.
-          canceled: () =>
-              !_ownsDownloadGeneration(rec) || _pausedByUser(rec.id),
+          // Cancel, delete or a new Retry generation throws the partial
+          // away. A user pause (dl-5 Pause all / dl-6) or the app closing
+          // only stops it: the partial and its saved position stay, and the
+          // next run carries on from there.
+          canceled: () => !_disposed && !_ownsDownloadGeneration(rec),
+          paused: () => _disposed || _pausedByUser(rec.id),
+          resumeKey: '${rec.id}|${rec.storageKey}',
+          sourceTag: _hlsSourceTag(source),
+          // The older app wrote straight into the final name, so a file
+          // already there that no record keeps is a half episode: it goes
+          // once this run has its first bytes, and never looks finished.
+          discardStaleOutput: !_keepsMediaPath(rec, destination),
           onProgress: (progress) {
             if (!_ownsDownloadGeneration(rec)) return;
             // A late tick must not flip a paused row back to downloading.
             if (_pausedByUser(rec.id)) return;
+            latestProgress = progress;
             final now = DateTime.now().millisecondsSinceEpoch;
             if (progress < 1 && now - lastProgressUpdate < 250) return;
             lastProgressUpdate = now;
@@ -2148,10 +2963,21 @@ class DownloadManager extends ChangeNotifier {
           },
         );
         if (!_ownsDownloadGeneration(rec)) return;
+        if (failure != null) {
+          final latest = _records[rec.id];
+          if (latest != null && latest.progress != latestProgress) {
+            _records[rec.id] = latest.copyWith(progress: latestProgress);
+          }
+        }
         // Paused mid-stream: leave the record paused; the lease is released
-        // by the caller and Resume re-resolves the stream.
+        // by the caller. Resume re-resolves the stream and carries on from
+        // the saved segment.
         if (failure != null && _pausedByUser(rec.id)) return;
         if (failure != null) {
+          _logHlsStop(rec, desktopHls, failure);
+          // A network drop, an expired link or a still-closing earlier run:
+          // wait and carry on with the same file, no next mirror.
+          if (await _retryHlsLater(rec, desktopHls, failure, lease)) return;
           // Preserve only fixed audio diagnostics. Transport exceptions may
           // contain signed URLs, so unexpected failures retain generic text.
           const safeAudioErrors = {
@@ -2170,6 +2996,8 @@ class DownloadManager extends ChangeNotifier {
           }
           throw StateError(failure);
         }
+        _networkStrikes.remove(rec.id);
+        _linkRefreshes.remove(rec.id);
         await _markDone(rec, destination);
         notifyListeners();
         return;
@@ -2247,6 +3075,84 @@ class DownloadManager extends ChangeNotifier {
       // admits another episode; the persistent host deadline is already saved.
       lease?.release();
     }
+  }
+
+  /// Windows: saves a DASH [source] as one MP4 at the record's picked
+  /// height (nearest lower when this episode lacks it) plus matching audio.
+  /// Mirrors the Windows half of [_startHlsDownload]: progress, pause,
+  /// cancel, next-mirror fallback and the same finished-file bookkeeping.
+  Future<void> _startDashDownload(
+    DownloadRecord rec,
+    VideoSource source, {
+    TransferLease? lease,
+  }) async {
+    if (!_ownsDownloadGeneration(rec)) {
+      lease?.release();
+      return;
+    }
+    _put(rec.copyWith(status: DownloadStatus.downloading, progress: 0));
+    notifyListeners();
+    String? failure;
+    try {
+      final folder = Directory(_windowsVideoDirectory(rec));
+      await folder.create(recursive: true);
+      final destination = p.join(folder.path, '${_mediaFileStem(rec)}.mp4');
+      // An older cancel or Retry may still be removing this name's saved
+      // parts; start only once it is done, so it cannot remove this run's.
+      await _awaitDirectDiscard(rec.id);
+      if (!_ownsDownloadGeneration(rec)) return;
+      var lastProgressUpdate = 0;
+      failure = await _dashDownloader.download(
+        url: source.url,
+        headers: source.headers ?? const {},
+        outputPath: destination,
+        quality: rec.quality,
+        audioLanguage: rec.serverPreference?.audioLanguage,
+        // Pause stops the engine like a cancel; Resume reuses a finished
+        // video or audio part (DesktopDashDownloader keeps them).
+        canceled: () => !_ownsDownloadGeneration(rec) || _pausedByUser(rec.id),
+        onProgress: (progress) {
+          if (!_ownsDownloadGeneration(rec) || _pausedByUser(rec.id)) return;
+          // At most four row updates a second, like the HLS path.
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (progress < 1 && now - lastProgressUpdate < 250) return;
+          lastProgressUpdate = now;
+          _putProgress(
+            (_records[rec.id] ?? rec).copyWith(
+              status: DownloadStatus.downloading,
+              progress: progress,
+            ),
+          );
+        },
+      );
+      if (!_ownsDownloadGeneration(rec)) return;
+      // Paused mid-transfer: the row stays paused; the caller frees the slot.
+      if (failure != null && _pausedByUser(rec.id)) return;
+      if (failure == null) {
+        // Chunks an earlier direct-file mirror of this episode left.
+        unawaited(_discardDirectChunks(rec.id));
+        await _markDone(rec, destination);
+        notifyListeners();
+        return;
+      }
+    } catch (_) {
+      failure = 'The download engine could not finish';
+    }
+    if (!_ownsDownloadGeneration(rec) || _pausedByUser(rec.id)) {
+      lease?.release();
+      return;
+    }
+    AppLogger.instance.log(
+      '[download] DASH save failed (${rec.showTitle} · ${rec.episodeTitle}): '
+      '$failure',
+      level: 'E',
+    );
+    // The slot must be free before the next mirror asks for one.
+    lease?.release();
+    if (await _tryNext(rec)) return;
+    final reason = failure;
+    _put(rec.copyWith(status: DownloadStatus.failed, error: () => reason));
+    notifyListeners();
   }
 
   /// Native TS→MP4 remux channel (Android only). See MainActivity + TsRemuxer.
@@ -2474,9 +3380,14 @@ class DownloadManager extends ChangeNotifier {
     final language = configured.isEmpty
         ? PlatformDispatcher.instance.locale.languageCode
         : configured;
-    if (language == 'off') return;
+    // Phone and TV keep upstream's behaviour: every advertised track is
+    // saved and the preference is not consulted here.
+    if (Platform.isWindows && language == 'off') return;
     final fromHls = _isHls(source);
-    if (source.subtitles.isEmpty && !fromHls) return;
+    final offered = Platform.isWindows
+        ? _windowsSubtitleOffers(rec, source)
+        : source.subtitles;
+    if (offered.isEmpty && !fromHls) return;
     final live = _records[rec.id];
     if (live == null || live.status == DownloadStatus.canceled) return;
     if (live.subtitles.isNotEmpty) {
@@ -2498,12 +3409,22 @@ class DownloadManager extends ChangeNotifier {
           ? _mediaFileStem(rec)
           : '${safeShow}_E${rec.episodeNumber?.toInt() ?? ''}';
       var idx = 0;
-      for (final sub in downloadSubtitleSelection(
-        source.subtitles,
-        language,
-        language: (sub) => sub.lang,
-        label: (sub) => sub.label ?? '',
-      )) {
+      final wanted = Platform.isWindows
+          ? downloadSubtitleSelection(
+              offered,
+              language,
+              language: (sub) => sub.lang,
+              label: (sub) => sub.label ?? '',
+            )
+          : offered;
+      if (Platform.isWindows) {
+        AppLogger.instance.log(
+          '[download] subtitles for ${rec.showTitle} · ${rec.episodeTitle}: '
+          '${wanted.length} of ${offered.length} offered track(s) '
+          '(preference "$language")',
+        );
+      }
+      for (final sub in wanted) {
         if (!_ownsDownloadGeneration(rec)) return;
         if (Platform.isWindows) {
           final uri = Uri.tryParse(sub.url);
@@ -2512,8 +3433,9 @@ class DownloadManager extends ChangeNotifier {
                     uri,
                     now: _retryScheduler.now(),
                   ) !=
-                  null)
+                  null) {
             continue;
+          }
         }
         idx++;
         try {
@@ -2540,8 +3462,9 @@ class DownloadManager extends ChangeNotifier {
           // bodies are never a completed Windows subtitle file.
           if (Platform.isWindows &&
               resp.statusCode != 200 &&
-              resp.statusCode != 206)
+              resp.statusCode != 206) {
             continue;
+          }
           final bytes = resp.data;
           if (bytes == null || bytes.isEmpty) continue;
           await File(path).writeAsBytes(bytes, flush: true);
@@ -2568,7 +3491,9 @@ class DownloadManager extends ChangeNotifier {
       }
       // HLS renditions, merged into one .vtt each. After the sidecars so an
       // explicitly advertised track wins when a stream offers both.
-      if (fromHls && saved.isEmpty) {
+      // Windows only asks the stream when no advertised track was saved;
+      // phone and TV keep upstream's "both, deduplicated".
+      if (fromHls && (!Platform.isWindows || saved.isEmpty)) {
         final seen = saved.map((s) => '${s.lang}|${s.label}').toSet();
         final subtitleDownloader = Platform.isWindows
             ? _desktopHlsDownloader()
@@ -2576,7 +3501,7 @@ class DownloadManager extends ChangeNotifier {
         final tracks = await subtitleDownloader.fetchSubtitleTracks(
           source.url,
           source.headers ?? const {},
-          preferredLanguage: language,
+          preferredLanguage: Platform.isWindows ? language : null,
           canceled: () => !_ownsDownloadGeneration(rec),
         );
         for (final t in tracks) {
@@ -2601,9 +3526,10 @@ class DownloadManager extends ChangeNotifier {
       }
       if (saved.isEmpty) return;
       // Re-read: the download may have been canceled/deleted while we fetched.
-      if (!_ownsDownloadGeneration(rec)) return;
       final cur = _records[rec.id];
-      if (cur == null) return;
+      // Canceled or deleted while fetching: `finally` deletes the files just
+      // written, as upstream did, so no orphan sidecars are left behind.
+      if (!_ownsDownloadGeneration(rec) || cur == null) return;
       final updated = cur.copyWith(subtitles: saved);
       _put(updated);
       notifyListeners();
@@ -2617,6 +3543,8 @@ class DownloadManager extends ChangeNotifier {
     } finally {
       // A disk write can finish after cancellation. Clean only this retired
       // attempt's unreferenced sidecars, never another manager's library.
+      // Every platform: a download canceled or deleted mid-fetch otherwise
+      // leaves orphan .vtt files (upstream deleted them on all platforms).
       if (!_disposed && !_ownsDownloadGeneration(rec)) {
         for (final subtitle in saved) {
           if (_records.values.any(
@@ -2882,6 +3810,9 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> resume(DownloadRecord rec) async {
+    // A user resume starts the network give-up counts afresh.
+    _networkStrikes.remove(rec.id);
+    _linkRefreshes.remove(rec.id);
     if (Platform.isWindows && !rec.isTorrent) await _awaitDesktopRecovery();
     // A paused in-process HLS stream must finish winding down (and free its
     // slot) before it can be started again.
@@ -2930,12 +3861,25 @@ class DownloadManager extends ChangeNotifier {
         lease?.release();
         return;
       }
+      var started = false;
       try {
-        final started = await _fileDownloader.resume(t);
+        started = await _fileDownloader.resume(t);
         if (!started) lease?.release();
       } catch (_) {
         lease?.release();
         rethrow;
+      }
+      // Windows: the engine lost its in-memory resume data (or the server
+      // never offered it). Start a fresh attempt; it carries on from the
+      // saved `.dlpart` bytes with a Range request when they are valid.
+      if (!started &&
+          Platform.isWindows &&
+          _ownsDownloadGeneration(rec) &&
+          _records[rec.id]?.status == DownloadStatus.paused) {
+        _tasks.remove(rec.id);
+        await _resolveAndEnqueue(
+          (_records[rec.id] ?? rec).copyWith(status: DownloadStatus.queued),
+        );
       }
     } else {
       // Task object lost (e.g. after restart) — re-resolve and enqueue.
@@ -3038,11 +3982,49 @@ class DownloadManager extends ChangeNotifier {
       return;
     }
     _candidates.remove(rec.id); // resolve fresh mirrors
+    _networkStrikes.remove(rec.id);
+    _linkRefreshes.remove(rec.id);
+    // Windows HLS with saved progress: keep the same storage key (and so the
+    // same file name and folder) so Retry carries on from the saved segment.
+    // A new key is used only when there is nothing to carry on from.
+    final hlsOutput = Platform.isWindows ? _windowsHlsOutputOrNull(rec) : null;
+    final hlsCarryOn =
+        hlsOutput != null &&
+        rec.filePath == null &&
+        !rec.pendingAudioFinalization &&
+        await HlsDownloader.hasResumableProgress(hlsOutput);
+    // A direct-file download with saved bytes keeps its name the same way,
+    // so the next attempt continues them with a Range request.
+    final carryOn =
+        hlsCarryOn ||
+        (Platform.isWindows &&
+            !rec.pendingAudioFinalization &&
+            await _hasDirectPartial(rec));
+    // Changed while the disk was checked (another retry, cancel, delete).
+    final latest = _records[rec.id];
+    if (latest == null ||
+        latest.status != rec.status ||
+        latest.storageKey != rec.storageKey) {
+      return;
+    }
+    // A new storage key means a new file name, so leftovers under the old
+    // name (a partial with no progress file, say) would never be cleaned.
+    // Not awaited here: the new run writes under the new name, and a direct
+    // file's chunk partials (named by the record id) are only started once
+    // this clean-up is done (_enqueueTaskNow waits for it).
+    if (hlsOutput != null && !carryOn) {
+      unawaited(HlsDownloader.discardPartial(hlsOutput));
+    }
+    if (Platform.isWindows && !carryOn) {
+      unawaited(_discardDirectPartial(rec));
+    }
     await _resolveAndEnqueue(
       rec.copyWith(
         status: DownloadStatus.queued,
-        storageKey: Platform.isWindows ? _randomNonce() : rec.storageKey,
-        downloadRoot: Platform.isWindows
+        storageKey: Platform.isWindows && !carryOn
+            ? _randomNonce()
+            : rec.storageKey,
+        downloadRoot: Platform.isWindows && !carryOn
             ? _downloadPrefs.locationUri
             : rec.downloadRoot,
         error: () => null,
@@ -3137,7 +4119,12 @@ class DownloadManager extends ChangeNotifier {
   Future<int> retryFailed() async {
     final failed =
         _records.values
-            .where((r) => r.status == DownloadStatus.failed && !r.isTorrent)
+            .where(
+              (r) =>
+                  r.status == DownloadStatus.failed &&
+                  !r.isTorrent &&
+                  !_isHiddenLink(r),
+            )
             .toList()
           ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     for (final r in failed) {
@@ -3186,6 +4173,11 @@ class DownloadManager extends ChangeNotifier {
     }
     nativeLease?.release();
     _tasks.remove(rec.id);
+    // A paused or waiting Windows HLS job has no worker to clean up after
+    // it, so its saved partial goes here (after any running attempt stops).
+    unawaited(_discardHlsPartial(rec));
+    // The same for a direct-file download's saved bytes.
+    unawaited(_discardDirectPartial(rec));
   }
 
   /// True while the user has this record paused (stops in-process HLS).
@@ -3232,9 +4224,17 @@ class DownloadManager extends ChangeNotifier {
     // Deleting a finished episode on Windows sends its files to the Recycle
     // Bin so a misclick can be undone from Explorer (dl-2). Partial files of
     // unfinished downloads are still removed for good.
+    // A failed entry can own a whole file too (its file was away, or only its
+    // audio choice is unfinished); that one is recycled as well.
+    final target = current ?? rec;
     final recycle =
-        (current ?? rec).status == DownloadStatus.done &&
-        recycleDownloadDeletes;
+        recycleDownloadDeletes &&
+        (target.status == DownloadStatus.done ||
+            target.isSavedFileAway ||
+            (target.status == DownloadStatus.failed &&
+                target.pendingAudioFinalization));
+    // Older copies kept during a re-download are always whole files.
+    final older = {...rec.olderMediaPaths, ...?current?.olderMediaPaths};
     if (current != null && current.status != DownloadStatus.canceled) {
       // Stop late callbacks/resolvers before cleanup awaits give them a chance
       // to persist progress or completion over the delete operation.
@@ -3262,6 +4262,10 @@ class DownloadManager extends ChangeNotifier {
     }
     nativeLease?.release();
     _tasks.remove(rec.id);
+    // Windows HLS: the saved partial and its progress file go too.
+    unawaited(_discardHlsPartial(current ?? rec));
+    // Windows direct file: its saved bytes and chunk partials go as well.
+    unawaited(_discardDirectPartial(current ?? rec));
     // Remove any saved subtitle sidecar files too.
     for (final s in rec.subtitles) {
       try {
@@ -3287,14 +4291,16 @@ class DownloadManager extends ChangeNotifier {
     for (final path in {
       rec.filePath,
       current?.filePath,
-      rec.supersededPath,
-      current?.supersededPath,
-      ...rec.retainedMediaPaths,
-      ...?current?.retainedMediaPaths,
+      ...older,
     }.whereType<String>()) {
-      await _deleteUnreferencedMedia(path, rec.id, recycle: recycle);
+      await _deleteUnreferencedMedia(
+        path,
+        rec.id,
+        recycle: recycle || (recycleDownloadDeletes && older.contains(path)),
+      );
     }
     _records.remove(rec.id);
+    _keptForShowLink.remove(rec.id);
     // Forget its in-memory progress and speed (dl-5 / dl-7).
     _unsavedProgress.remove(rec.id);
     _lastProgressSave.remove(rec.id);
@@ -3649,6 +4655,27 @@ class DownloadManager extends ChangeNotifier {
             exception?.description,
             statusCode: httpCode,
           );
+          // Windows: the connection failed, not the file. Neither the
+          // one-connection fallback nor the next mirror would help while the
+          // network is down; wait for it (woken on reconnect), then start
+          // again with the same file name. Capped so a host that is really
+          // down still reaches the normal fallbacks.
+          if (!rateLimited &&
+              Platform.isWindows &&
+              update.status == TaskStatus.failed &&
+              (networkOffline() || exception is TaskConnectionException)) {
+            final strikes = (_networkStrikes[rec.id] ?? 0) + 1;
+            _networkStrikes[rec.id] = strikes;
+            if (networkOffline() || strikes <= _networkStrikeLimit) {
+              AppLogger.instance.log(
+                '[download] MP4 network-wait — ${rec.showTitle} · '
+                '${rec.episodeTitle} [${rec.quality}]',
+                level: 'W',
+              );
+              await _queueNetworkWait(rec);
+              return;
+            }
+          }
           if (!rateLimited &&
               Platform.isWindows &&
               update.task is ParallelDownloadTask &&
@@ -3797,7 +4824,25 @@ class DownloadManager extends ChangeNotifier {
     }
 
     _candidates.remove(rec.id); // success — no more fallbacks needed
+    // Chunks of an earlier multi-connection attempt are no longer needed.
+    if (Platform.isWindows) {
+      unawaited(_discardDirectChunks(rec.id));
+      // So are DASH parts an earlier mirror of this episode left.
+      unawaited(_discardDashParts(rec));
+    }
     await _markDone(rec, path);
+  }
+
+  /// Windows: removes the saved DASH parts of [rec] (after it finished from
+  /// another source). The finished episode itself is never touched.
+  Future<void> _discardDashParts(DownloadRecord rec) async {
+    try {
+      await DesktopDashDownloader.discardLeftovers(
+        p.join(_windowsVideoDirectory(rec), '${_mediaFileStem(rec)}.mp4'),
+      );
+    } catch (_) {
+      // Best effort: the parts are hidden from the library anyway.
+    }
   }
 
   /// Finish a complete local file without changing its download identity.
@@ -4090,6 +5135,13 @@ class DownloadManager extends ChangeNotifier {
     }
     await _publishExternalSubtitles(done);
     _syncFolder(done);
+    // Windows: an HLS attempt that moved on to another server or a direct
+    // file can leave its partial behind (hundreds of MB). The episode is
+    // done now, so those leftovers go. The finished file is never touched.
+    if (Platform.isWindows && !done.isTorrent) {
+      final hlsOutput = _windowsHlsOutputOrNull(done);
+      if (hlsOutput != null) await HlsDownloader.discardPartial(hlsOutput);
+    }
     for (final previous in retained) {
       if (previous != path) await _deleteUnreferencedMedia(previous, rec.id);
     }
@@ -4350,6 +5402,36 @@ class DownloadManager extends ChangeNotifier {
       if (path.endsWith(e)) return e;
     }
     return '.mp4';
+  }
+
+  /// Windows: the subtitle tracks a download of [rec] from [source] can save.
+  /// See [subtitleOffersFor]; the mirrors are the other links resolved with
+  /// [source] for this episode.
+  List<Subtitle> _windowsSubtitleOffers(
+    DownloadRecord rec,
+    VideoSource source,
+  ) => subtitleOffersFor(source, _candidates[rec.id] ?? const []);
+
+  /// The subtitle tracks to choose from for a download of [source].
+  ///
+  /// The tracks [source] itself carries, when it has any. Otherwise the
+  /// tracks the other links of the same episode ([mirrors]) carry: some
+  /// providers hand subtitles over separately from the links (CloudStream's
+  /// subtitle callback, add-on subtitles), so the link a download picked can
+  /// arrive without them even though the episode has some. Deduplicated by
+  /// address, in the order found.
+  @visibleForTesting
+  static List<Subtitle> subtitleOffersFor(
+    VideoSource source,
+    Iterable<VideoSource> mirrors,
+  ) {
+    if (source.subtitles.isNotEmpty) return source.subtitles;
+    final seen = <String>{};
+    return [
+      for (final mirror in mirrors)
+        for (final sub in mirror.subtitles)
+          if (sub.url.trim().isNotEmpty && seen.add(sub.url.trim())) sub,
+    ];
   }
 
   /// Subtitle file extension (incl. dot) from the url, then the declared

@@ -104,8 +104,9 @@ class SourceMatcher {
 
   /// Requires a nonempty manga chapter list before accepting an automatic hit.
   /// Failures permit another candidate; challenges retain the verification URL.
+  /// Windows only ([preferredIsTryFirst]); phone and TV accept any match.
   Future<bool> _usableAutoMatch(ZCanonical c, SourceMatch match) async {
-    if (c.kind != ZKind.manga) return true;
+    if (!preferredIsTryFirst || c.kind != ZKind.manga) return true;
     try {
       final chapters = await _sources
           .episodes(match.showUrl, sourceId: match.sourceId)
@@ -199,7 +200,9 @@ class SourceMatcher {
           final url = CfSolveNeeded.urlFor(sourceId);
           if (url != null) _recordReadingBlock(c, url);
         }
-        return videoCandidatesFor(c.kind, results);
+        return preferredIsTryFirst
+            ? videoCandidatesFor(c.kind, results)
+            : results;
       } catch (e) {
         // Mihon/Aniyomi/LNReader report a challenge by THROWING, and this
         // catch used to drop it on the floor — the source just vanished from
@@ -296,7 +299,7 @@ class SourceMatcher {
     final found = hit!;
     debugPrint('[zmode] $sourceId MATCHED "$title" -> "${found.title}"');
     final m = SourceMatch(
-      sourceId: sourceId,
+      sourceId: preferredIsTryFirst ? sourceId : found.sourceId,
       showUrl: found.url,
       showId: found.id,
       showTitle: found.title,
@@ -349,6 +352,7 @@ class SourceMatcher {
     // Older automatic guesses could bind a TV series to a same-name movie.
     // Re-search that provider without changing library data or explicit pins.
     final incompatibleGuess =
+        preferredIsTryFirst &&
         saved != null &&
         !saved.pinned &&
         (c.kind == ZKind.tv || c.kind == ZKind.movie) &&
@@ -496,7 +500,8 @@ class SourceMatcher {
     // A per-title pin ("Wrong title?" or the picker) is a firm choice — it
     // wins over everything else, including an explicit kind default.
     final pinned = pinnedSource(c);
-    if (pinned != null && candidates.any((s) => s.id == pinned)) {
+    if (pinned != null &&
+        (!preferredIsTryFirst || candidates.any((s) => s.id == pinned))) {
       debugPrint(
         '[source-matcher] _resolve · kind=${c.kind} title="$title" '
         'pinned=$pinned',
@@ -584,6 +589,11 @@ class SourceMatcher {
         metadataAliases: metadataAliases,
         malId: malId,
       );
+      // Phone/TV: reading does not sweep. The matched source owns the chapter
+      // list, so a miss is reported as a miss (the picker can act on it)
+      // rather than silently reading another source's numbering. Windows
+      // verifies chapters and falls through to the sweep instead.
+      if (!preferredIsTryFirst) return match;
       if (match != null && await _usableAutoMatch(c, match)) return match;
     }
 
@@ -683,7 +693,8 @@ class SourceMatcher {
     if (chosen != null) return chosen;
     // A last successful manga source is only the first candidate to try,
     // never a fixed source selection. The selector must keep showing Auto.
-    if (c.kind == ZKind.manga) return null;
+    // Windows only; phone/TV keep showing the remembered manga source.
+    if (preferredIsTryFirst && c.kind == ZKind.manga) return null;
     if (c.kind != ZKind.manga && c.kind != ZKind.novel) return null;
     final remembered = _prefs.lastGood(c.kind);
     // Uninstalled or switched off since: fall back to Auto Resolve rather than

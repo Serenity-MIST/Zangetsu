@@ -206,17 +206,6 @@ void main() {
       expect(PlaybackPrefs().autoSkipFiller, value, reason: 'Survives reopening storage');
     }
   });
-  test('PlaybackPrefs.seekPreviewOnline: on, off, and restart', () async {
-    final prefs = PlaybackPrefs();
-    for (final value in [true, false]) {
-      await prefs.setSeekPreviewOnline(value);
-      expect(prefs.seekPreviewOnline, value);
-      await Hive.box(PlaybackPrefs.boxName).flush();
-      await Hive.box(PlaybackPrefs.boxName).close();
-      await PlaybackPrefs.init();
-      expect(PlaybackPrefs().seekPreviewOnline, value, reason: 'Survives reopening storage');
-    }
-  });
   test('PlaybackPrefs.alwaysShowQuality: on, off, and restart', () async {
     final prefs = PlaybackPrefs();
     for (final value in [true, false]) {

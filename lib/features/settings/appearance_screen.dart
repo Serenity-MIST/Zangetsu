@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import '../../core/ui/settings_widgets.dart';
+import '../../core/ui/settings_search_target.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 
@@ -32,6 +33,10 @@ class AppearanceScreen extends StatefulWidget {
 }
 
 class _AppearanceScreenState extends State<AppearanceScreen> {
+  /// Windows desktop build. Read through [defaultTargetPlatform] so widget
+  /// tests can switch it on.
+  bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
+
   /// Android 12+ only. Resolved once; the row stays hidden everywhere else
   /// rather than showing a switch that couldn't do anything.
   bool _wallpaperSupported = false;
@@ -80,9 +85,9 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
         backgroundColor: AppColors.surface,
         title: Text(title, style: AppText.headline),
         content: SingleChildScrollView(
-          // set-5: on Windows (this page opened outside the settings
-          // workspace) the wheel gets the shared hex field with Paste; phone
-          // keeps its plain wheel.
+          // On Windows (this page opened outside the settings workspace) the
+          // wheel gets the shared hex field with Paste; phone keeps its plain
+          // wheel.
           child: defaultTargetPlatform == TargetPlatform.windows
               ? SizedBox(
                   width: 300,
@@ -238,7 +243,7 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
 
           return Dialog(
             key: const ValueKey('background-colour-dialog'),
-            // set-9: the desktop dialog follows Pure black / Background.
+            // The desktop dialog follows Pure black / Background.
             backgroundColor: desktop
                 ? GraphiteSettingsColors.dialog
                 : AppColors.surface,
@@ -254,153 +259,158 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
                 maxWidth: desktop ? 420 : double.infinity,
               ),
               child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(context.l10n.appBackgroundColour, style: AppText.headline),
-                    const SizedBox(height: 16),
-                    // A Stack, not `color` + `gradient` in one BoxDecoration:
-                    // when a gradient is present Flutter ignores the colour, so
-                    // the preview would stay the dialog's surface colour.
-                    Container(
-                      height: 88,
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        color: colour,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: AppColors.hairline),
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        _windows
+                            ? context.l10n.appBackgroundColour
+                            : 'Background colour',
+                        style: AppText.headline,
                       ),
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.centerRight,
-                                  colors: [
-                                    Colors.white.withValues(alpha: 0.14),
-                                    Colors.transparent,
-                                  ],
-                                  stops: const [0, 0.42],
+                      const SizedBox(height: 16),
+                      // A Stack, not `color` + `gradient` in one BoxDecoration:
+                      // when a gradient is present Flutter ignores the colour, so
+                      // the preview would stay the dialog's surface colour.
+                      Container(
+                        height: 88,
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: colour,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: AppColors.hairline),
+                        ),
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.centerRight,
+                                    colors: [
+                                      Colors.white.withValues(alpha: 0.14),
+                                      Colors.transparent,
+                                    ],
+                                    stops: const [0, 0.42],
+                                  ),
                                 ),
                               ),
+                            ),
+                            Positioned(
+                              left: 10,
+                              bottom: 10,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.4),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Text(
+                                  '${hueName(hsv.hue)} · preview',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      trackRow(
+                        'Hue',
+                        hueName(hsv.hue),
+                        const [
+                          Color(0xFFF43F5E),
+                          Color(0xFFF59E0B),
+                          Color(0xFF84CC16),
+                          Color(0xFF10B981),
+                          Color(0xFF06B6D4),
+                          Color(0xFF3B82F6),
+                          Color(0xFF8B5CF6),
+                          Color(0xFFEC4899),
+                          Color(0xFFF43F5E),
+                        ],
+                        hsv.hue,
+                        360,
+                        (v) => hsv.withHue(v),
+                      ),
+                      trackRow(
+                        'Saturation',
+                        satName(hsv.saturation),
+                        [
+                          HSVColor.fromAHSV(1, hsv.hue, 0, hsv.value).toColor(),
+                          HSVColor.fromAHSV(1, hsv.hue, 1, hsv.value).toColor(),
+                        ],
+                        hsv.saturation,
+                        1,
+                        (v) => hsv.withSaturation(v),
+                      ),
+                      trackRow(
+                        'Brightness',
+                        brightName(hsv.value),
+                        [
+                          const Color(0xFF050507),
+                          Color.lerp(Colors.black, colour, 0.55)!,
+                          colour,
+                        ],
+                        hsv.value,
+                        ThemeController.maxBackgroundValue,
+                        (v) => hsv.withValue(v),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          TextButton(
+                            onPressed: () =>
+                                Navigator.pop(ctx, AppColors.defaultBg),
+                            child: Text(
+                              'Reset',
+                              style: TextStyle(color: AppColors.textSecondary),
                             ),
                           ),
-                          Positioned(
-                            left: 10,
-                            bottom: 10,
-                            child: Container(
+                          const Spacer(),
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: Text(
+                              context.l10n.cancel,
+                              style: TextStyle(color: AppColors.textSecondary),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppColors.accent,
+                              foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 4,
+                                horizontal: 22,
+                                vertical: 11,
                               ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.4),
-                                borderRadius: BorderRadius.circular(20),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
                               ),
-                              child: Text(
-                                '${hueName(hsv.hue)} · preview',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                              textStyle: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
+                            onPressed: () => Navigator.pop(ctx, hsv.toColor()),
+                            child: Text(context.l10n.apply),
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(height: 20),
-                    trackRow(
-                      'Hue',
-                      hueName(hsv.hue),
-                      const [
-                        Color(0xFFF43F5E),
-                        Color(0xFFF59E0B),
-                        Color(0xFF84CC16),
-                        Color(0xFF10B981),
-                        Color(0xFF06B6D4),
-                        Color(0xFF3B82F6),
-                        Color(0xFF8B5CF6),
-                        Color(0xFFEC4899),
-                        Color(0xFFF43F5E),
-                      ],
-                      hsv.hue,
-                      360,
-                      (v) => hsv.withHue(v),
-                    ),
-                    trackRow(
-                      'Saturation',
-                      satName(hsv.saturation),
-                      [
-                        HSVColor.fromAHSV(1, hsv.hue, 0, hsv.value).toColor(),
-                        HSVColor.fromAHSV(1, hsv.hue, 1, hsv.value).toColor(),
-                      ],
-                      hsv.saturation,
-                      1,
-                      (v) => hsv.withSaturation(v),
-                    ),
-                    trackRow(
-                      'Brightness',
-                      brightName(hsv.value),
-                      [
-                        const Color(0xFF050507),
-                        Color.lerp(Colors.black, colour, 0.55)!,
-                        colour,
-                      ],
-                      hsv.value,
-                      ThemeController.maxBackgroundValue,
-                      (v) => hsv.withValue(v),
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        TextButton(
-                          onPressed: () =>
-                              Navigator.pop(ctx, AppColors.defaultBg),
-                          child: Text(
-                            'Reset',
-                            style: TextStyle(color: AppColors.textSecondary),
-                          ),
-                        ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          child: Text(
-                            context.l10n.cancel,
-                            style: TextStyle(color: AppColors.textSecondary),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.accent,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 22,
-                              vertical: 11,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            textStyle: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          onPressed: () => Navigator.pop(ctx, hsv.toColor()),
-                          child: Text(context.l10n.apply),
-                        ),
-                      ],
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               ),
             ),
           );
@@ -443,7 +453,7 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
       backgroundColor: settingsPageBackground(context),
       // Matches the row that opens it in Interface → Look.
       appBar: settingsAppBar('Theme & colour'),
-      body: ListView(
+      body: SettingsSearchList(
         padding: const EdgeInsets.only(top: 4, bottom: 32),
         children: [
           // ── Accent colour ─────────────────────────────────────────────────
@@ -457,46 +467,44 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
             child: DesktopSettingsScope.contains(context)
                 ? _desktopAccentGrid(presets)
                 : SizedBox(
-              // Desktop preview labels need room at the user's text scale;
-              // the fixed phone strip clips their baseline in this workspace.
-              height: DesktopSettingsScope.contains(context)
-                  ? 90 + MediaQuery.textScalerOf(context).scale(24)
-                  : 100,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                // Align with SettingsCard's margin so the strip lines up with
-                // the cards below it.
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                clipBehavior: Clip.none,
-                itemCount: presets.length + 1,
-                separatorBuilder: (_, _) => const SizedBox(width: 10),
-                itemBuilder: (_, i) {
-                  if (i == presets.length) {
-                    return _CustomCard(
-                      selected: _accentIsCustom,
-                      currentColor: AppColors.accent,
-                      onTap: () {
-                        if (_blockedByMaterialYou()) return;
-                        _pickCustom();
-                      },
-                    );
-                  }
-                  final (name, color) = presets[i];
-                  return _AccentCard(
-                    name: name,
-                    color: color,
-                    selected:
-                        !_accentIsCustom &&
-                        AppColors.accent.toARGB32() == color.toARGB32(),
-                    isDefault: ThemeController.isDefault(color),
-                    onTap: () async {
-                      if (_blockedByMaterialYou()) return;
-                      await _updateProfileTheme(accentColor: color.toARGB32());
-                    },
-                  );
-                },
-              ),
-            ),
+                    height: 100,
+                    child: SettingsSearchList(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      clipBehavior: Clip.none,
+                      children: [
+                        for (final (name, color) in presets) ...[
+                          _AccentCard(
+                            name: name,
+                            color: color,
+                            selected:
+                                !_accentIsCustom &&
+                                AppColors.accent.toARGB32() == color.toARGB32(),
+                            isDefault: ThemeController.isDefault(color),
+                            onTap: () async {
+                              if (_blockedByMaterialYou()) return;
+                              await _updateProfileTheme(
+                                accentColor: color.toARGB32(),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 10),
+                        ],
+                        SettingsSearchTarget.reveal(
+                          context,
+                          context.l10n.customColour,
+                          (_) => _CustomCard(
+                            selected: _accentIsCustom,
+                            currentColor: AppColors.accent,
+                            onTap: () {
+                              if (_blockedByMaterialYou()) return;
+                              _pickCustom();
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
           ),
           // ── Theme ─────────────────────────────────────────────────────────
           SettingsSectionLabel(context.l10n.theme),
@@ -520,7 +528,9 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
               ),
               SettingsTile(
                 icon: Icons.format_color_fill_rounded,
-                title: context.l10n.appBackgroundColour,
+                title: _windows
+                    ? context.l10n.appBackgroundColour
+                    : 'Background colour',
                 subtitle:
                     'Behind every screen; Home and Detail use the adaptive tint while it is on. Kept dark for readable text',
                 subtitleMaxLines: null,
@@ -537,7 +547,9 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
               ),
               _switchTile(
                 icon: Icons.auto_awesome_outlined,
-                title: context.l10n.adaptiveColour,
+                title: _windows
+                    ? context.l10n.adaptiveColour
+                    : 'Adaptive colour',
                 subtitle:
                     'Tints the background of Home and Detail from the poster colour',
                 value: ThemeController.adaptiveColour,
@@ -566,8 +578,10 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
             children: [
               SettingsTile(
                 icon: Icons.text_fields_rounded,
-                title: context.l10n.appFont,
-                subtitle: context.l10n.appFontSubtitle,
+                title: _windows ? context.l10n.appFont : 'App font',
+                subtitle: _windows
+                    ? context.l10n.appFontSubtitle
+                    : 'Everything in the app is drawn in this',
                 trailing: Text(AppFontPrefs.label, style: AppText.caption),
                 onTap: _pickFont,
               ),
@@ -605,7 +619,9 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
             children: [
               _switchTile(
                 icon: Icons.swap_vert_rounded,
-                title: context.l10n.reverseEpisodeListAlwaysOn,
+                title: _windows
+                    ? context.l10n.reverseEpisodeListAlwaysOn
+                    : 'Reverse episode list always on',
                 subtitle:
                     'Every detail screen opens newest-first; the list button still flips it for that visit',
                 value: DetailPrefs.reverseEpisodesDefault,
@@ -725,7 +741,12 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
                       child: Row(
-                        children: [Text(context.l10n.appFont, style: AppText.headline)],
+                        children: [
+                          Text(
+                            _windows ? context.l10n.appFont : 'App font',
+                            style: AppText.headline,
+                          ),
+                        ],
                       ),
                     ),
                     const Divider(color: AppColors.hairline, height: 1),

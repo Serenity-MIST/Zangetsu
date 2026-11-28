@@ -34,6 +34,17 @@ import 'cubit/detail_cubit.dart';
 import 'cubit/source_select_cubit.dart';
 import 'cubit/wrong_title_cubit.dart';
 
+/// Corner radius of the gray Auto Resolve / source pill under Play and
+/// Download.
+///
+/// The [compact] row (the Windows show page's 40px action strip) uses 20,
+/// half its height, so it is the same full pill as the Windows Play and
+/// Download buttons (`kDesktopHeroButtonRadius` in detail_hero.dart). The
+/// phone's 52px row keeps its 26 (also half its height). TV draws its own
+/// 8px row and does not use this.
+@visibleForTesting
+double matchLinePillRadius({required bool compact}) => compact ? 20 : 26;
+
 /// "Source: AllAnime ▾  Wrong title?" under a metadata title. Tapping the
 /// source name opens a picker of installed sources for this title's kind
 /// (each keeping its own remembered match); "Wrong title?" corrects the
@@ -269,7 +280,7 @@ class _MatchLineState extends State<MatchLine> {
                 padding: const EdgeInsetsDirectional.only(start: 14, end: 4),
                 decoration: BoxDecoration(
                   color: AppColors.surface2,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(26),
                 ),
                 child: canStop
                     ? Row(
@@ -459,7 +470,9 @@ class _MatchLineState extends State<MatchLine> {
                 else
                   Material(
                     color: AppColors.surface2,
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(
+                      matchLinePillRadius(compact: widget.compact),
+                    ),
                     clipBehavior: Clip.antiAlias,
                     child: SizedBox(
                       height: widget.compact ? 40 : 52,
@@ -478,7 +491,7 @@ class _MatchLineState extends State<MatchLine> {
                                 height: 52,
                                 child: Padding(
                                   padding: const EdgeInsetsDirectional.only(
-                                    start: 14,
+                                    start: 18,
                                   ),
                                   child: labelRow,
                                 ),
@@ -487,65 +500,74 @@ class _MatchLineState extends State<MatchLine> {
                           ),
                           if (selectedId != null)
                             _rowActions(context, selectedId),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 10),
                         ],
                       ),
                     ),
                   ),
                 if (selectedId != null)
-                  Row(
-                    children: [
-                      // What the source actually matched, beside the button
-                      // that corrects it. Naming only the SOURCE hid the case
-                      // this whole control exists for: a confident match on
-                      // the wrong show looks identical to a right one — same
-                      // source name, a full episode list — until you play it
-                      // and get someone else's episodes. Showing the title
-                      // makes a bad match visible without opening anything.
-                      //
-                      // Silent while still resolving: the screen paints before
-                      // the match lands, and an unguarded line would claim
-                      // "nothing here" for every title during that window.
-                      Expanded(
-                        child: state.loading
-                            ? const SizedBox.shrink()
-                            : Text(
-                                state.match?.showTitle.isNotEmpty == true
-                                    ? state.match!.showTitle
-                                    : l10n.noEpisodesAvailableFromThisSource,
-                                style: AppText.caption.copyWith(
-                                  color: AppColors.textSecondary,
+                  Padding(
+                    // Lined up with the pill's text, clear of its rounded ends.
+                    padding: _isTv
+                        ? EdgeInsets.zero
+                        : const EdgeInsetsDirectional.only(
+                            start: 18,
+                            end: 8,
+                            top: 4,
+                          ),
+                    child: Row(
+                      children: [
+                        // What the source actually matched, beside the button
+                        // that corrects it. Naming only the SOURCE hid the case
+                        // this whole control exists for: a confident match on
+                        // the wrong show looks identical to a right one — same
+                        // source name, a full episode list — until you play it
+                        // and get someone else's episodes. Showing the title
+                        // makes a bad match visible without opening anything.
+                        //
+                        // Silent while still resolving: the screen paints before
+                        // the match lands, and an unguarded line would claim
+                        // "nothing here" for every title during that window.
+                        Expanded(
+                          child: state.loading
+                              ? const SizedBox.shrink()
+                              : Text(
+                                  state.match?.showTitle.isNotEmpty == true
+                                      ? state.match!.showTitle
+                                      : l10n.noEpisodesAvailableFromThisSource,
+                                  style: AppText.caption.copyWith(
+                                    color: AppColors.textSecondary,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                        ),
+                        _tappable(
+                          key: const ValueKey('tv-match-wrong-title'),
+                          onTap: () => _fix(selectedId),
+                          semanticLabel: l10n.wrongTitle,
+                          borderRadius: 14,
+                          child: Padding(
+                            // Windows: a bigger target for the mouse.
+                            padding: desktopPanelsEnabled
+                                ? const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  )
+                                : const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                            child: Text(
+                              l10n.wrongTitle,
+                              style: AppText.caption.copyWith(
+                                color: AppColors.accent,
                               ),
-                      ),
-                      _tappable(
-                        key: const ValueKey('tv-match-wrong-title'),
-                        onTap: () => _fix(selectedId),
-                        semanticLabel: l10n.wrongTitle,
-                        borderRadius: 6,
-                        child: Padding(
-                          // Windows: a bigger target for the mouse (ar-4);
-                          // the 4px-wide phone padding was easy to miss.
-                          padding: desktopPanelsEnabled
-                              ? const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                )
-                              : const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 8,
-                                ),
-                          child: Text(
-                            l10n.wrongTitle,
-                            style: AppText.caption.copyWith(
-                              color: AppColors.accent,
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
               ],
             ),
@@ -1402,6 +1424,7 @@ class _DesktopResultCell extends StatefulWidget {
   State<_DesktopResultCell> createState() => _DesktopResultCellState();
 }
 
+// Keyboard focus ring state for a Windows search result cell.
 class _DesktopResultCellState extends State<_DesktopResultCell> {
   /// True while focus came from the keyboard (no ring for mouse clicks).
   bool _highlight = false;

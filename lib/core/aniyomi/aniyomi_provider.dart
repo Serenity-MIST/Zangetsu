@@ -1,3 +1,4 @@
+import '../desktop/desktop_extension_unsupported.dart';
 import '../desktop/extension_runtime.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -14,6 +15,7 @@ import '../models/provider_info.dart';
 import '../models/video_source.dart';
 import '../error/exceptions.dart';
 import '../provider/base_provider.dart';
+import 'aniyomi_call_gate.dart';
 import 'aniyomi_filters.dart';
 import 'aniyomi_source_info.dart';
 import 'aniyomi_mapping.dart';
@@ -170,7 +172,13 @@ class AniyomiProvider implements BaseProvider {
     if (filtersJson != null && filtersJson.isNotEmpty) {
       args['filters'] = filtersJson;
     }
-    return _invokeAnimeList('search', args, surfaceCloudflare: true);
+    // Windows search can offer the visible Cloudflare solve as well; other
+    // platforms surface it from the Home rows only, as upstream does.
+    return _invokeAnimeList(
+      'search',
+      args,
+      surfaceCloudflare: Platform.isWindows,
+    );
   }
 
   /// Returns the typed filter schema for this source, or an empty list when
@@ -335,6 +343,14 @@ class AniyomiProvider implements BaseProvider {
     bool surfaceCloudflare = false,
   }) async {
     try {
+      // Windows: episode and video lists share one extension engine, so they
+      // go through a small gate (see [AniyomiCallGate]).
+      if (AniyomiCallGate.enabled && AniyomiCallGate.gates(method)) {
+        return await AniyomiCallGate.instance.run(
+          '$method ${jsonEncode(args)}',
+          () => _aniChannel.invokeMethod<String>(method, args),
+        );
+      }
       return await _aniChannel.invokeMethod<String>(method, args);
     } on PlatformException catch (e) {
       if (surfaceCloudflare && e.code == 'CLOUDFLARE') {
@@ -343,6 +359,12 @@ class AniyomiProvider implements BaseProvider {
         );
       }
       debugPrint('[aniyomi] $method(sourceId=${info.id}) failed: $e');
+      // Windows: "Stub!" is the engine lacking an Android class this
+      // extension needs, not a missing title. Remember the source so the
+      // player can say so (plan item B2). No-op on other platforms.
+      if (DesktopExtensionUnsupported.isStubError(e)) {
+        DesktopExtensionUnsupported.record(sourceId: sourceId, name: info.name);
+      }
       return null;
     } catch (e) {
       debugPrint('[aniyomi] $method(sourceId=${info.id}) failed: $e');

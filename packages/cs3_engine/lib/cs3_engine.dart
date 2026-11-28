@@ -38,10 +38,17 @@ class Cs3Engine {
   /// then the machine's Java.
   /// [assetsDirectory] overrides Flutter's bundled engine assets for integration
   /// tests or external hosts; normal app startup uses the package asset bundle.
-  static Future<Cs3Engine> start({required String dataDir, String? java, String? assetsDirectory}) async {
+  /// [jvmArgs] are extra Java options (heap size, garbage collector) placed before the class
+  /// path on desktop. Empty keeps Java's own defaults. Android and iOS ignore them.
+  static Future<Cs3Engine> start({
+    required String dataDir,
+    String? java,
+    String? assetsDirectory,
+    List<String> jvmArgs = const [],
+  }) async {
     final transport = Platform.isAndroid || Platform.isIOS
         ? _ChannelTransport(dataDir)
-        : await _SidecarTransport.start(dataDir, java, assetsDirectory);
+        : await _SidecarTransport.start(dataDir, java, assetsDirectory, jvmArgs);
     return Cs3Engine._(transport);
   }
 
@@ -85,8 +92,20 @@ class Cs3Engine {
   Future<Map<String, dynamic>> load(String provider, String url, {String? plugin}) =>
       call('load', {'provider': provider, 'url': url, 'plugin': ?plugin});
 
-  Future<Map<String, dynamic>> loadLinks(String provider, String data, {int timeoutMs = 30000, String? plugin}) =>
-      call('loadLinks', {'provider': provider, 'data': data, 'timeoutMs': timeoutMs, 'plugin': ?plugin});
+  /// With [tag], an engine whose hello says `linkEvents: true` also sends `link`, `subtitle` and `linksDone`
+  /// events carrying that tag while the call runs (see [events]); the answer is the same either way. Older
+  /// engines ignore the tag.
+  Future<Map<String, dynamic>> loadLinks(
+    String provider,
+    String data, {
+    int timeoutMs = 30000,
+    String? plugin,
+    String? tag,
+  }) => call('loadLinks', {'provider': provider, 'data': data, 'timeoutMs': timeoutMs, 'plugin': ?plugin, 'tag': ?tag});
+
+  /// Stops the links call started with [tag]; it then answers with the links found so far. True when such a
+  /// call was still running. Only engines whose hello says `linkEvents: true` know this method.
+  Future<bool> cancelLinks(String tag) async => (await call('cancelLinks', {'tag': tag}))['value'] == true;
 
   /// The app's repositories, each `{url, name, iconUrl?}`: what plugins see as CloudStream's list.
   Future<Map<String, dynamic>> setRepositories(List<Map<String, Object?>> repositories) =>
@@ -199,6 +218,10 @@ class Cs3Engine {
   ///
   /// `{"event": "pageFocusExit", "session", "node", "direction"}`: keyboard or D-pad focus left the page at that node
   /// (Android), towards `forward`, `backward`, `up`, `down`, `left` or `right`.
+  ///
+  /// `{"event": "link", "tag", "link"}` and `{"event": "subtitle", "tag", "subtitle"}`: a [loadLinks] call started
+  /// with that tag found a link or subtitle, in the order its answer keeps them. `{"event": "linksDone", "tag",
+  /// "completed", "error", "count"}` says no more come; it arrives just before that call's answer.
   Stream<Map<String, dynamic>> get events => _transport.events.map((event) => jsonDecode(event) as Map<String, dynamic>);
 
   /// Stops the engine. On desktop the `java` process exits, releasing the files it held, before
@@ -291,7 +314,12 @@ class _SidecarTransport implements _Transport {
   StateError? _exitError;
   bool _closing = false;
 
-  static Future<_SidecarTransport> start(String dataDir, String? java, String? assetsDirectory) async {
+  static Future<_SidecarTransport> start(
+    String dataDir,
+    String? java,
+    String? assetsDirectory, [
+    List<String> jvmArgs = const [],
+  ]) async {
     String? unpackError;
     var executable = java ?? Platform.environment['CS3_JAVA'];
     if (executable == null) {
@@ -305,6 +333,8 @@ class _SidecarTransport implements _Transport {
     final classpath = '${assetsDirectory ?? _assetsDir()}${_sep}engine$_sep*';
     try {
       final process = await Process.start(executable, [
+        // Heap and collector options must come before the class path.
+        ...jvmArgs,
         '-cp',
         classpath,
         'dev.akash.cs3engine.jvm.MainKt',

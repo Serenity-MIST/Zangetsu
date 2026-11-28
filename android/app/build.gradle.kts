@@ -60,7 +60,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.spyou.watch_app.localtv"
+        applicationId = "com.spyou.watch_app"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

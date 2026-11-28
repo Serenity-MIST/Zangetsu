@@ -6,7 +6,9 @@ import '../boot_network.dart';
 import '../theme/app_colors.dart';
 import '../theme/theme_controller.dart';
 import 'desktop_chrome_colors.dart';
+import 'desktop_close_guard.dart';
 import 'desktop_window.dart';
+import '../ui/desktop_svg.dart';
 import '../../l10n/l10n.dart';
 
 /// Client-drawn Windows caption. Only blank areas initiate native dragging;
@@ -183,7 +185,9 @@ class _DesktopTitleBarState extends State<DesktopTitleBar>
                       label: context.l10n.close,
                       // Wider X so it reads the same size as the other two.
                       icon: 'caption-close',
-                      onTap: DesktopWindow.close,
+                      // Through the guard: a click while the close
+                      // question is open quits at once.
+                      onTap: DesktopCloseGuard.closeButtonPressed,
                       close: true,
                     ),
                   ],
@@ -311,6 +315,7 @@ class _ConnectionPillState extends State<ConnectionPill> {
                             'assets/icons/lucide/wifi-off.svg',
                             width: 13,
                             height: 13,
+                            renderingStrategy: desktopSvgStrategy,
                             colorFilter: const ColorFilter.mode(
                               Color(0xFFE3C6EA),
                               BlendMode.srcIn,
@@ -396,6 +401,7 @@ class _CaptionButton extends StatelessWidget {
               'assets/icons/lucide/$icon.svg',
               width: 15,
               height: 15,
+              renderingStrategy: desktopSvgStrategy,
               colorFilter: const ColorFilter.mode(
                 Colors.white,
                 BlendMode.srcIn,

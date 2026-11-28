@@ -13,6 +13,8 @@ import '../../core/stremio/stremio_backup_cipher.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import 'auto_backup_settings_panel.dart';
 import 'restore_preview_dialog.dart';
+import 'source_install_progress_dialog.dart';
+import '../../core/backup/source_install_runner.dart';
 import 'stremio_backup_password_dialog.dart';
 
 import 'package:flutter/material.dart';
@@ -271,16 +273,15 @@ class _BackupScreenState extends State<BackupScreen> {
         ),
       );
     } catch (_) {
-      // File-system errors must leave an actionable result, not an unhandled
-      // future that makes the Save button appear to have done nothing.
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.l10n.couldnTSaveTheBackupFileStoragePermissionMayBeNeeded,
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not save the backup. Your current data is unchanged.',
+            ),
           ),
-        ),
-      );
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -307,16 +308,15 @@ class _BackupScreenState extends State<BackupScreen> {
       }
       report = await _service.restore(p, _selected);
     } catch (_) {
-      // A temporary cloud outage must not escape the button handler or leave
-      // users without an explanation. Preserve all local data on failure.
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.l10n.restoreFailed(context.l10n.somethingWentWrong),
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.l10n.restoreFailed(context.l10n.somethingWentWrong),
+            ),
           ),
-        ),
-      );
+        );
+      }
       return;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -409,12 +409,13 @@ class _BackupScreenState extends State<BackupScreen> {
       );
       return;
     }
-    final chosen = await showRestorePreview(
+    final choice = await showRestorePreview(
       context,
       payload: p,
       sourceLabel: sourceLabel,
     );
-    if (chosen == null || chosen.isEmpty || !mounted) return;
+    if (choice == null || choice.bundles.isEmpty || !mounted) return;
+    final chosen = choice.bundles;
     String? password;
     final sources = (p['bundles'] as Map?)?['sources'];
     final envelope = sources is Map ? sources['stremio'] : null;
@@ -437,7 +438,14 @@ class _BackupScreenState extends State<BackupScreen> {
         RestoreSafetySnapshot.boxNamesFor(undoable),
       );
       safetyPath = await AutoBackupRunner.saveSafetyCopy(undoable);
-      report = await _service.restore(p, chosen, password: password);
+      // Library, settings and JS sources now; extension installs after,
+      // with progress and Cancel (see below).
+      report = await _service.restoreStaged(
+        p,
+        chosen,
+        password: password,
+        includeAppearance: choice.includeAppearance,
+      );
     } on BackupFormatException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -459,12 +467,26 @@ class _BackupScreenState extends State<BackupScreen> {
     // After the busy overlay is gone, like [_showResultAfterBusy].
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
+    // Second step: the CloudStream plugins and extensions, one by one with
+    // progress, a time limit each and Cancel (tester report: a restore that
+    // spun for 45 minutes with no way out).
+    SourceInstallSummary? installs;
+    final deferred = done.deferredSources;
+    if (deferred != null) {
+      installs = await showSourceInstallProgress(
+        context,
+        plan: (cancel) =>
+            _service.planSourceInstalls(deferred, cancel: cancel),
+      );
+      if (!mounted) return;
+    }
     final action = await showRestoreResult(
       context,
       restored: done.restored,
-      failures: done.failures,
+      failures: [...done.failures, ...?installs?.failures],
       canUndo: snapshot != null && snapshot.boxNames.isNotEmpty,
       safetyCopyPath: safetyPath,
+      installs: installs,
     );
     if (!mounted) return;
     switch (action) {
@@ -490,9 +512,7 @@ class _BackupScreenState extends State<BackupScreen> {
       SnackBar(
         key: const ValueKey('restore-undone-snackbar'),
         duration: const Duration(seconds: 8),
-        content: Text(
-          context.l10n.restoreUndone,
-        ),
+        content: Text(context.l10n.restoreUndone),
         action: SnackBarAction(
           label: context.l10n.restartNow,
           onPressed: () => unawaited(_restartApp()),

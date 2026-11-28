@@ -10,13 +10,18 @@ class BackupFormatException implements Exception {
 const _kApp = 'zangetsu';
 const _kVersion = 1;
 
+/// Wraps [bundles] in the backup envelope. [device] (Windows only, see
+/// `device_settings.dart`) records which device type made the backup; it is
+/// left out when null, so phone and TV backups keep their upstream shape.
 Map<String, dynamic> wrapPayload(
   Map<BackupBundle, Map<String, dynamic>> bundles, {
   required String createdAtIso,
+  String? device,
 }) => {
   'app': _kApp,
   'version': _kVersion,
   'createdAt': createdAtIso,
+  'device': ?device,
   'bundles': {for (final e in bundles.entries) e.key.name: e.value},
 };
 

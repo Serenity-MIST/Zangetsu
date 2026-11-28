@@ -41,6 +41,8 @@ class DesktopPlayerInput extends StatefulWidget {
     this.onFrameStep,
     this.onSubtitleDelayStep,
     this.onMiniPlayer,
+    this.onPictureInPicture,
+    this.onTheatre,
     this.onAlwaysOnTop,
     this.onHelp,
     this.onStop,
@@ -81,6 +83,12 @@ class DesktopPlayerInput extends StatefulWidget {
 
   /// Ctrl+M: mini player.
   final VoidCallback? onMiniPlayer;
+
+  /// I (Windows): picture-in-picture on / off. Null leaves I unbound.
+  final VoidCallback? onPictureInPicture;
+
+  /// T (Windows): theatre mode on / off. Null leaves T unbound.
+  final VoidCallback? onTheatre;
 
   /// Ctrl+T: keep the window on top.
   final VoidCallback? onAlwaysOnTop;
@@ -139,6 +147,8 @@ class DesktopPlayerInput extends StatefulWidget {
       },
       // Null-aware entries: an action without a callback stays unbound.
       'player.miniPlayer': ?onMiniPlayer,
+      'player.pictureInPicture': ?onPictureInPicture,
+      'player.theatre': ?onTheatre,
       'player.alwaysOnTop': ?onAlwaysOnTop,
     };
     final map = DesktopShortcuts.bindings(actions);

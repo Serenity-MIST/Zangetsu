@@ -13,6 +13,7 @@ import '../../features/shell/mode_bar.dart';
 import 'desktop_catalogue_switch.dart';
 import 'desktop_chrome_colors.dart';
 import 'desktop_context_menu.dart';
+import '../ui/desktop_svg.dart';
 import '../../l10n/l10n.dart';
 
 /// Desktop-only media pill, independent of native window controls.
@@ -250,6 +251,7 @@ class _CatalogueButton extends StatelessWidget {
                             'assets/icons/lucide/chevron-down.svg',
                             width: 14,
                             height: 14,
+                            renderingStrategy: desktopSvgStrategy,
                             colorFilter: const ColorFilter.mode(
                               AppColors.textSecondary,
                               BlendMode.srcIn,
@@ -285,6 +287,7 @@ class _CatalogueIcon extends StatelessWidget {
       'assets/icons/lucide/blocks.svg',
       width: 15,
       height: 15,
+      renderingStrategy: desktopSvgStrategy,
       colorFilter: const ColorFilter.mode(
         AppColors.textSecondary,
         BlendMode.srcIn,

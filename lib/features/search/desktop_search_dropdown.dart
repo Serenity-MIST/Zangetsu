@@ -524,12 +524,14 @@ class _QuickResultRow extends StatelessWidget {
               ClipRRect(
                 borderRadius: BorderRadius.circular(6),
                 child: SizedBox(
-                  width: 40,
+                  // A true 2:3 poster box (37 x 56) so posters fill it with
+                  // no blurred side bars, like the release and airing rows.
+                  width: 37,
                   height: 56,
                   child: DesktopMediaArtwork(
                     url: item.cover,
                     headers: item.coverHeaders,
-                    width: 40,
+                    width: 37,
                   ),
                 ),
               ),
@@ -673,7 +675,7 @@ class _QuickSkeletonRow extends StatelessWidget {
         child: Row(
           children: [
             Container(
-              width: 40,
+              width: 37,
               height: 56,
               decoration: BoxDecoration(
                 color: fill,

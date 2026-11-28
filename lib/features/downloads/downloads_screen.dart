@@ -41,6 +41,7 @@ import '../../core/ui/settings_widgets.dart';
 
 import '../../core/app_mode.dart';
 import '../../core/di/injector.dart';
+import '../../core/download/chapter_download.dart';
 import '../../core/download/chapter_download_store.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/download/download_prefs.dart';
@@ -57,9 +58,11 @@ import '../../core/ui/states.dart';
 import '../../core/ui/poster_card.dart' show posterGridColumns;
 import '../../l10n/l10n.dart';
 import '../settings/download_location_screen.dart';
+import '../player/episode_player_route.dart';
 import '../player/player_screen.dart';
 import '../player/tv_playback_launch.dart';
 import 'downloaded_episode_playback.dart';
+import 'downloaded_my_list_add.dart';
 import 'chapter_downloads_screen.dart';
 import 'downloads_screen_tv.dart';
 import 'download_library_widgets.dart';
@@ -138,7 +141,7 @@ MediaItem downloadedShowItem(DesktopDownloadCollection collection) {
   };
   // First record that carries each id (recovered files may carry none).
   T? firstOf<T>(T? Function(DownloadRecord) pick) {
-    for (final r in collection.videos) {
+    for (final r in [...collection.videos, ...collection.failedVideos]) {
       final v = pick(r);
       if (v != null) return v;
     }
@@ -155,7 +158,8 @@ MediaItem downloadedShowItem(DesktopDownloadCollection collection) {
     malId: firstOf((r) => r.malId),
     anilistId: firstOf((r) => r.anilistId),
     tmdbId: firstOf((r) => r.tmdbId),
-    tmdbIsTv: collection.videos.any((r) => r.tmdbIsTv),
+    tmdbIsTv: [...collection.videos, ...collection.failedVideos]
+        .any((r) => r.tmdbIsTv),
     imdbId: firstOf((r) => r.imdbId),
   );
 }
@@ -236,10 +240,16 @@ class _DownloadsScreenState extends State<DownloadsScreen>
       return;
     }
     _prune();
+    // Also pick up HLS jobs the background service finished while away, so a
+    // download that hit 100% off-screen finalizes now instead of stalling.
+    unawaited(sl<DownloadManager>().reconcileBackgroundResults());
   }
 
   /// Drop downloads whose file was deleted outside the app. Non-blocking.
-  void _prune() => unawaited(_refreshLocalFiles());
+  /// Windows also recovers app-owned files first (see [_refreshLocalFiles]).
+  void _prune() => defaultTargetPlatform == TargetPlatform.windows
+      ? unawaited(_refreshLocalFiles())
+      : unawaited(sl<DownloadManager>().pruneMissing());
 
   /// Updates may retain media while an older download index is absent. Recover
   /// known app-owned local files before reconciling the displayed library.
@@ -813,7 +823,23 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                     trailing: _locationPill(),
                     // Running / waiting / failed downloads across all shows,
                     // with speed, time left and bulk actions (dl-5).
-                    header: DesktopActiveDownloadsPanel(manager: manager),
+                    // Failed chapters too: the grid below leaves them out.
+                    header: DesktopActiveDownloadsPanel(
+                      manager: manager,
+                      failedChapters: [
+                        for (final c in chapters.values)
+                          if (c.status == ChapterDownloadStatus.failed) c,
+                      ],
+                      onRetryChapter: (c) =>
+                          unawaited(sl<ChapterDownloader>().retry(c.id)),
+                      onRetryFailedChapters: () =>
+                          unawaited(sl<ChapterDownloader>().retryFailed()),
+                      onDeleteChapter: (c) {
+                        // A retry started meanwhile still owns its files.
+                        if (sl<ChapterDownloader>().isBusy(c.id)) return;
+                        unawaited(store.remove(c.id));
+                      },
+                    ),
                     // Regrouped only when records change, not on progress
                     // ticks (dl-7).
                     collections: _collectionsCache.collections(videos: videos,
@@ -1190,7 +1216,8 @@ class _DesktopVideoDownloadsPageState extends State<_DesktopVideoDownloadsPage> 
       subtitle: '${l10n.ofTotalDownloaded(current.saved, current.total)} · '
           '${fmtDownloadSize(current.bytes)}',
       deleteTooltip: l10n.deleteAllEpisodesTooltip,
-      onDelete: () => _confirmDeleteShow(context, records, manager),
+      onDelete: () => _confirmDeleteShow(context, records, manager,
+          failed: current.failedVideos),
       actions: [
         if (target != null && label != null)
           FilledButton.icon(
@@ -1315,20 +1342,23 @@ class _DownloadPoster extends StatelessWidget {
 Future<void> _confirmDeleteShow(
   BuildContext context,
   List<DownloadRecord> records,
-  DownloadManager manager,
-) async {
+  DownloadManager manager, {
+  // Failed entries the page does not list; they go with the show.
+  List<DownloadRecord> failed = const [],
+}) async {
   final l10n = context.l10n;
   final ok = await AppDialog.confirm(
     context,
     title: l10n.deleteAllDownloads,
     message: l10n.removeAllEpisodesOfShow(
-      records.length,
+      // Failed entries count when they still own a saved file.
+      records.length + failed.where((r) => r.ownsSavedMedia).length,
       records.first.showTitle,
     ),
     confirmLabel: l10n.deleteAll,
     destructive: true,
   );
-  if (ok == true) await manager.deleteAll(records);
+  if (ok == true) await manager.deleteAll([...records, ...failed]);
 }
 
 class _DownloadedShowScreen extends StatefulWidget {
@@ -1572,6 +1602,9 @@ Future<void> launchDownloadedEpisode(
   String? playerOverride,
   // Continue watching passes its saved spot as a fallback resume position.
   Duration resumePosition = Duration.zero,
+  // The online show page passes its own item, so a saved file played from
+  // there lands in My List as the same entry online Play would add.
+  MediaItem? listItem,
 }) async {
   final path = record.filePath;
   if (path == null) return;
@@ -1657,8 +1690,12 @@ Future<void> launchDownloadedEpisode(
     return;
   }
 
+  // Playing a saved file adds the show to My List as Watching, just like
+  // pressing Play online does (Windows only; the phone is unchanged).
+  maybeAddDownloadedShowToMyList(record, listItem: listItem);
+
   await Navigator.of(context).push(
-    MaterialPageRoute(
+    episodePlayerRoute(
       builder: (_) => PlayerScreen(
         sourceId: record.sourceId,
         episodes: queue.episodes,
@@ -1784,8 +1821,12 @@ class DownloadTile extends StatelessWidget {
       DownloadStatus.queued => l10n.downloadQueued,
       DownloadStatus.resolving => l10n.downloadPreparing,
       DownloadStatus.unsupported => record.error ?? l10n.notAvailableOfflineYet,
-      DownloadStatus.failed => downloadFailureMessage(
-        record.error, fallback: l10n.downloadFailedStatus),
+      // Windows rewrites raw errors into plain language; other platforms
+      // show the error as stored.
+      DownloadStatus.failed => defaultTargetPlatform == TargetPlatform.windows
+          ? downloadFailureMessage(
+              record.error, fallback: l10n.downloadFailedStatus)
+          : record.error ?? l10n.downloadFailedStatus,
       DownloadStatus.canceled => l10n.downloadCanceled,
     };
   }
@@ -2007,7 +2048,10 @@ class DownloadTile extends StatelessWidget {
           : isDone ? () => _play(context) : null,
       leading: SizedBox(width: 80, height: 48, child: Stack(fit: StackFit.expand, children: [
         DownloadThumbnail(thumbnail: record.episodeThumbnail, cover: record.cover,
-          headers: record.coverHeaders, fallback: ColoredBox(color: AppColors.surface2)),
+          headers: record.coverHeaders,
+          // Pictures saved next to the file, for when the web ones cannot load.
+          saved: downloadSavedArtPaths(record),
+          fallback: ColoredBox(color: AppColors.surface2)),
         Positioned(right: 2, bottom: 2, child: _StatusGlyph(record: record)),
       ])),
       title: Text(
@@ -2081,10 +2125,6 @@ class _TileThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final done = record.status == DownloadStatus.done;
-    final active =
-        record.status == DownloadStatus.downloading ||
-        record.status == DownloadStatus.paused;
-    final pct = (record.progress * 100).round();
     return SizedBox(
       width: width,
       height: width,
@@ -2110,38 +2150,13 @@ class _TileThumb extends StatelessWidget {
                 const DecoratedBox(
                   decoration: BoxDecoration(color: Color(0x8C000000)),
                 ),
-              if (!done && !selecting) Center(child: _veil(active, pct)),
+              // ponytail: thumbnail owns the status glyph only — the row
+              // owns "% + bar". Showing "%" in both doubled every progress.
+              if (!done && !selecting) Center(child: _veil()),
               if (done && !selecting)
                 _ThumbWatchBadge(record: record, resume: resume),
               if (done && !selecting)
                 _ThumbDuration(record: record, resume: resume),
-              if (active && pct > 0 && !selecting)
-                Align(
-                  alignment: Alignment.bottomRight,
-                  child: Padding(
-                    padding: const EdgeInsets.all(5),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: const Color(0xD2000000),
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 2,
-                        ),
-                        child: Text(
-                          '$pct%',
-                          style: const TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
               if (selecting)
                 Center(
                   child: Checkbox(
@@ -2160,29 +2175,11 @@ class _TileThumb extends StatelessWidget {
     );
   }
 
-  /// Center badge while the row still carries state: % ring for active
-  /// downloads, the status glyph for everything else. Finished episodes show
-  /// nothing here — the watch badge owns that corner.
-  Widget _veil(bool active, int pct) {
-    if (active && pct > 0) {
-      return DecoratedBox(
-        decoration: const BoxDecoration(
-          color: Color(0x99000000),
-          shape: BoxShape.circle,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(7),
-          child: Text(
-            '$pct%',
-            style: const TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-            ),
-          ),
-        ),
-      );
-    }
+  /// Center badge while the row still carries state: the status glyph.
+  /// The row owns "% + bar" — this veil never shows "%" so progress
+  /// appears exactly once. Finished episodes show nothing here — the
+  /// watch badge owns that corner.
+  Widget _veil() {
     return DecoratedBox(
       decoration: const BoxDecoration(
         color: Color(0x99000000),

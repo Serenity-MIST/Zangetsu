@@ -30,8 +30,7 @@ class ResumeMark {
 
   /// True for a row that only says "user unmarked this" with no real playback
   /// behind it. Continue/resume logic must not treat it as a resume mark.
-  bool get isUnwatchedOverride =>
-      markedUnwatched && position == Duration.zero;
+  bool get isUnwatchedOverride => markedUnwatched && position == Duration.zero;
 
   /// Treat as watched when within the last ~8% of the runtime. An explicit
   /// unwatched override always wins.

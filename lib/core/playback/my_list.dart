@@ -288,8 +288,12 @@ class MyListStore {
     if (!Hive.isBoxOpen(syncMetaBox)) {
       await openBoxSafely(syncMetaBox);
     }
-    await openBoxSafely<Map>('my_list_link_repairs');
-    await repairLibraryBox(Hive.box<Map>(boxName));
+    // Library identity repair is a Windows desktop migration; phone and TV
+    // keep upstream's `sourceId::id` keys untouched.
+    if (libraryRepairEnabled) {
+      await openBoxSafely<Map>('my_list_link_repairs');
+      await repairLibraryBox(Hive.box<Map>(boxName));
+    }
     // An unreadable list box reopens EMPTY, but the pull throttle lives in
     // [syncMetaBox] and survives — so the next launch would see a fresh
     // timestamp, skip the pull, and leave the list empty until the next stale pull
@@ -308,8 +312,12 @@ class MyListStore {
 
   Box<Map> get _box => Hive.box<Map>(boxName);
 
-  String _key(MediaItem m, [String? profileId]) =>
-      profileScopedKey(profileId ?? _profileId, libraryStorageKey(m));
+  String _key(MediaItem m, [String? profileId]) => profileScopedKey(
+    profileId ?? _profileId,
+    libraryRepairEnabled
+        ? libraryStorageKey(m)
+        : hiveKey('${m.sourceId}::${m.id}'),
+  );
 
   bool contains(MediaItem m) => _box.containsKey(_key(m));
 
@@ -508,7 +516,7 @@ class MyListStore {
   }
 
   Future<void> toggle(MediaItem m) async {
-    m = repairedLibraryItem(m);
+    if (libraryRepairEnabled) m = repairedLibraryItem(m);
     final profileId = _profileId;
     final k = _key(m, profileId);
     final adding = !_box.containsKey(k);
@@ -723,7 +731,7 @@ class MyListStore {
     final profileId = forProfileId ?? _profileId;
     final remoteProfileId = _remoteProfileId(profileId);
     try {
-      await _retryLegacyRepairs(uid, profileId);
+      if (libraryRepairEnabled) await _retryLegacyRepairs(uid, profileId);
       final meta = Hive.box(syncMetaBox);
       final cursorKey = _cursorKey(uid, profileId);
       final cursor = meta.get(cursorKey) as int?;
@@ -807,7 +815,11 @@ class MyListStore {
     final pendingDeletes = pendingDeleteKeys(profileId);
     final cloudKeys = <String>{};
     for (final row in rows.values) {
-      cloudKeys.add(profileScopedKey(profileId, libraryCloudKey(row)));
+      cloudKeys.add(
+        libraryRepairEnabled
+            ? profileScopedKey(profileId, libraryCloudKey(row))
+            : _keyFromIds(row['source_id'], row['item_id'], profileId),
+      );
       await _applyCloudRow(row, profileId, pendingDeletes);
     }
     if (!_seededFor(uid, profileId)) return;
@@ -899,9 +911,9 @@ class MyListStore {
       anilistId: ids.anilistId,
       tmdbId: ids.tmdbId,
     );
-    item = repairedLibraryItem(item);
+    if (libraryRepairEnabled) item = repairedLibraryItem(item);
     final key = _key(item, profileId);
-    final localRaw = _box.get(key);
+    final localRaw = libraryRepairEnabled ? _box.get(key) : null;
     final local = localRaw == null ? null : _itemFromHive(localRaw);
     if (local != null) {
       item = item.copyWith(
@@ -911,7 +923,8 @@ class MyListStore {
     }
     await _box.put(key, item.toJson());
     _clearPending(key, profileId);
-    if (item.sourceId != sourceId || item.id != itemId) {
+    if (libraryRepairEnabled &&
+        (item.sourceId != sourceId || item.id != itemId)) {
       // Incremental sync can contain an old identity. Publish its replacement
       // before deleting the old cloud row, retaining a profile-scoped backup.
       final uid = _currentUserId();
@@ -932,7 +945,9 @@ class MyListStore {
             itemId,
             profileId: _remoteProfileId(profileId),
           );
-          await Hive.box(syncMetaBox).put('mylist_repair_done:$backupKey', true);
+          await Hive.box(
+            syncMetaBox,
+          ).put('mylist_repair_done:$backupKey', true);
         } catch (_) {
           _markPending(key, profileId);
         }
@@ -973,7 +988,12 @@ class MyListStore {
   }
 
   String _keyFromIds(Object? sourceId, Object? itemId, String profileId) =>
-      profileScopedKey(profileId, repairedLibraryKey('$sourceId', '$itemId'));
+      profileScopedKey(
+        profileId,
+        libraryRepairEnabled
+            ? repairedLibraryKey('$sourceId', '$itemId')
+            : hiveKey('$sourceId::$itemId'),
+      );
 
   /// Retry unfinished identity rewrites independently of the server cursor:
   /// the original row may have no new version after a failed replacement.
@@ -984,7 +1004,8 @@ class MyListStore {
     for (final rawKey in backup.keys.toList()) {
       final backupKey = '$rawKey';
       if (!backupKey.startsWith('$uid::$profileId::') ||
-          meta.get('mylist_repair_done:$backupKey') == true) continue;
+          meta.get('mylist_repair_done:$backupKey') == true)
+        continue;
       final row = backup.get(rawKey);
       if (row == null) continue;
       final key = profileScopedKey(profileId, libraryCloudKey(row));
@@ -996,8 +1017,12 @@ class MyListStore {
         replacement['status'] ??= row['status'];
         replacement['added_at'] = row['added_at'] ?? replacement['added_at'];
         await _remote.upsert(replacement);
-        await _remote.deleteRow(uid, '${row['source_id']}', '${row['item_id']}',
-          profileId: _remoteProfileId(profileId));
+        await _remote.deleteRow(
+          uid,
+          '${row['source_id']}',
+          '${row['item_id']}',
+          profileId: _remoteProfileId(profileId),
+        );
         _clearPending(key, profileId);
         await meta.put('mylist_repair_done:$backupKey', true);
       } catch (_) {

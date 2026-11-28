@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:hive/hive.dart';
@@ -49,7 +50,41 @@ void main() {
     if (await dir.exists()) await dir.delete(recursive: true);
   });
 
-  group('refresh recovery', () {
+  group('phone and TV 401 handling (upstream)', () {
+    test('a library 401 drops the token without trying a refresh', () async {
+      await svc.importSession({
+        'accessToken': 'old-access',
+        'refreshToken': 'old-refresh',
+      });
+      final dio = Dio();
+      var refreshes = 0;
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            if (request.path == Environment.mangabakaTokenUrl) refreshes++;
+            handler.resolve(
+              Response(
+                requestOptions: request,
+                statusCode: 401,
+                data: <String, dynamic>{},
+              ),
+            );
+          },
+        ),
+      );
+      final service = MangaBakaService(dio);
+      addTearDown(service.dispose);
+      expect(await service.fetchList(), isEmpty);
+      expect(refreshes, 0);
+      expect(service.isConnected, isFalse);
+    });
+  });
+
+  // The refresh-token flow is Windows only; phone and TV keep upstream's.
+  group('refresh recovery (Windows)', () {
+    setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.windows);
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
     test('concurrent expired requests rotate the refresh token once', () async {
       await svc.importSession({
         'accessToken': 'old-access',

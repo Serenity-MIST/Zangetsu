@@ -17,6 +17,7 @@ import 'package:watch_app/core/models/watch_status.dart';
 import 'package:watch_app/core/playback/category_store.dart';
 import 'package:watch_app/core/playback/list_status_store.dart';
 import 'package:watch_app/core/playback/my_list.dart';
+import 'package:watch_app/core/playback/series_groups.dart';
 import 'package:watch_app/core/supabase/auth_user.dart';
 import 'package:watch_app/core/tracker/tracker_hub.dart';
 import 'package:watch_app/features/auth/auth_cubit.dart';
@@ -78,6 +79,18 @@ class _Cats implements CategoryStore {
   noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// No series groups, so My List shows every title on its own.
+class _Series implements SeriesGroupStore {
+  @override
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+  @override
+  List<SeriesGroup> all() => const [];
+  @override
+  SeriesGroup? groupOf(String key) => null;
+  @override
+  noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 class _Auth extends Cubit<AuthState> implements AuthCubit {
   _Auth()
     : super(
@@ -102,6 +115,7 @@ void main() {
       ..registerSingleton<ListStatusStore>(_Statuses())
       ..registerSingleton<CategoryStore>(_Cats())
       ..registerSingleton<MyListStore>(myList)
+      ..registerSingleton<SeriesGroupStore>(_Series())
       ..registerSingleton<ContentModeCubit>(_ModeCubit());
   });
 

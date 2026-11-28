@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:hive/hive.dart';
 
 import '../../../core/hive/safe_box.dart';
@@ -30,6 +32,37 @@ class HomeCache {
     if (!Hive.isBoxOpen(boxName)) {
       await openBoxSafely(boxName);
     }
+    // Windows: drop snapshots too old to be shown. The whole box is held in
+    // memory, so sources the user no longer opens would otherwise stay in
+    // RAM for good.
+    if (Platform.isWindows) await pruneExpired();
+  }
+
+  /// Deletes snapshots older than [maxAge] (which [read] would ignore
+  /// anyway) and compacts the file. Never throws.
+  static Future<void> pruneExpired() async {
+    try {
+      final box = _box;
+      if (box == null) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final old = [
+        for (final key in box.keys)
+          if (_expired(box.get(key), now)) key,
+      ];
+      if (old.isEmpty) return;
+      await box.deleteAll(old);
+      await box.compact();
+    } catch (_) {
+      // Pruning is housekeeping only; a failure leaves the cache as it was.
+    }
+  }
+
+  /// True when [raw] is a snapshot past [maxAge] (or one with no saved time).
+  /// Anything that is not a snapshot is left alone.
+  static bool _expired(Object? raw, int nowMs) {
+    if (raw is! Map) return false;
+    final savedAt = raw['savedAtMs'];
+    return savedAt is! num || nowMs - savedAt.toInt() > maxAge.inMilliseconds;
   }
 
   static String _key(String sourceId, String kind) => '$sourceId|$kind';
@@ -80,15 +113,36 @@ class HomeCache {
         for (final j in items) {
           if (j is! Map) continue;
           try {
-            decoded.add(
-              MediaItem.fromJson(Map<String, dynamic>.from(j)),
-            );
+            decoded.add(MediaItem.fromJson(Map<String, dynamic>.from(j)));
           } catch (_) {
             // One unreadable row item must not drop the whole home.
           }
         }
         if (decoded.isEmpty) continue;
-        out.add(HomeSection(title: '${sm['title'] ?? ''}', items: decoded));
+        BrowseMore? more;
+        final rawMore = sm['more'];
+        if (rawMore is Map) {
+          final sourceId = rawMore['sourceId']?.toString();
+          final kind = rawMore['kind']?.toString();
+          if (sourceId != null &&
+              sourceId.isNotEmpty &&
+              kind != null &&
+              kind.isNotEmpty) {
+            more = BrowseMore(
+              sourceId: sourceId,
+              kind: kind,
+              categoryId: rawMore['categoryId']?.toString(),
+            );
+          }
+        }
+        out.add(
+          HomeSection(
+            title: '${sm['title'] ?? ''}',
+            items: decoded,
+            more: more,
+            lazyFallback: sm['lazyFallback'] == true,
+          ),
+        );
       }
       return out.isEmpty ? null : out;
     } catch (_) {
@@ -114,6 +168,13 @@ class HomeCache {
               'items': [
                 for (final i in s.items.take(maxItemsPerSection)) i.toJson(),
               ],
+              'lazyFallback': s.lazyFallback,
+              if (s.more != null)
+                'more': {
+                  'sourceId': s.more!.sourceId,
+                  'kind': s.more!.kind,
+                  'categoryId': s.more!.categoryId,
+                },
             },
         ],
       });

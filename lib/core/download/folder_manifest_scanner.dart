@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:path/path.dart' as p;
 
 import 'download_folder_sync.dart';
@@ -111,7 +113,14 @@ class FolderManifestScanner {
       final file = File(path);
       if (!await file.exists()) continue;
       final stat = await file.stat();
-      if (stat.size == 0) continue;
+      // Windows only: also skip files cut short (see looksFinished).
+      if (!looksFinished(
+        actualBytes: stat.size,
+        manifestBytes: episode.bytes,
+        sizeCheck: defaultTargetPlatform == TargetPlatform.windows,
+      )) {
+        continue;
+      }
       final listed = <OfflineSubtitle>[
         for (final s in episode.subtitles)
           if (FolderManifestStore.resolveInside(folder.path, s.file)
@@ -166,6 +175,33 @@ class FolderManifestScanner {
       );
     }
     return records;
+  }
+
+  /// Sanity check before a scanned file is recorded as a finished download.
+  /// An empty file never counts. When the manifest wrote down the download's
+  /// size, a file less than half of it was cut short after the manifest was
+  /// written and is left out, so the show page offers to download it again.
+  /// Half, not "equal": the recorded size can be an estimate for streamed
+  /// (HLS) downloads, and a real file must never be hidden. Manifests without
+  /// a size (0) keep the old rule (non-empty only).
+  ///
+  /// This does NOT catch a stub that was already marked done (the Frieren E9
+  /// 788 KB file): its manifest size is the stub's own size. The Windows show
+  /// page skips such stubs itself (see savedEpisodeSizeLooksReal in
+  /// desktop_existing_downloads.dart).
+  ///
+  /// [sizeCheck] turns the "half the recorded size" rule on. The scanner
+  /// passes true only on Windows, so phones and TV keep the old rule.
+  static bool looksFinished({
+    required int actualBytes,
+    required int manifestBytes,
+    bool sizeCheck = true,
+  }) {
+    if (actualBytes <= 0) return false;
+    if (sizeCheck && manifestBytes > 0 && actualBytes * 2 < manifestBytes) {
+      return false;
+    }
+    return true;
   }
 
   /// `file:` URI of artwork inside `.zangetsu`, or null if missing or unsafe.

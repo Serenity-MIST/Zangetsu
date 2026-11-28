@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/boot_network.dart';
@@ -11,6 +12,7 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/buttons.dart';
 import '../../core/ui/desktop_docked_panel.dart';
 import 'auth_cubit.dart';
+import '../player/desktop_floating_player.dart';
 import '../../l10n/l10n.dart';
 import '../../l10n/ui_strings.dart';
 
@@ -26,10 +28,12 @@ Future<bool> ensureLiveSession(BuildContext context) async {
   // revives it silently when the refresh token is alive (no password needed).
   if (await cubit.ensureFreshSession()) return true;
   if (!context.mounted) return false;
-  // No connection is not a dead session: asking for a password would not help
-  // and would blame the account for a network problem.
+  // Windows: no connection is not a dead session. Asking for a password would
+  // not help and would blame the account for a network problem. (The flag is
+  // only ever set on Windows; phone and TV go straight to the dialog.)
   if (cubit.lastRefreshWasNetworkError ||
-      BootConnectivity.instance.offline.value) {
+      (defaultTargetPlatform == TargetPlatform.windows &&
+          BootConnectivity.instance.offline.value)) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       const SnackBar(
         content: Text("You're offline. Try again once you're connected."),
@@ -48,12 +52,31 @@ Future<bool?> showReconnectDialog(BuildContext context) => showDialog<bool>(
   builder: (_) => const _ReconnectDialog(),
 );
 
-/// Best-effort push of the local library to the cloud when a live session
-/// exists — so a following logout/clearLocal can't lose it. No-op otherwise.
-Future<void> backupLibraryIfPossible() async {
-  if (!sl<AuthCubit>().hasLiveSession) return;
-  await sl<WatchHistory>().pushAllLocalToCloud();
-  await sl<MyListStore>().pushAllLocalToCloud();
+Future<({int history, int list, int failed})> _pushLibrary() async {
+  final (history, list) = await (
+    sl<WatchHistory>().pushAllLocalToCloud(),
+    sl<MyListStore>().pushAllLocalToCloud(),
+  ).wait;
+  return (
+    history: history.pushed,
+    list: list.pushed,
+    failed: history.failed + list.failed,
+  );
+}
+
+Future<bool> _backupForLogout(BuildContext context, String? userId) async {
+  final auth = sl<AuthCubit>();
+  if (!auth.hasLiveSession || auth.state.user?.id != userId) return false;
+  final backup = await _pushLibrary();
+  if (backup.failed == 0) return true;
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Library backup incomplete. Please try again.'),
+      ),
+    );
+  }
+  return false;
 }
 
 /// Log out WITHOUT losing an un-backed-up library. If there's local data and a
@@ -62,6 +85,7 @@ Future<void> backupLibraryIfPossible() async {
 /// empty cloud means it can't be restored). Returns true if logout happened.
 Future<bool> safeLogout(BuildContext context) async {
   final cubit = sl<AuthCubit>();
+  final userId = cubit.state.user?.id;
   final hasLocal =
       sl<WatchHistory>().all().isNotEmpty || sl<MyListStore>().all().isNotEmpty;
   // Windows (acct-5): logging out is never a single click. The "back up
@@ -75,7 +99,7 @@ Future<bool> safeLogout(BuildContext context) async {
   if (hasLocal) {
     if (cubit.hasLiveSession) {
       // Back the library up before the logout wipes the local cache.
-      await backupLibraryIfPossible();
+      if (!await _backupForLogout(context, userId)) return false;
     } else {
       // Windows: graphite three-button dialog; the phone keeps the
       // AlertDialog below unchanged. Both return 'cancel' / 'anyway' /
@@ -124,10 +148,18 @@ Future<bool> safeLogout(BuildContext context) async {
         if (!context.mounted) return false;
         final ok = await ensureLiveSession(context);
         if (!ok) return false; // couldn't reconnect → don't risk the wipe
-        await backupLibraryIfPossible();
+        if (!context.mounted || !await _backupForLogout(context, userId)) {
+          return false;
+        }
       }
       // 'anyway' → fall through: the user accepted losing the local copy.
     }
+  }
+  if (!context.mounted || cubit.state.user?.id != userId) return false;
+  // Windows: a video in the floating mini player is saved and stopped while
+  // still signed in, so it does not go on playing over the sign-in page.
+  if (DesktopFloatingPlayer.instance.isActive) {
+    await closeFloatingPlayerBeforeProfileSwitch();
   }
   await cubit.logout();
   return true;
@@ -343,4 +375,45 @@ class _ReconnectDialogState extends State<_ReconnectDialog> {
       ),
     );
   }
+}
+
+/// Pushes the local library (history + My List) to the cloud with snackbar
+/// feedback on the Account screen.
+Future<void> syncLibraryNow(BuildContext context) async {
+  final l10n = context.l10n;
+  final messenger = ScaffoldMessenger.of(context);
+  final auth = sl<AuthCubit>();
+  final userId = auth.state.user?.id;
+  if (userId == null) {
+    messenger.showSnackBar(SnackBar(content: Text(l10n.signInFirst)));
+    return;
+  }
+  // The session may have lapsed (logged-in from cache only). Get a live one
+  // first, otherwise every upsert silently no-ops ("Synced 0").
+  final live = await ensureLiveSession(context);
+  if (!context.mounted || auth.state.user?.id != userId) return;
+  if (!live) {
+    messenger.showSnackBar(
+      SnackBar(content: Text(l10n.reconnectToSyncLibrary)),
+    );
+    return;
+  }
+  messenger
+    ..clearSnackBars()
+    ..showSnackBar(SnackBar(content: Text(l10n.syncingLibraryToCloud)));
+  final result = await _pushLibrary();
+  if (!context.mounted || auth.state.user?.id != userId) return;
+  messenger
+    ..clearSnackBars()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(
+          result.failed > 0
+              ? 'Library sync incomplete. Please try again.'
+              : result.history == 0 && result.list == 0
+              ? l10n.syncLibraryAlreadySynced
+              : l10n.syncLibraryPushed(result.history, result.list),
+        ),
+      ),
+    );
 }

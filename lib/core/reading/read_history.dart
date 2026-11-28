@@ -96,13 +96,15 @@ class ReadEntry {
 
   /// Same finished rule as [ReadStore]: total == 1000 is the novel
   /// scroll-permille convention (>=950 counts as done); otherwise last
-  /// page/chapter (manga, including its 95% variable-height scroll tolerance).
+  /// page/chapter (manga). On Windows manga also gets ReadStore's 95%
+  /// variable-height scroll tolerance; phone and TV keep the exact rule.
   bool get finished {
     if (total <= 0) return false;
     if (total == 1000) return pos >= 950;
+    final last = total - 1;
+    if (defaultTargetPlatform != TargetPlatform.windows) return pos >= last;
     // Match ReadStore: variable-height webtoon pages can estimate slightly
     // short of the literal final index even at the chapter's visible end.
-    final last = total - 1;
     return pos >= last || pos >= last * 0.95;
   }
 
@@ -483,11 +485,14 @@ class ReadHistory {
     _lastCloudPush[key] = now;
     final pendingWrite = _markPending(key, profileId);
     try {
+      // Windows: bounded so a dead connection cannot hold the reader; the
+      // entry stays pending and is retried later. Phone and TV keep waiting.
+      final upsert = _remote.upsert(_rowFor(uid, e, profileId));
       await Future.wait([
         pendingWrite,
-        _remote
-            .upsert(_rowFor(uid, e, profileId))
-            .timeout(const Duration(seconds: 5)),
+        defaultTargetPlatform == TargetPlatform.windows
+            ? upsert.timeout(const Duration(seconds: 5))
+            : upsert,
       ]);
       if (_matchesLocalEntry(key, e)) await _clearPending(key, profileId);
     } catch (_) {

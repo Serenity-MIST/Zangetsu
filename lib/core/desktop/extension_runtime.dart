@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../logging/app_logger.dart';
 import '../platform/app_paths.dart';
+import 'desktop_extension_unsupported.dart';
 import 'desktop_flaresolverr.dart';
 import 'extension_load_failures.dart';
 
@@ -120,6 +121,11 @@ class DesktopExtensionRuntime {
   Future<void>? _starting;
   int? _port;
   String? _token;
+
+  /// Full path of the engine's own log (its stack traces land there, not in
+  /// the app log). Set when the engine starts; used to point at it when an
+  /// extension fails with "Stub!" (plan item B2).
+  String? _engineLogPath;
   final Map<String, Set<String>> _sourceDirectories = {};
   final HttpClient _http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 5);
@@ -232,9 +238,8 @@ class DesktopExtensionRuntime {
     final flareSolverr = await DesktopFlareSolverr.ensureStarted();
     final data = Directory(p.join(support.path, 'desktop-extensions'));
     await data.create(recursive: true);
-    final log = File(
-      p.join(data.path, 'extension-engine.log'),
-    ).openWrite(mode: FileMode.append);
+    _engineLogPath = p.join(data.path, 'extension-engine.log');
+    final log = File(_engineLogPath!).openWrite(mode: FileMode.append);
     Process? process;
     try {
       process = await Process.start(
@@ -462,6 +467,18 @@ class DesktopExtensionRuntime {
       }, timeoutFor(method));
       result = decodeResponse(method, response);
     } catch (error) {
+      // "Stub!" means the extension used an Android class the Windows engine
+      // only has as an empty stand-in (XAnime: android.util.LruCache). The
+      // stack trace naming that class is only in the engine's own log, so
+      // say where to look (plan item B2).
+      if (DesktopExtensionUnsupported.isStubError(error)) {
+        AppLogger.instance.log(
+          '[desktop-extensions] $method failed with "Stub!": the extension '
+          'uses an Android feature the Windows engine does not support yet. '
+          'Stack trace: '
+          '${_engineLogPath ?? r'desktop-extensions\extension-engine.log'}',
+        );
+      }
       // A folder of installed extensions that will not load (e.g. at boot)
       // is listed in the startup notice instead of only failing silently.
       if (method == 'loadInstalled' && args is Map && args['dir'] is String) {

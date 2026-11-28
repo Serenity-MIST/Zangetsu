@@ -174,6 +174,35 @@ void main() {
       expect(calls, ['watched', 'unwatched', 'download', 'all', 'clear']);
     });
 
+    // Reported on the user's PC: with "0 selected" Select all could not be
+    // clicked, so the bar's main way to start a selection did nothing.
+    testWidgets('Select all works while nothing is selected yet', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1400, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final calls = <String>[];
+      await tester.pumpWidget(
+        _app(
+          EpisodeSelectionBar(
+            count: 0,
+            onMarkWatched: () => calls.add('watched'),
+            onMarkUnwatched: () => calls.add('unwatched'),
+            onSelectAll: () => calls.add('all'),
+            onClear: () => calls.add('clear'),
+            onDelete: () => calls.add('delete'),
+          ),
+        ),
+      );
+      expect(find.text('0 selected'), findsOneWidget);
+      // The actions on picked episodes stay off with nothing picked.
+      await tester.tap(find.text('Mark watched'));
+      await tester.tap(find.text('Delete'));
+      await tester.tap(find.text('Select all'));
+      expect(calls, ['all']);
+    });
+
     testWidgets('reading wording, and no Download without a handler', (
       tester,
     ) async {

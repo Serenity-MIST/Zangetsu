@@ -317,7 +317,7 @@ VideoSource src(String url, {String? quality}) =>
     VideoSource(url: url, quality: quality, container: SourceContainer.mp4);
 
 void main() {
-  _desktopEstimatorTests();
+  group('DownloadSizeEstimator', _desktopEstimatorTests);
 
   group('parseHlsVariants', () {
     test('reads bandwidth and height, fastest first', () {

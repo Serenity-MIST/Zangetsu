@@ -8,6 +8,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import '../../core/ui/nav_prefs.dart';
 import '../../core/ui/settings_widgets.dart';
+import 'desktop_settings_workspace.dart';
 import 'keyboard_shortcuts_screen.dart';
 import '../../l10n/l10n.dart';
 
@@ -24,14 +25,11 @@ String closeBehaviourLabel(DesktopCloseBehaviour v) => switch (v) {
 
 /// One-line explanation under each close-button choice.
 String closeBehaviourDescription(DesktopCloseBehaviour v) => switch (v) {
-  DesktopCloseBehaviour.ask =>
-    appL10n.closeAskDescription,
+  DesktopCloseBehaviour.ask => appL10n.closeAskDescription,
   DesktopCloseBehaviour.trayWhileDownloading =>
     appL10n.closeTrayWhileDownloadingDescription,
-  DesktopCloseBehaviour.alwaysTray =>
-    appL10n.closeAlwaysTrayDescription,
-  DesktopCloseBehaviour.quit =>
-    appL10n.closeQuitDescription,
+  DesktopCloseBehaviour.alwaysTray => appL10n.closeAlwaysTrayDescription,
+  DesktopCloseBehaviour.quit => appL10n.closeQuitDescription,
 };
 
 /// Labels for the page the app opens on.
@@ -46,9 +44,8 @@ String startPageLabel(DesktopStartPage v) => switch (v) {
 };
 
 /// Label for an auto-lock idle time (0 = off).
-String autoLockLabel(int minutes) => minutes <= 0
-    ? appL10n.off
-    : appL10n.afterNMinutes(minutes);
+String autoLockLabel(int minutes) =>
+    minutes <= 0 ? appL10n.off : appL10n.afterNMinutes(minutes);
 
 /// Windows "Window & system" settings (set-7 Option A): launch at sign-in,
 /// close button behaviour, remembering the window placement and the start
@@ -157,9 +154,7 @@ class _WindowSystemSettingsScreenState
       context,
       title: context.l10n.startPage,
       description: context.l10n.startPageDescription,
-      options: [
-        for (final tab in NavPrefs.desktopStartTabs) (tab, tab.label),
-      ],
+      options: [for (final tab in NavPrefs.desktopStartTabs) (tab, tab.label)],
       current: prefs.startTab,
     );
     if (picked == null || picked == prefs.startTab) return;
@@ -181,28 +176,30 @@ class _WindowSystemSettingsScreenState
     if (picked != null) await DesktopPrefs.setAutoLockIdleMinutes(picked);
   }
 
-  // Shared switch so rows match the other desktop settings pages.
+  // The same switch as the Reader page's toggle rows (accent thumb,
+  // shrink-wrapped tap target so the row keeps the shared row height).
   Widget _switch(bool value, ValueChanged<bool>? onChanged) => Switch.adaptive(
     value: value,
     activeThumbColor: AppColors.accent,
+    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
     onChanged: onChanged,
   );
 
-  // Small value label used as a choice row's trailing.
-  Widget _value(String text) => Text(
-    text,
-    maxLines: 1,
-    overflow: TextOverflow.ellipsis,
-    style: const TextStyle(color: AppColors.textSecondary),
-  );
+  // Value and chevron of a choice row, as on the Reader page.
+  Widget _value(String text) => DesktopSettingsValue(text);
 
   @override
   Widget build(BuildContext context) {
     // Reachable from places outside the settings workspace on Windows;
-    // provide the desktop scope so it always renders the graphite design.
+    // provide the desktop scope so it always renders the graphite design,
+    // with the column centred since no Settings sidebar stands beside it
+    // (like Download location and Manual matches).
     if (defaultTargetPlatform == TargetPlatform.windows &&
         !DesktopSettingsScope.contains(context)) {
-      return DesktopSettingsScope(child: Builder(builder: _page));
+      return DesktopSettingsScope(
+        standalone: true,
+        child: Builder(builder: _page),
+      );
     }
     return _page(context);
   }
@@ -211,131 +208,131 @@ class _WindowSystemSettingsScreenState
     return Scaffold(
       backgroundColor: settingsPageBackground(context),
       appBar: settingsAppBar(context.l10n.windowAndSystem),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          // Rebuild whenever a desktop preference changes.
-          child: ListenableBuilder(
-            listenable: DesktopPrefs.changes,
-            builder: (context, _) => ListView(
-              padding: const EdgeInsets.only(top: 8, bottom: 28),
+      // Laid out like the other settings pages (Reader, Playback): a plain
+      // list from the left edge whose cards cap themselves at the shared
+      // settings width, instead of a narrow centred column.
+      // Rebuild whenever a desktop preference changes.
+      body: ListenableBuilder(
+        listenable: DesktopPrefs.changes,
+        builder: (context, _) => ListView(
+          padding: DesktopSettingsScope.listPadding(
+            context,
+            top: 4,
+            bottom: 28,
+          ),
+          children: [
+            SettingsSectionLabel(context.l10n.windowSection, first: true),
+            SettingsCard(
               children: [
-                SettingsSectionLabel(context.l10n.windowSection, first: true),
-                SettingsCard(
-                  children: [
-                    SettingsTile(
-                      icon: Icons.login_rounded,
-                      title: context.l10n.launchAtSignIn,
-                      subtitle: context.l10n.launchAtSignInSubtitle,
-                      subtitleMaxLines: null,
-                      onTap: _launchAtSignIn == null
-                          ? null
-                          : () => _setLaunchAtSignIn(!_launchAtSignIn!),
-                      trailing: _switch(
-                        _launchAtSignIn ?? false,
-                        _launchAtSignIn == null ? null : _setLaunchAtSignIn,
-                      ),
-                    ),
-                    SettingsTile(
-                      icon: Icons.close_rounded,
-                      title: context.l10n.closeButton,
-                      subtitle: closeBehaviourDescription(
-                        DesktopPrefs.closeBehaviour,
-                      ),
-                      subtitleMaxLines: null,
-                      trailing: _value(
-                        closeBehaviourLabel(DesktopPrefs.closeBehaviour),
-                      ),
-                      onTap: _pickCloseBehaviour,
-                    ),
-                    SettingsTile(
-                      icon: Icons.aspect_ratio_rounded,
-                      title: context.l10n.rememberWindowSizePosition,
-                      subtitle: context.l10n.rememberWindowSubtitle,
-                      subtitleMaxLines: null,
-                      onTap: _rememberPlacement == null
-                          ? null
-                          : () => _setRememberPlacement(!_rememberPlacement!),
-                      trailing: _switch(
-                        _rememberPlacement ?? true,
-                        _rememberPlacement == null
-                            ? null
-                            : _setRememberPlacement,
-                      ),
-                    ),
-                    SettingsTile(
-                      icon: Icons.home_outlined,
-                      title: context.l10n.startPage,
-                      subtitle: context.l10n.startPageSubtitle,
-                      trailing: _value(_startPageText()),
-                      onTap: _pickStartPage,
-                    ),
-                  ],
+                SettingsTile(
+                  icon: Icons.login_rounded,
+                  title: context.l10n.launchAtSignIn,
+                  subtitle: context.l10n.launchAtSignInSubtitle,
+                  subtitleMaxLines: null,
+                  onTap: _launchAtSignIn == null
+                      ? null
+                      : () => _setLaunchAtSignIn(!_launchAtSignIn!),
+                  trailing: _switch(
+                    _launchAtSignIn ?? false,
+                    _launchAtSignIn == null ? null : _setLaunchAtSignIn,
+                  ),
                 ),
-                SettingsSectionLabel(context.l10n.settingsSectionNotifications),
-                SettingsCard(
-                  children: [
-                    SettingsTile(
-                      icon: Icons.notifications_none_rounded,
-                      title: context.l10n.settingsSectionNotificationsSummary,
-                      subtitle: context.l10n.newEpisodeAlertsWindowsSubtitle,
-                      subtitleMaxLines: null,
-                      onTap: () => DesktopPrefs.setNewEpisodeAlerts(
-                        !DesktopPrefs.newEpisodeAlerts,
-                      ),
-                      trailing: _switch(
-                        DesktopPrefs.newEpisodeAlerts,
-                        DesktopPrefs.setNewEpisodeAlerts,
-                      ),
-                    ),
-                  ],
+                SettingsTile(
+                  icon: Icons.close_rounded,
+                  title: context.l10n.closeButton,
+                  subtitle: closeBehaviourDescription(
+                    DesktopPrefs.closeBehaviour,
+                  ),
+                  subtitleMaxLines: null,
+                  trailing: _value(
+                    closeBehaviourLabel(DesktopPrefs.closeBehaviour),
+                  ),
+                  onTap: _pickCloseBehaviour,
                 ),
-                SettingsSectionLabel(context.l10n.profileLock),
-                SettingsCard(
-                  children: [
-                    SettingsTile(
-                      icon: Icons.timer_outlined,
-                      title: context.l10n.autoLockAfterIdle,
-                      subtitle: context.l10n.autoLockSubtitle,
-                      subtitleMaxLines: null,
-                      trailing: _value(
-                        autoLockLabel(DesktopPrefs.autoLockIdleMinutes),
-                      ),
-                      onTap: _pickAutoLock,
-                    ),
-                    SettingsTile(
-                      icon: Icons.lock_outline_rounded,
-                      title: context.l10n.lockWhenWindowsLocks,
-                      subtitle: context.l10n.lockWhenWindowsLocksSubtitle,
-                      subtitleMaxLines: null,
-                      onTap: () => DesktopPrefs.setLockWhenWindowsLocks(
-                        !DesktopPrefs.lockWhenWindowsLocks,
-                      ),
-                      trailing: _switch(
-                        DesktopPrefs.lockWhenWindowsLocks,
-                        DesktopPrefs.setLockWhenWindowsLocks,
-                      ),
-                    ),
-                  ],
+                SettingsTile(
+                  icon: Icons.aspect_ratio_rounded,
+                  title: context.l10n.rememberWindowSizePosition,
+                  subtitle: context.l10n.rememberWindowSubtitle,
+                  subtitleMaxLines: null,
+                  onTap: _rememberPlacement == null
+                      ? null
+                      : () => _setRememberPlacement(!_rememberPlacement!),
+                  trailing: _switch(
+                    _rememberPlacement ?? true,
+                    _rememberPlacement == null ? null : _setRememberPlacement,
+                  ),
                 ),
-                SettingsSectionLabel(context.l10n.keyboardSection),
-                SettingsCard(
-                  children: [
-                    SettingsTile(
-                      icon: Icons.keyboard_alt_outlined,
-                      title: context.l10n.keyboardShortcuts,
-                      subtitle: context.l10n.keyboardShortcutsSubtitle,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const KeyboardShortcutsScreen(),
-                        ),
-                      ),
-                    ),
-                  ],
+                SettingsTile(
+                  icon: Icons.home_outlined,
+                  title: context.l10n.startPage,
+                  subtitle: context.l10n.startPageSubtitle,
+                  trailing: _value(_startPageText()),
+                  onTap: _pickStartPage,
                 ),
               ],
             ),
-          ),
+            SettingsSectionLabel(context.l10n.settingsSectionNotifications),
+            SettingsCard(
+              children: [
+                SettingsTile(
+                  icon: Icons.notifications_none_rounded,
+                  title: context.l10n.settingsSectionNotificationsSummary,
+                  subtitle: context.l10n.newEpisodeAlertsWindowsSubtitle,
+                  subtitleMaxLines: null,
+                  onTap: () => DesktopPrefs.setNewEpisodeAlerts(
+                    !DesktopPrefs.newEpisodeAlerts,
+                  ),
+                  trailing: _switch(
+                    DesktopPrefs.newEpisodeAlerts,
+                    DesktopPrefs.setNewEpisodeAlerts,
+                  ),
+                ),
+              ],
+            ),
+            SettingsSectionLabel(context.l10n.profileLock),
+            SettingsCard(
+              children: [
+                SettingsTile(
+                  icon: Icons.timer_outlined,
+                  title: context.l10n.autoLockAfterIdle,
+                  subtitle: context.l10n.autoLockSubtitle,
+                  subtitleMaxLines: null,
+                  trailing: _value(
+                    autoLockLabel(DesktopPrefs.autoLockIdleMinutes),
+                  ),
+                  onTap: _pickAutoLock,
+                ),
+                SettingsTile(
+                  icon: Icons.lock_outline_rounded,
+                  title: context.l10n.lockWhenWindowsLocks,
+                  subtitle: context.l10n.lockWhenWindowsLocksSubtitle,
+                  subtitleMaxLines: null,
+                  onTap: () => DesktopPrefs.setLockWhenWindowsLocks(
+                    !DesktopPrefs.lockWhenWindowsLocks,
+                  ),
+                  trailing: _switch(
+                    DesktopPrefs.lockWhenWindowsLocks,
+                    DesktopPrefs.setLockWhenWindowsLocks,
+                  ),
+                ),
+              ],
+            ),
+            SettingsSectionLabel(context.l10n.keyboardSection),
+            SettingsCard(
+              children: [
+                SettingsTile(
+                  icon: Icons.keyboard_alt_outlined,
+                  title: context.l10n.keyboardShortcuts,
+                  subtitle: context.l10n.keyboardShortcutsSubtitle,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const KeyboardShortcutsScreen(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

@@ -6,6 +6,7 @@
 #include <flutter/standard_method_codec.h>
 #include <windowsx.h>
 
+#include <algorithm>
 #include <cmath>
 
 #include "desktop_registry.h"
@@ -113,6 +114,10 @@ bool FlutterWindow::OnCreate() {
   channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     HandleMethodCall(call, std::move(result));
   });
+#ifdef ZANGETSU_DISCORD_SDK
+  discord_ = std::make_unique<DiscordPresence>(
+      flutter_controller_->engine()->messenger());
+#endif
 
   const HWND window = GetHandle();
   // Tray, taskbar and session events are forwarded to Dart as-is.
@@ -567,12 +572,34 @@ bool FlutterWindow::EnterMiniPlayer() {
   mini_frame_.cx = (outer.right - outer.left) - (inner.right - inner.left);
   mini_frame_.cy = (outer.bottom - outer.top) - (inner.bottom - inner.top);
   const UINT dpi = GetDpiForWindow(hwnd);
-  const int width = MulDiv(480, dpi, 96) + mini_frame_.cx;
-  const int height = MulDiv(270, dpi, 96) + mini_frame_.cy;
+  int width = MulDiv(480, dpi, 96) + mini_frame_.cx;
+  int height = MulDiv(270, dpi, 96) + mini_frame_.cy;
   const int margin = MulDiv(16, dpi, 96);
-  // Bottom-right corner of the current monitor's work area, above others.
-  SetWindowPos(hwnd, HWND_TOPMOST, monitor.rcWork.right - width - margin,
-               monitor.rcWork.bottom - height - margin, width, height,
+  // Bottom-right corner of the current monitor's work area by default.
+  int left = monitor.rcWork.right - width - margin;
+  int top = monitor.rcWork.bottom - height - margin;
+  // Picture-in-picture opens where the user last left it (place and size),
+  // kept 16:9, at least the minimum and fully inside its monitor.
+  RECT saved;
+  if (LoadPictureInPictureFrame(&saved)) {
+    MONITORINFO saved_monitor = {sizeof(MONITORINFO)};
+    if (GetMonitorInfo(MonitorFromRect(&saved, MONITOR_DEFAULTTONEAREST),
+                       &saved_monitor)) {
+      const RECT work = saved_monitor.rcWork;
+      const LONG min_client = MulDiv(240, dpi, 96);
+      const LONG max_client = (work.right - work.left) - mini_frame_.cx;
+      LONG client = (saved.right - saved.left) - mini_frame_.cx;
+      client = (std::max)(min_client, (std::min)(client, max_client));
+      width = client + mini_frame_.cx;
+      height = MulDiv(client, 9, 16) + mini_frame_.cy;
+      left = (std::max)(work.left,
+                        (std::min)(saved.left, work.right - width));
+      top = (std::max)(work.top,
+                       (std::min)(saved.top, work.bottom - height));
+    }
+  }
+  // Above every other window, shown even if the app was minimised.
+  SetWindowPos(hwnd, HWND_TOPMOST, left, top, width, height,
                SWP_FRAMECHANGED | SWP_SHOWWINDOW);
   Send("miniPlayerChanged", EncodableValue(true));
   ReportMaximized();
@@ -582,6 +609,8 @@ bool FlutterWindow::EnterMiniPlayer() {
 void FlutterWindow::ExitMiniPlayer() {
   if (!mini_player_) return;
   const HWND hwnd = GetHandle();
+  // The next picture-in-picture opens where this one was left.
+  SaveMiniFrame();
   mini_player_ = false;
   SetWindowLongPtr(hwnd, GWL_STYLE,
                    mini_style_ & ~(WS_MAXIMIZE | WS_MINIMIZE));
@@ -598,8 +627,17 @@ void FlutterWindow::ExitMiniPlayer() {
   // Back to the user's own always-on-top choice.
   SetWindowPos(hwnd, always_on_top_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0,
                0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+  // "Back to app" brings the full window to the front.
+  SetForegroundWindow(hwnd);
   Send("miniPlayerChanged", EncodableValue(false));
   ReportMaximized();
+}
+
+void FlutterWindow::SaveMiniFrame() {
+  const HWND hwnd = GetHandle();
+  if (!mini_player_ || !hwnd || IsIconic(hwnd)) return;
+  RECT frame;
+  if (GetWindowRect(hwnd, &frame)) SavePictureInPictureFrame(frame);
 }
 
 void FlutterWindow::KeepMiniAspect(WPARAM edge, RECT* frame) {
@@ -708,6 +746,28 @@ void FlutterWindow::OnDestroy() {
     channel_ = nullptr;
   }
   if (flutter_controller_) {
+    // Closing the engine waits for its drawing thread and for the video
+    // player's threads. If one of them is stuck, the window is already gone
+    // but the process would stay alive for good, and the app could not be
+    // opened again until it was ended in Task Manager. So end the process if
+    // it is still here after 15 seconds; a normal exit is over long before.
+    // Not for a restart: that starts the new copy after this returns.
+    if (!restart_requested_) {
+      const HANDLE exit_guard = ::CreateThread(
+          nullptr, 0,
+          [](LPVOID) -> DWORD {
+            ::Sleep(15000);
+            ::TerminateProcess(::GetCurrentProcess(), 0);
+            return 0;
+          },
+          nullptr, 0, nullptr);
+      if (exit_guard) ::CloseHandle(exit_guard);
+    }
+#ifdef ZANGETSU_DISCORD_SDK
+    // Takes the status off the Discord profile. After the guard above, so that
+    // on a quit a stuck SDK cannot keep the process alive either.
+    discord_ = nullptr;
+#endif
     flutter_controller_ = nullptr;
   }
 
@@ -734,6 +794,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       if ((wparam & 0xFFF0) == SC_KEYMENU && lparam == 0) {
         return 0;
       }
+      // Picture-in-picture stays a small floating window: Win+Up and the
+      // like must not maximise it (Esc / "back to app" restores instead).
+      if (mini_player_ && (wparam & 0xFFF0) == SC_MAXIMIZE) {
+        return 0;
+      }
       break;
     case WM_CLOSE:
       // Caption X, Alt+F4 and the taskbar's Close all arrive here. While
@@ -751,7 +816,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       break;
     case WM_DESTROY:
-      // Remember where the window was (when the user allows it).
+      // Remember where the window was (when the user allows it), and where
+      // the picture-in-picture window was if the app closes in it.
+      SaveMiniFrame();
       SaveWindowPlacement(RestorablePlacement());
       break;
     case WM_NCHITTEST:

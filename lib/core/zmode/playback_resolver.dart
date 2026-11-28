@@ -3,12 +3,19 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../provider/link_patience.dart';
+import '../aniyomi/aniyomi_call_gate.dart';
+import '../boot_network.dart';
+import '../desktop/desktop_source_cf_cooldown.dart';
 import '../models/episode.dart';
 import '../models/video_source.dart';
+import '../playback/desktop_torrent_filter.dart';
 import '../playback/source_health_store.dart';
 import '../di/injector.dart';
+import '../logging/lifecycle_label.dart';
 import '../provider/cf_solve_needed.dart';
 import '../provider/cloudstream_provider.dart';
+import '../provider/js_call_scheduler.dart' show inProviderCaller;
 import '../provider/js_engine.dart';
 import '../provider/provider_manager.dart';
 import '../repository/source_repository.dart';
@@ -174,12 +181,33 @@ class PlaybackResolver {
     /// sixty seconds. Kept injectable for bounded transport regression tests.
     Duration? companionBudget,
 
+    /// Windows: the shorter limit for a playback ("fast") ask of a CloudStream
+    /// source, see [companionFastBudget]. Injectable for tests; when left out
+    /// it follows [companionBudget] if a test set that, else 30 s.
+    Duration? companionFastBudget,
+
     /// Counts a play against the source that served it. Optional — see
     /// [_scores].
     SourceScoreStore? scores,
+
+    /// Windows: how much longer a sweep listens for sources that ran past
+    /// their budget. Injectable so tests need not wait [slowSourceGrace].
+    Duration? slowGrace,
+
+    /// Windows: how long the top source of a wave is waited for before a
+    /// lower source's ready links may play. Injectable so tests need not
+    /// wait [desktopHeadStart].
+    Duration? headStart,
   }) : _budget = perSourceBudget ?? defaultPerSourceBudget,
+       _slowGrace = slowGrace ?? slowSourceGrace,
+       _headStart = headStart ?? desktopHeadStart,
        _companionBudget =
            companionBudget ?? perSourceBudget ?? const Duration(seconds: 75),
+       _companionFastBudget =
+           companionFastBudget ??
+           companionBudget ??
+           perSourceBudget ??
+           PlaybackResolver.companionFastBudget,
        _chosenBudget = chosenBudget ?? chosenSourceBudget,
        _relaxedBudget =
            relaxedBudget ?? perSourceBudget ?? relaxedPerSourceBudget,
@@ -189,7 +217,11 @@ class PlaybackResolver {
        _prefs = prefs,
        _health = health,
        _candidates = candidates,
-       _scores = scores;
+       _scores = scores {
+    // Windows: note network changes from the start, so a failure during a
+    // drop is recognised even when it is the first slow try of the session.
+    if (_patient) _watchNetwork();
+  }
 
   final SourceMatcher _matcher;
   final SourceRepository _sources;
@@ -226,7 +258,9 @@ class PlaybackResolver {
 
   /// An uninstall may happen after an episode won. Retire only this transient
   /// cache entry; saved matches, jobs, media files and progress remain intact.
-  ({String episodeUrl, String sourceId, SourceMatch match})? _availableWinner(String key) {
+  ({String episodeUrl, String sourceId, SourceMatch match})? _availableWinner(
+    String key,
+  ) {
     final winner = _winners[key];
     if (winner != null && !_sources.hasSource(winner.sourceId)) {
       _winners.remove(key);
@@ -239,7 +273,8 @@ class PlaybackResolver {
       '$zmEpisodeUrl|$category';
 
   /// In-flight resolves keyed by metadata episode url.
-  final Map<String, ({String providers, Future<ResolvedPlayback> future})> _inFlight = {};
+  final Map<String, ({String providers, Future<ResolvedPlayback> future})>
+  _inFlight = {};
 
   /// How long one candidate may hold the sweep before we move on. Measured on
   /// a real device: a JS provider with its own 15s internal timeout took 15.8s
@@ -257,6 +292,20 @@ class PlaybackResolver {
   static const Duration defaultPerSourceBudget = Duration(seconds: 8);
   final Duration _budget;
   final Duration _companionBudget;
+
+  /// Windows (plan item C2): how long a playback ask of a CloudStream
+  /// (`cs:`) source may hold a sweep. The engine now hands playback its first
+  /// links as soon as they are found (first link plus 0.7 s, see
+  /// `CloudStreamLinkSessions`), so waiting the full 75 s that covers the
+  /// engine's 60 s collection only kept a stalled source holding up its wave.
+  ///
+  /// Only the fast (playback) ask is shortened. A full ask (downloads, the
+  /// download dialog, fresh links) still needs every mirror and keeps
+  /// [_companionBudget]. A source that runs past 30 s on a playback sweep is
+  /// not dropped: Windows keeps listening for it for [slowSourceGrace] once
+  /// the quicker sources came back empty, so a slow first link still plays.
+  static const Duration companionFastBudget = Duration(seconds: 30);
+  final Duration _companionFastBudget;
 
   /// What an un-chosen source gets where the wait costs no frames.
   ///
@@ -296,10 +345,55 @@ class PlaybackResolver {
   /// Only applied where provider JS runs off the UI isolate
   /// ([JsEngine.runsOffUiIsolate]). The 8s above was never about the source's
   /// patience — it bounded how long the UI could be frozen. Where that is
-  /// still true, a 25s wait would still be 25 frozen seconds, so the tight
+  /// still true, a 60s wait would still be 60 frozen seconds, so the tight
   /// budget stands.
-  static const Duration chosenSourceBudget = Duration(seconds: 25);
+  static const Duration chosenSourceBudget = Duration(seconds: 60);
   final Duration _chosenBudget;
+
+  /// Windows: what an Aniyomi source ("ani:…") gets in the download search,
+  /// instead of [relaxedPerSourceBudget] or [chosenSourceBudget].
+  ///
+  /// Only two Aniyomi calls run at once (see [AniyomiCallGate]), and the
+  /// download search's clock starts when it asks, not when the gate hands
+  /// the call a slot. Right after the show page or the player asked the same
+  /// sources, the dialog's asks wait in that queue, and 20 s ran out before
+  /// they had even started: "No source had this episode" while Anikoto was
+  /// still answering. This is the gate's own limit for one call once it has
+  /// a slot. One download ask can make two gated calls in a row (episode
+  /// list, then video list), each of which may queue, so when the gate had
+  /// calls queued during the ask the search gives it one more of these
+  /// ([downloadAniyomiExtendIf]), within [downloadAniyomiWallClock].
+  ///
+  /// The source only holds a search worker for its usual budget
+  /// ([downloadCandidates] sets freeWorkerAfter); after that the next
+  /// source (a CloudStream one, say) is asked as before, and the Aniyomi
+  /// answer is still taken if it comes. So other sources are not kept
+  /// waiting, and no work is added: the call keeps running in the engine
+  /// either way, the search just stops throwing its answer away. Phone and
+  /// TV never use it.
+  static const Duration downloadAniyomiBudget =
+      AniyomiCallGate.defaultCallTimeout;
+
+  /// Windows: how long the whole download search may run when it asks
+  /// Aniyomi sources, instead of the search's usual 90 s. An Aniyomi source
+  /// asked at the start may need two [downloadAniyomiBudget]s (140 s) when
+  /// the gate was busy, and a CloudStream source asked after the first
+  /// Aniyomi workers moved on (about 20 s in) needs its own 75 s. Cancelling
+  /// the dialog still stops the search at once.
+  static const Duration downloadAniyomiWallClock = Duration(seconds: 150);
+
+  /// True when a download search for [sourceId] gets
+  /// [downloadAniyomiBudget]: an Aniyomi source where the call gate applies
+  /// (Windows).
+  static bool usesDownloadAniyomiBudget(String sourceId) =>
+      sourceId.startsWith('ani:') && AniyomiCallGate.enabled;
+
+  /// For a download ask that ran out of [downloadAniyomiBudget]: true when
+  /// the gate made calls queue since [askedAt], so part of that time was
+  /// spent waiting for a slot, not on the source. Same test playback uses
+  /// before counting a slow Aniyomi answer against the source.
+  static bool downloadAniyomiExtendIf(DateTime askedAt) =>
+      AniyomiCallGate.instance.queuedSince(askedAt);
 
   /// The budget for [sourceId] given the sources this viewer chose.
   ///
@@ -307,11 +401,25 @@ class PlaybackResolver {
   /// the most patience, and everything else gets [relaxedPerSourceBudget]
   /// rather than the old 8s. Where it is not free, the tight budget applies to
   /// everything, chosen or not — exactly as before.
-  Duration _budgetFor(String sourceId, Set<String> chosen) {
+  ///
+  /// [fast] says whether the ask is a playback one (first usable link) or a
+  /// full one (every mirror). It only matters for CloudStream on Windows.
+  Duration _budgetFor(
+    String sourceId,
+    Set<String> chosen, {
+    bool fast = false,
+  }) {
     // The desktop CS3 engine collects mirrors for up to 60s. Applying the
     // in-process QuickJS 8s limit discarded valid replies and poisoned the
     // provider's health before extraction had finished.
     if (Platform.isWindows && sourceId.startsWith('cs:')) {
+      // Windows (plan item C2): a playback ask returns on the first links,
+      // so it gets the shorter limit. Phone and TV never reach this line.
+      // This 30 s limit counts on the engine sending its first links early
+      // (plan item C1, the shipped engine-core.jar). An older engine that
+      // only answers once its full 60 s collection ends would overrun it on
+      // every play and lean on the slow-source grace instead.
+      if (fast && _patient) return _companionFastBudget;
       return _companionBudget;
     }
     if (_isNativeSource(sourceId) && !sourceId.startsWith('lnr:')) {
@@ -436,7 +544,8 @@ class PlaybackResolver {
   ///
   /// Short-lived and cleared by [invalidateWinner], so installing a source,
   /// solving a Cloudflare challenge or hitting Retry all get a fresh sweep.
-  final Map<String, ({DateTime at, bool hadTitleMatch, String providers})> _noSource = {};
+  final Map<String, ({DateTime at, bool hadTitleMatch, String providers})>
+  _noSource = {};
   static const Duration noSourceCooldown = Duration(minutes: 5);
 
   /// A miss only describes the provider inventory that was actually swept.
@@ -444,12 +553,16 @@ class PlaybackResolver {
   String _providerSignature(String episodeUrl) {
     final parsed = ZmodeIds.parseEpisode(episodeUrl);
     if (parsed == null) return '';
-    final ids = _candidates(parsed.show.kind).map((s) => s.id)
-        .where(_sources.hasSource).toSet().toList()..sort();
+    final ids = _candidates(
+      parsed.show.kind,
+    ).map((s) => s.id).where(_sources.hasSource).toSet().toList()..sort();
     return ids.join('\u0000');
   }
 
-  ({DateTime at, bool hadTitleMatch, String providers})? _currentMiss(String url, String category) {
+  ({DateTime at, bool hadTitleMatch, String providers})? _currentMiss(
+    String url,
+    String category,
+  ) {
     final key = _winKey(url, category);
     final miss = _noSource[key];
     if (miss != null && miss.providers != _providerSignature(url)) {
@@ -473,6 +586,511 @@ class PlaybackResolver {
     return false;
   }
 
+  // ── Windows: patient sweeps ───────────────────────────────────────────────
+  //
+  // On Windows the Aniyomi and CloudStream sources run in a companion engine
+  // and are often slow rather than broken: a reply after 25-40s is normal.
+  // Cutting them off at their budget and calling the episode unavailable made
+  // "video doesn't play" while the answer was still on its way, and one slow
+  // try put the source on the 10 minute skip list. On Windows a sweep now
+  // keeps listening for sources that ran past their budget, and only repeated
+  // real failures (never ones during a network change) skip a source.
+
+  /// True on Windows desktop; phone, TV and web keep the old rules.
+  static bool get _patient =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+  /// How much longer a Windows sweep waits for sources that ran past their
+  /// budget once every quicker source came back empty.
+  ///
+  /// 30s (was 45s): with a 20-25s budget in front of it this still gives a
+  /// slow source close to a minute in all, while a sweep where nothing has
+  /// the episode stops keeping the viewer waiting so long. CloudStream's
+  /// playback budget is 30s too ([companionFastBudget]); a full ask keeps
+  /// [_companionBudget] (75s), so its 60s link collection is still waited out.
+  static const Duration slowSourceGrace = Duration(seconds: 30);
+  final Duration _slowGrace;
+
+  /// Windows: how long a playback sweep keeps to strict priority order inside
+  /// a wave. Links are otherwise released top source first, so a lower
+  /// source's links that were ready in two seconds sat waiting out the top
+  /// source's 20-30 s budget (plus the slow-source grace). After this head
+  /// start, the first source with playable links plays and the higher ones
+  /// that answer later only add their links to the Sources list.
+  static const Duration desktopHeadStart = Duration(seconds: 4);
+  final Duration _headStart;
+
+  // ── Windows: show page warm-up the player can join ───────────────────────
+
+  /// Windows: hidden warm-ups started by the show page, per [_winKey].
+  /// See [prefetchMatched].
+  final Map<String, _Warmup> _warmups = {};
+
+  /// How long a finished warm-up may still be joined by Play.
+  static const Duration warmupLife = Duration(minutes: 2);
+
+  /// Windows: asks ONLY [sourceId] (the source the show page matched) for
+  /// [zmEpisodeUrl] in the background, so a Play press soon after can take
+  /// over that work instead of starting the same search again.
+  ///
+  /// The old warm-up asked the shared catalogue, which on a timeout fell back
+  /// to a full Auto Resolve sweep of every installed source; Play then ran a
+  /// sweep of its own, and none of them shared work. This one never sweeps,
+  /// its Aniyomi calls queue behind the player's ([AniyomiCallPriority]),
+  /// and [cancelPrefetch] drops it when the show page closes. Nothing is
+  /// remembered from it (winner, last played, score) unless Play joins it.
+  Future<void> prefetchMatched(
+    String zmEpisodeUrl,
+    String sourceId, {
+    String category = 'sub',
+  }) async {
+    final p = ZmodeIds.parseEpisode(zmEpisodeUrl);
+    if (p == null || !_sources.hasSource(sourceId)) return;
+    final key = _winKey(zmEpisodeUrl, category);
+    if (_availableWinner(key) != null) return;
+    final miss = _currentMiss(zmEpisodeUrl, category);
+    if (miss != null && DateTime.now().difference(miss.at) < noSourceCooldown) {
+      return;
+    }
+    final existing = _warmups[key];
+    if (existing != null && existing.sourceId == sourceId && existing.fresh) {
+      return;
+    }
+    if (_skipForCloudflare(sourceId) ||
+        _health.isSkippable(sourceId) ||
+        _recentlyOverBudget(sourceId)) {
+      return;
+    }
+    existing?.ticket.cancel();
+    final w = _Warmup(sourceId, AniyomiCallTicket(AniyomiCallPriority.background));
+    _warmups[key] = w;
+    final providers = _providerSignature(zmEpisodeUrl);
+    debugPrint('[playback] warm-up · $sourceId for $zmEpisodeUrl ($category)');
+    Future<_Attempt?> body() async {
+      final t = await _titleLookup(p.show);
+      if (w.ticket.cancelled) return null;
+      return _tryCandidate(
+        p,
+        sourceId,
+        t,
+        fast: true,
+        category: category,
+        dropTorrents: _patient,
+        onTitleMatch: w.noteTitleMatch,
+        onMiss: w.noteMiss,
+      );
+    }
+
+    final cfBefore = CfSolveNeeded.sourceRevision(sourceId);
+    // Deliberately NOT ProviderManager.inBackground: the JS lane is read when
+    // each call is queued, so once Play joined this warm-up every later JS
+    // call of it would still sit in the background lane (1 slot in 4, 25 s
+    // queue ceiling) behind the joined sweep's own calls. One source's few
+    // calls go in the normal lane; Aniyomi calls are ranked by the ticket.
+    // Queued JS calls are dropped once the ticket is cancelled (page closed
+    // before Play joined, or the joined sweep was left).
+    final raw = AniyomiCallGate.runWith(
+      w.ticket,
+      () => inProviderCaller(
+        () => _passively(body),
+        () => !w.ticket.cancelled,
+      ),
+    );
+    _trackCloudflare(sourceId, cfBefore, raw, (a) => a != null);
+    // An answer that belongs to another source inventory is no answer.
+    w.request = raw.then<_Attempt?>((a) {
+      if (w.ticket.cancelled && !w.joined) return null;
+      if (a != null && _providerSignature(zmEpisodeUrl) != providers) {
+        return null;
+      }
+      return a;
+    });
+    // Never throws: a failed warm-up is simply no warm-up.
+    w.raw = w.request.catchError((Object e) {
+      debugPrint('[playback] warm-up · $sourceId failed: $e');
+      w.failed = true;
+      return null;
+    });
+    await w.raw;
+  }
+
+  /// Windows: the show page closed. Drops the warm-up for [zmEpisodeUrl]
+  /// (every category) unless Play already joined it: its Aniyomi calls still
+  /// waiting for a gate slot and its JS calls still queued for the engine are
+  /// not sent, and its answer is not kept.
+  void cancelPrefetch(String zmEpisodeUrl) {
+    bool mine(String k) => k.startsWith('$zmEpisodeUrl|');
+    for (final k in _warmups.keys.where(mine).toList()) {
+      final w = _warmups[k]!;
+      if (w.joined) continue;
+      w.ticket.cancel();
+      _warmups.remove(k);
+      debugPrint('[playback] warm-up · ${w.sourceId} cancelled (page closed)');
+    }
+  }
+
+  /// Windows: the warm-up a sweep may take over for [sourceId] under [key],
+  /// or null. A taken warm-up is promoted to the player's priority and is no
+  /// longer cancelled by the show page closing; from then on it belongs to
+  /// the joining sweep, so its calls still queued (Aniyomi gate and JS
+  /// engine) are dropped when that sweep's [abort] fires (the viewer left
+  /// the player, or the sweep was replaced). Its answer, if one comes, is
+  /// still handed to the joined sweep.
+  _Warmup? _joinWarmup(String key, String sourceId, Future<Object?> abort) {
+    if (!_patient) return null;
+    final w = _warmups[key];
+    if (w == null || w.sourceId != sourceId || w.ticket.cancelled) return null;
+    if (!w.fresh || w.failed) {
+      _warmups.remove(key);
+      return null;
+    }
+    // Taken once: a later sweep (failover, Retry) asks the source afresh.
+    _warmups.remove(key);
+    w.joined = true;
+    w.ticket.promote(AniyomiCallPriority.player);
+    unawaited(abort.then<void>((_) => w.ticket.cancel()));
+    debugPrint('[playback] Play joins the warm-up of $sourceId');
+    return w;
+  }
+
+  /// Windows: whether [sourceId] should be held back for now because it is a
+  /// second copy (another ecosystem, same name) of a source already asked in
+  /// this pass, e.g. AniKoto installed both as a Zangetsu JS provider and as
+  /// an Aniyomi extension. Asking the same site twice at once only doubles
+  /// the wait.
+  ///
+  /// Held back only while the first copy is still running or after it
+  /// answered with links. Once the first copy missed (no title match, no
+  /// episode, failed, timed out, torrent-only) the copy is asked: the two
+  /// ecosystems often search and match titles differently. A copy held back
+  /// whose first copy misses later is asked by [_SitePass.withRetry] before
+  /// the pass reports no source. Returns false (ask it) otherwise, and
+  /// records the source as asked.
+  bool _duplicateSite(String sourceId, _SitePass pass) {
+    if (!_patient) return false;
+    final site = _sources
+        .displayName(sourceId)
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (site.isEmpty) return pass.launch(sourceId);
+    final first = pass.firstBySite[site];
+    if (first == null) {
+      pass.firstBySite[site] = sourceId;
+      return pass.launch(sourceId);
+    }
+    if (first == sourceId ||
+        SourceRepository.ecosystemTag(first) ==
+            SourceRepository.ecosystemTag(sourceId) ||
+        pass.answered[first] == false) {
+      return pass.launch(sourceId);
+    }
+    pass.held[sourceId] = first;
+    return true;
+  }
+
+  /// Windows: a player-priority ticket for one playback sweep (see
+  /// [AniyomiCallGate]), cancelled when [abort] fires so the sweep's calls
+  /// still queued are not sent after the viewer left. Null elsewhere.
+  AniyomiCallTicket? _playerTicket(Future<Object?> abort) {
+    if (!_patient) return null;
+    final ticket = AniyomiCallTicket(AniyomiCallPriority.player);
+    unawaited(abort.then<void>((_) => ticket.cancel()));
+    return ticket;
+  }
+
+  /// Runs [body] under [ticket] when there is one, else as it is.
+  Future<T> _asPlayer<T>(
+    AniyomiCallTicket? ticket,
+    Future<T> Function() body,
+  ) => ticket == null ? body() : AniyomiCallGate.runWith(ticket, body);
+
+  /// The answers of one wave of [asks] (which never throw), in candidate
+  /// order.
+  ///
+  /// Without [headStart] this is every answer, as before. With it (Windows
+  /// playback), strict order holds only for [_headStart]: after that the wave
+  /// returns as soon as any candidate has a hit, with the candidates that have
+  /// not answered yet left null, so a ready lower source no longer waits out
+  /// a slow top source's whole budget.
+  Future<List<_Attempt?>> _waveAnswers(
+    List<Future<_Attempt?>> asks, {
+    required bool headStart,
+  }) async {
+    if (!headStart) return Future.wait(asks);
+    final n = asks.length;
+    final verdicts = List<_Attempt?>.filled(n, null);
+    final landed = List<bool>.filled(n, false);
+    final over = Completer<void>();
+    final timer = Timer(_headStart, over.complete);
+    var released = false;
+    try {
+      while (true) {
+        // Strict order: the first hit whose higher candidates all answered.
+        for (var i = 0; i < n && landed[i]; i++) {
+          if (verdicts[i] != null) return verdicts;
+        }
+        if (released && verdicts.any((v) => v != null)) return verdicts;
+        if (landed.every((l) => l)) return verdicts;
+        final ev = await Future.any([
+          for (var i = 0; i < n; i++)
+            if (!landed[i])
+              asks[i].then<({int i, _Attempt? a})>((a) => (i: i, a: a)),
+          if (!released)
+            over.future.then<({int i, _Attempt? a})>((_) => (i: -1, a: null)),
+        ]);
+        if (ev.i < 0) {
+          released = true;
+        } else {
+          landed[ev.i] = true;
+          verdicts[ev.i] = ev.a;
+        }
+      }
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  /// The time limit a sweep gives [sourceId] for a [fast] (playback) or full
+  /// ask, for tests of plan item C2.
+  @visibleForTesting
+  Duration debugBudgetFor(String sourceId, {required bool fast}) =>
+      _budgetFor(sourceId, const <String>{}, fast: fast);
+
+  // ── Windows: Cloudflare skip for JS sources ───────────────────────────────
+
+  /// Windows: which JS sources just missed behind a fresh Cloudflare
+  /// challenge, and until when they are skipped. See
+  /// [DesktopSourceCfCooldown]. Session-only, like the flag it replaces for
+  /// the sweeps.
+  final DesktopSourceCfCooldown _cfCooldown = DesktopSourceCfCooldown();
+
+  /// The single "skip for Cloudflare?" check used by every call site:
+  /// [resolveProgressive], [_resolve], [downloadCandidates] and [probeEach].
+  /// Phone/TV and native sources read [CfSolveNeeded.sourceFlagged] exactly
+  /// as before; JS sources on Windows use the short cooldown instead.
+  bool _skipForCloudflare(String sourceId) => desktopSkipForCloudflare(
+    sourceId,
+    windows: _patient,
+    cooldown: _cfCooldown,
+  );
+
+  /// Windows, JS sources only: when [outcome] (true = the ask found what it
+  /// looked for) settles, records whether this ask missed while the source
+  /// reported a NEW challenge (its [CfSolveNeeded.sourceRevision] moved
+  /// since [revisionBefore]). That is the only thing that starts the
+  /// cooldown; a hit ends it. Listens to the request itself, not its budget,
+  /// so a slow answer that lands after the budget still counts.
+  ///
+  /// Takes the raw request and a [hit] test (not an already-derived future)
+  /// on purpose: a derived future made before the platform check would, off
+  /// Windows, carry the request's error with no listener and surface it as
+  /// an unhandled error. Only the Windows path listens at all.
+  void _trackCloudflare<T>(
+    String sourceId,
+    int revisionBefore,
+    Future<T> request,
+    bool Function(T result) hit,
+  ) {
+    if (!_patient || !DesktopSourceCfCooldown.isJsSource(sourceId)) return;
+    void rec(bool wasHit) => _cfCooldown.record(
+      sourceId,
+      hit: wasHit,
+      revisionBefore: revisionBefore,
+      revisionAfter: CfSolveNeeded.sourceRevision(sourceId),
+    );
+    unawaited(
+      request.then<void>((r) => rec(hit(r)), onError: (Object _) => rec(false)),
+    );
+  }
+
+  /// Windows, JS sources only: the reason to report for a miss of
+  /// [sourceId]'s own ask. When the source recorded a NEW Cloudflare
+  /// challenge during that ask (its revision moved since [revisionBefore]),
+  /// the miss is reported as [SweepReason.cloudflare] so the dead-end dialog
+  /// can offer Verify straight away, not only on the next sweep's skip.
+  /// Everywhere else [reason] is returned unchanged.
+  SweepReason _cfMissReason(
+    String sourceId,
+    int revisionBefore,
+    SweepReason reason,
+  ) {
+    if (!_patient || !DesktopSourceCfCooldown.isJsSource(sourceId)) {
+      return reason;
+    }
+    return CfSolveNeeded.sourceRevision(sourceId) != revisionBefore
+        ? SweepReason.cloudflare
+        : reason;
+  }
+
+  /// Failures in a row (no answer at all, or an error after the budget)
+  /// before a Windows source goes on the [overBudgetCooldown] list.
+  static const int overBudgetStrikes = 2;
+
+  /// Windows: failures in a row per source, see [overBudgetStrikes].
+  final Map<String, int> _slowStrikes = {};
+
+  /// Last time the app went offline or came back online (Windows watch).
+  static DateTime? _networkChangedAt;
+  static VoidCallback? _networkListener;
+
+  /// Starts noting network changes once, so a failure that happened while
+  /// the connection was dropping or coming back is not held against a source.
+  static void _watchNetwork() {
+    if (_networkListener != null) return;
+    final listener = _networkListener = () {
+      _networkChangedAt = DateTime.now();
+    };
+    BootConnectivity.instance.offline.addListener(listener);
+  }
+
+  /// Forgets the network watch between tests.
+  @visibleForTesting
+  static void debugResetNetworkWatch() {
+    final listener = _networkListener;
+    if (listener != null) {
+      BootConnectivity.instance.offline.removeListener(listener);
+    }
+    _networkListener = null;
+    _networkChangedAt = null;
+  }
+
+  /// True when the network is down now, or went down or came back since a
+  /// little before [since]. Failures in that window say nothing about the
+  /// source.
+  bool _networkFlapped(DateTime since) {
+    if (BootConnectivity.instance.offline.value) return true;
+    final at = _networkChangedAt;
+    return at != null &&
+        at.isAfter(since.subtract(const Duration(seconds: 30)));
+  }
+
+  /// Windows: a source ran past its budget. Keeps listening to [late] (the
+  /// request underneath, still running) to decide whether that counts
+  /// against it: an answer clears its record, an error or no answer within
+  /// [_slowGrace] is one strike, and [overBudgetStrikes] strikes in a row
+  /// put it on the skip list.
+  void _watchSlowSource(
+    String sourceId,
+    Future<Object?> pending,
+    DateTime started,
+  ) {
+    _watchNetwork();
+    unawaited(
+      pending.timeout(_slowGrace).then<void>((_) {
+        // It answered, just slowly: slow is not broken.
+        _slowStrikes.remove(sourceId);
+      }, onError: (Object e) => _strike(sourceId, started)),
+    );
+  }
+
+  /// Windows: true for an Aniyomi source ("ani:…") when some Aniyomi call
+  /// had to queue for a slot since [started]. Its budget ran while it may
+  /// have been waiting its turn, so the slowness may not be its own.
+  bool _waitedInAniyomiGate(String sourceId, DateTime started) =>
+      sourceId.startsWith('ani:') &&
+      AniyomiCallGate.enabled &&
+      AniyomiCallGate.instance.queuedSince(started);
+
+  /// One failure for [sourceId]. Skipped when the network changed meanwhile,
+  /// or (Aniyomi) when its call may have spent the time queued in the gate.
+  void _strike(String sourceId, DateTime started) {
+    if (_networkFlapped(started)) {
+      debugPrint(
+        '[playback] $sourceId failed while the network changed — '
+        'not counted against it',
+      );
+      return;
+    }
+    if (_waitedInAniyomiGate(sourceId, started)) {
+      debugPrint(
+        '[playback] $sourceId was slow while Aniyomi calls were queued — '
+        'not counted against it',
+      );
+      return;
+    }
+    final n = (_slowStrikes[sourceId] ?? 0) + 1;
+    if (n >= overBudgetStrikes) {
+      _slowStrikes.remove(sourceId);
+      _overBudget[sourceId] = DateTime.now();
+      debugPrint(
+        '[playback] $sourceId failed $n times in a row — skipping it for '
+        '${overBudgetCooldown.inMinutes}m',
+      );
+      return;
+    }
+    _slowStrikes[sourceId] = n;
+    debugPrint(
+      '[playback] $sourceId slow attempt failed ($n of $overBudgetStrikes '
+      'before it is skipped)',
+    );
+  }
+
+  /// A source ran past its budget. Windows: listen on (see
+  /// [_watchSlowSource]). Elsewhere: straight onto the skip list, as before.
+  void _overBudgetHit(
+    String sourceId,
+    Future<Object?> pending,
+    DateTime started,
+  ) {
+    if (_patient) {
+      _watchSlowSource(sourceId, pending, started);
+    } else {
+      _overBudget[sourceId] = DateTime.now();
+    }
+  }
+
+  /// Windows: once every quick source came back empty, waits up to
+  /// [_slowGrace] for the first of [slow] (sources past their budget whose
+  /// requests are still running) to answer. Null when none does, or when
+  /// [abort] fires because the viewer left. The player's loading screen keeps
+  /// showing its progress meanwhile.
+  Future<_Attempt?> _awaitSlowSources(
+    String where,
+    Map<String, Future<_Attempt?>> slow,
+    Future<_Attempt?> abort,
+  ) async {
+    if (slow.isEmpty) return null;
+    debugPrint(
+      '[playback] $where · quick sources found nothing — still waiting up to '
+      '${_slowGrace.inSeconds}s for ${slow.keys.join(", ")}',
+    );
+    final first = Completer<_Attempt?>();
+    var left = slow.length;
+    void settled() {
+      if (--left == 0 && !first.isCompleted) first.complete(null);
+    }
+
+    for (final entry in slow.entries) {
+      unawaited(
+        entry.value.then<void>((a) {
+          if (a != null && !first.isCompleted) {
+            debugPrint(
+              '[playback] $where · ${entry.key} answered after its budget',
+            );
+            first.complete(a);
+          }
+          settled();
+        }, onError: (Object _) => settled()),
+      );
+    }
+    // Give up after the grace, or as soon as the viewer leaves. Completing
+    // [first] here also stops a later straggler from being taken (or logged)
+    // after the sweep has already moved on.
+    final giveUp = Timer(_slowGrace, () {
+      if (!first.isCompleted) first.complete(null);
+    });
+    unawaited(
+      abort.then<void>((_) {
+        if (!first.isCompleted) first.complete(null);
+      }),
+    );
+    try {
+      return await first.future;
+    } finally {
+      giveUp.cancel();
+    }
+  }
+
   /// Resolves [zmEpisodeUrl] to playable streams, trying sources in priority
   /// order until one succeeds.
   Future<ResolvedPlayback> resolveForPlayback(
@@ -488,7 +1106,8 @@ class PlaybackResolver {
     final flightKey = _winKey(zmEpisodeUrl, category);
     if (accept == null) {
       final running = _inFlight[flightKey];
-      if (running != null && running.providers == _providerSignature(zmEpisodeUrl)) {
+      if (running != null &&
+          running.providers == _providerSignature(zmEpisodeUrl)) {
         return running.future;
       }
     }
@@ -518,11 +1137,10 @@ class PlaybackResolver {
     }
     final providers = _providerSignature(zmEpisodeUrl);
     late final Future<ResolvedPlayback> f;
-    f = _resolve(zmEpisodeUrl, fast: fast, category: category)
-        .whenComplete(() {
-          // A retired request must not erase the replacement's dedupe entry.
-          if (identical(_inFlight[flightKey]?.future, f)) _inFlight.remove(flightKey);
-        });
+    f = _resolve(zmEpisodeUrl, fast: fast, category: category).whenComplete(() {
+      // A retired request must not erase the replacement's dedupe entry.
+      if (identical(_inFlight[flightKey]?.future, f)) _inFlight.remove(flightKey);
+    });
     _inFlight[flightKey] = (providers: providers, future: f);
     return f;
   }
@@ -591,11 +1209,14 @@ class PlaybackResolver {
       ]);
       if (gen != _sweepGen) throw const PlaybackAborted();
       _checkProviderInventory(zmEpisodeUrl, providerSignature);
-      if (streams.isNotEmpty) {
+      // Windows: torrent links cannot play there, so a winner that serves
+      // only those counts as serving nothing (no-op elsewhere).
+      final playable = withoutDesktopTorrents(streams);
+      if (playable.isNotEmpty) {
         yield ProgressiveResolve(
           match: hit.match,
           episodeUrl: hit.episodeUrl,
-          streams: streams,
+          streams: playable,
           done: true,
         );
         return;
@@ -625,24 +1246,67 @@ class PlaybackResolver {
 
     var hadTitleMatch = false;
 
+    // Windows: sources past their budget whose requests are still running,
+    // waited on once every wave came back empty (see [_awaitSlowSources]).
+    final slow = <String, Future<_Attempt?>>{};
+
+    // Windows: this sweep's Aniyomi calls jump ahead of background ones, and
+    // the ones still queued are dropped when the viewer leaves.
+    final ticket = _playerTicket(abortFuture);
+
+    // Windows: sites already asked in this pass, see [_duplicateSite]. A copy
+    // held back whose first copy missed is asked in one last wave.
+    final sites = _SitePass();
+
     // One candidate, start to finish — same body as [_resolve]'s `ask`, minus
     // the download branch: progressive is always the foreground wait.
     Future<_Attempt?> ask(String sourceId) async {
       _Attempt? attempt;
-      final budget = _budgetFor(sourceId, chosen);
-      try {
-        final call = _tryCandidate(
-          p,
-          sourceId,
-          t,
-          // Playback needs the first usable link, not every mirror. CloudStream
-          // can return early while its native link session keeps resolving;
-          // the player picks up those later links through pollSources.
-          fast: true,
-          category: category,
+      // Always a playback ("fast") ask here, see the call below.
+      final budget = _budgetFor(sourceId, chosen, fast: true);
+      final started = DateTime.now();
+      // Windows: read before the ask so a challenge raised DURING it shows.
+      final cfBefore = CfSolveNeeded.sourceRevision(sourceId);
+      // Windows: the show page may already be asking this very source for
+      // this episode. Take that request over instead of starting again; it
+      // gets this ask's full budget from now on.
+      final warm = _joinWarmup(flightKey, sourceId, abortFuture);
+      // The request itself, kept apart from its budget so Windows can keep
+      // listening after the budget runs out.
+      final Future<_Attempt?> raw;
+      if (warm != null) {
+        warm.attach(
           onTitleMatch: () => hadTitleMatch = true,
-          onMiss: (reason) => note(sourceId, reason),
-        ).timeout(budget);
+          onMiss: (reason) =>
+              note(sourceId, _cfMissReason(sourceId, cfBefore, reason)),
+        );
+        raw = warm.request;
+      } else {
+        raw = runZoned(
+          () => _asPlayer(
+            ticket,
+            () => _tryCandidate(
+              p,
+              sourceId,
+              t,
+              // Playback needs the first usable link, not every mirror.
+              // CloudStream can return early while its native link session
+              // keeps resolving; the player picks up those later links
+              // through pollSources.
+              fast: true,
+              category: category,
+              dropTorrents: _patient,
+              onTitleMatch: () => hadTitleMatch = true,
+              onMiss: (reason) =>
+                  note(sourceId, _cfMissReason(sourceId, cfBefore, reason)),
+            ),
+          ),
+          zoneValues: {patientLinksKey: chosen.contains(sourceId)},
+        );
+        _trackCloudflare(sourceId, cfBefore, raw, (a) => a != null);
+      }
+      try {
+        final call = raw.timeout(budget);
         // Stop WAITING when the viewer leaves; the answer underneath is
         // dropped, exactly as for an over-budget candidate.
         attempt = await Future.any<_Attempt?>([call, abortFuture]);
@@ -651,12 +1315,18 @@ class PlaybackResolver {
         if (attempt == null) {
           unawaited(call.then<void>((_) {}, onError: (_) {}));
         }
+        if (attempt != null) _slowStrikes.remove(sourceId);
       } on TimeoutException {
-        _overBudget[sourceId] = DateTime.now();
+        _overBudgetHit(sourceId, raw, started);
+        if (_patient) slow[sourceId] = raw;
         note(sourceId, SweepReason.timedOut);
       } catch (_) {
-        note(sourceId, SweepReason.failed);
+        // Windows: an ask that threw right after a fresh Cloudflare challenge
+        // (e.g. the provider could not parse the challenge page) is reported
+        // as cloudflare, so the dead-end dialog offers Verify now.
+        note(sourceId, _cfMissReason(sourceId, cfBefore, SweepReason.failed));
       }
+      sites.settle(sourceId, attempt != null);
       return attempt;
     }
 
@@ -719,9 +1389,11 @@ class PlaybackResolver {
     final remembered = selectedSource == null
         ? _rememberedPlaybackSource(p.show, ordered)
         : null;
-    for (final candidates in _candidateWaves(
-      selectedSource == null ? ordered : const <String>[],
-      firstAlone: remembered != null,
+    for (final candidates in sites.withRetry(
+      _candidateWaves(
+        selectedSource == null ? ordered : const <String>[],
+        firstAlone: remembered != null,
+      ),
     )) {
       // Same bargain as [_resolve]: a wave already in flight cannot be
       // recalled, so leaving stops the NEXT wave, not this one.
@@ -737,7 +1409,7 @@ class PlaybackResolver {
           note(sourceId, SweepReason.streamsDead);
           continue;
         }
-        if (CfSolveNeeded.sourceFlagged(sourceId)) {
+        if (_skipForCloudflare(sourceId)) {
           note(sourceId, SweepReason.cloudflare);
           continue;
         }
@@ -745,8 +1417,18 @@ class PlaybackResolver {
           note(sourceId, SweepReason.unhealthy);
           continue;
         }
-        if (_recentlyOverBudget(sourceId)) {
+        // A source pinned to this title by hand is never skipped for an earlier
+        // timeout: they asked for it, so it gets tried (and may fail) each time.
+        if (sourceId != _matcher.pinnedSource(p.show) &&
+            _recentlyOverBudget(sourceId)) {
           note(sourceId, SweepReason.cooldown);
+          continue;
+        }
+        if (_duplicateSite(sourceId, sites)) {
+          debugPrint(
+            '[playback] resolveProgressive · hold $sourceId (same site as '
+            'a source already asked)',
+          );
           continue;
         }
         wave.add(sourceId);
@@ -756,35 +1438,68 @@ class PlaybackResolver {
       // Asked at once, yielded in candidate order: every landing is parked by
       // candidate id and the wave drains from the front, so a hit is yielded
       // only once all higher-priority candidates in the wave have answered.
+      // Windows: only for [_headStart]; after that any ready hit is yielded.
       final pending = <String, Future<_Attempt?>>{
         for (final id in wave) id: ask(id),
       };
       final verdicts = <String, _Attempt?>{};
+      final yielded = <String>{};
       var cursor = 0;
-      while (verdicts.length < pending.length) {
-        // Fresh wrappers each round over the same ask futures; the landed
-        // VALUE carries its candidate id, so attribution can never slip no
-        // matter how many asks complete in the same microtask. Keyed by
-        // candidate id — never by list position.
-        final landed = await Future.any([
-          for (final entry in pending.entries)
-            if (!verdicts.containsKey(entry.key))
-              entry.value.then<({String id, _Attempt? attempt})>(
-                (a) => (id: entry.key, attempt: a),
+      final headStartOver = Completer<void>();
+      final headStartTimer = _patient && wave.length > 1
+          ? Timer(_headStart, headStartOver.complete)
+          : null;
+      var released = false;
+      try {
+        while (verdicts.length < pending.length) {
+          // Fresh wrappers each round over the same ask futures; the landed
+          // VALUE carries its candidate id, so attribution can never slip no
+          // matter how many asks complete in the same microtask. Keyed by
+          // candidate id — never by list position. An empty id is the head
+          // start running out.
+          final landed = await Future.any([
+            for (final entry in pending.entries)
+              if (!verdicts.containsKey(entry.key))
+                entry.value.then<({String id, _Attempt? attempt})>(
+                  (a) => (id: entry.key, attempt: a),
+                ),
+            if (headStartTimer != null && !released)
+              headStartOver.future.then<({String id, _Attempt? attempt})>(
+                (_) => (id: '', attempt: null),
               ),
-        ]);
-        verdicts[landed.id] = landed.attempt;
-        // Same post-wait check as [_resolve]: the wave races the abort
-        // signal, so a null here may mean the viewer left, not a miss.
-        if (gen != _sweepGen) {
-          throw const PlaybackAborted();
+          ]);
+          if (landed.id.isEmpty) {
+            released = true;
+          } else {
+            verdicts[landed.id] = landed.attempt;
+          }
+          // Same post-wait check as [_resolve]: the wave races the abort
+          // signal, so a null here may mean the viewer left, not a miss.
+          if (gen != _sweepGen) {
+            throw const PlaybackAborted();
+          }
+          while (cursor < wave.length && verdicts.containsKey(wave[cursor])) {
+            final id = wave[cursor++];
+            final attempt = verdicts[id];
+            if (attempt == null || !yielded.add(id)) continue;
+            yield await recordHit(attempt);
+          }
+          if (released) {
+            // Windows: the top source had its head start. Whatever is ready
+            // plays now; slower higher sources only add their links later.
+            for (final id in wave) {
+              final attempt = verdicts[id];
+              if (attempt == null || !yielded.add(id)) continue;
+              debugPrint(
+                '[playback] resolveProgressive · $id ready after the '
+                '${_headStart.inSeconds}s head start — playing it',
+              );
+              yield await recordHit(attempt);
+            }
+          }
         }
-        while (cursor < wave.length && verdicts.containsKey(wave[cursor])) {
-          final id = wave[cursor++];
-          final attempt = verdicts[id];
-          if (attempt == null) continue;
-          yield await recordHit(attempt);
-        }
+      } finally {
+        headStartTimer?.cancel();
       }
       // A remembered show needs only its own source's mirrors; polling still
       // collects late links. A failed remembered source falls through normally.
@@ -793,6 +1508,18 @@ class PlaybackResolver {
               (remembered != null && candidates.singleOrNull == remembered))) {
         break;
       }
+    }
+
+    // Windows: every wave came back empty but some sources only ran out of
+    // budget. Keep waiting for them instead of calling the episode missing.
+    if (firstHit == null && slow.isNotEmpty) {
+      final late = await _awaitSlowSources(
+        'resolveProgressive',
+        slow,
+        abortFuture,
+      );
+      if (gen != _sweepGen) throw const PlaybackAborted();
+      if (late != null) yield await recordHit(late);
     }
 
     final done = firstHit;
@@ -897,24 +1624,69 @@ class PlaybackResolver {
 
     var hadTitleMatch = false;
 
+    // Windows: sources past their budget whose requests are still running,
+    // waited on once every wave came back empty (see [_awaitSlowSources]).
+    final slow = <String, Future<_Attempt?>>{};
+
     // One candidate, start to finish. Lifted out of the loop VERBATIM so the
     // sweep can run several at once without the per-source rules changing: the
     // try/catch is still per candidate, so one source throwing ("no sources in
     // response") or hanging cannot kill the others.
+    // Windows: a playback sweep's Aniyomi calls jump ahead of background
+    // ones. A download sweep (accept != null) keeps the normal rank.
+    final ticket = accept == null ? _playerTicket(abortFuture) : null;
+    final winKey = _winKey(zmEpisodeUrl, category);
+
+    // Windows: sites already asked in this pass, see [_duplicateSite]. A copy
+    // held back whose first copy missed is asked in one last wave.
+    final sites = _SitePass();
+
     Future<_Attempt?> ask(String sourceId) async {
       debugPrint('[playback] _resolve · trying $sourceId');
       _Attempt? attempt;
-      final budget = _budgetFor(sourceId, chosen);
-      try {
-        final call = _tryCandidate(
-          p,
-          sourceId,
-          t,
-          fast: fast,
-          category: category,
+      final budget = _budgetFor(sourceId, chosen, fast: fast);
+      final started = DateTime.now();
+      // Windows: read before the ask so a challenge raised DURING it shows.
+      final cfBefore = CfSolveNeeded.sourceRevision(sourceId);
+      // Windows, playback only: take over the show page's warm-up of this
+      // very source instead of asking it again.
+      final warm = accept == null
+          ? _joinWarmup(winKey, sourceId, abortFuture)
+          : null;
+      // The request itself, kept apart from its budget so Windows can keep
+      // listening after the budget runs out.
+      final Future<_Attempt?> raw;
+      if (warm != null) {
+        warm.attach(
           onTitleMatch: () => hadTitleMatch = true,
-          onMiss: (reason) => note(sourceId, reason),
-        ).timeout(budget);
+          onMiss: (reason) =>
+              note(sourceId, _cfMissReason(sourceId, cfBefore, reason)),
+        );
+        raw = warm.request;
+      } else {
+        raw = runZoned(
+          () => _asPlayer(
+            ticket,
+            () => _tryCandidate(
+              p,
+              sourceId,
+              t,
+              fast: fast,
+              category: category,
+              // Windows playback (a fast ask): torrent links cannot play
+              // there. A full ask may be a download, which keeps them.
+              dropTorrents: _patient && accept == null && fast,
+              onTitleMatch: () => hadTitleMatch = true,
+              onMiss: (reason) =>
+                  note(sourceId, _cfMissReason(sourceId, cfBefore, reason)),
+            ),
+          ),
+          zoneValues: {patientLinksKey: chosen.contains(sourceId)},
+        );
+        _trackCloudflare(sourceId, cfBefore, raw, (a) => a != null);
+      }
+      try {
+        final call = raw.timeout(budget);
         if (accept == null) {
           // Stop WAITING when the viewer leaves. The request underneath is not
           // cancellable, so it finishes in the background and its answer is
@@ -931,19 +1703,34 @@ class PlaybackResolver {
           // the player must not cancel a download.
           attempt = await call;
         }
+        if (attempt != null) _slowStrikes.remove(sourceId);
       } on TimeoutException {
-        _overBudget[sourceId] = DateTime.now();
+        _overBudgetHit(sourceId, raw, started);
         note(sourceId, SweepReason.timedOut);
-        debugPrint(
-          '[playback] _resolve · $sourceId → over ${budget.inSeconds}s '
-          'budget, skipping it for ${overBudgetCooldown.inMinutes}m',
-        );
+        if (_patient) {
+          // Playback only: a download sweep keeps walking as before.
+          if (accept == null) slow[sourceId] = raw;
+          debugPrint(
+            '[playback] _resolve · $sourceId → over ${budget.inSeconds}s '
+            'budget, still listening for its answer '
+            '(window ${lifecycleLabel()})',
+          );
+        } else {
+          debugPrint(
+            '[playback] _resolve · $sourceId → over ${budget.inSeconds}s '
+            'budget, skipping it for ${overBudgetCooldown.inMinutes}m '
+            '(window ${lifecycleLabel()})',
+          );
+        }
       } catch (e) {
-        note(sourceId, SweepReason.failed);
+        // Windows: a throw right after a fresh Cloudflare challenge is
+        // reported as cloudflare (see [_cfMissReason]); otherwise "failed".
+        note(sourceId, _cfMissReason(sourceId, cfBefore, SweepReason.failed));
         debugPrint(
           '[playback] _resolve · $sourceId → error during resolution: $e',
         );
       }
+      sites.settle(sourceId, attempt != null);
       return attempt;
     }
 
@@ -963,10 +1750,46 @@ class PlaybackResolver {
     final remembered = accept == null
         ? _rememberedPlaybackSource(p.show, ordered)
         : null;
+
+    // Set when the sweep stopped at a hand-picked source that did not answer.
+    var pinnedStopped = false;
+
+    // The playback winner: remembered for poll/prefetch and per-title ranking.
+    Future<ResolvedPlayback> settle(_Attempt attempt) async {
+      // Written here rather than inside _tryCandidate so an abandoned
+      // (timed-out) candidate that finishes later can never overwrite the
+      // winner of the source we actually settled on.
+      _winners[_winKey(zmEpisodeUrl, category)] = (
+        episodeUrl: attempt.episodeUrl,
+        sourceId: attempt.match.sourceId,
+        match: attempt.match,
+      );
+      // Per-title only — remembered for THIS show's own re-ranking (see
+      // `_orderedCandidates`). This must never write the kind-wide
+      // `ZSourcePrefs` default: that's an explicit, rare user choice (the
+      // "source went quiet" recovery picker), and a single successful
+      // Auto Resolve play silently promoting itself to play EVERY title of
+      // the kind is exactly the bug this design fixes.
+      if (!attempt.match.pinned) {
+        await _store.rememberLastPlayed(p.show, attempt.match.sourceId);
+        await _scores?.bump(attempt.match.sourceId);
+      }
+      debugPrint(
+        '[playback] $zmEpisodeUrl -> ${attempt.match.sourceId} '
+        '(${attempt.streams.length} streams)',
+      );
+      return ResolvedPlayback(
+        match: attempt.match,
+        episodeUrl: attempt.episodeUrl,
+        streams: attempt.streams,
+        show: p.show,
+        episode: p.episode,
+      );
+    }
+
     outer:
-    for (final candidates in _candidateWaves(
-      ordered,
-      firstAlone: remembered != null,
+    for (final candidates in sites.withRetry(
+      _candidateWaves(ordered, firstAlone: remembered != null),
     )) {
       // Once per wave rather than once per candidate. A wave already in flight
       // cannot be recalled — the requests underneath are not cancellable — so
@@ -996,7 +1819,7 @@ class PlaybackResolver {
           note(sourceId, SweepReason.streamsDead);
           continue;
         }
-        if (CfSolveNeeded.sourceFlagged(sourceId)) {
+        if (_skipForCloudflare(sourceId)) {
           debugPrint('[playback] _resolve · skip $sourceId (CF blocked)');
           note(sourceId, SweepReason.cloudflare);
           continue;
@@ -1006,11 +1829,23 @@ class PlaybackResolver {
           note(sourceId, SweepReason.unhealthy);
           continue;
         }
-        if (_recentlyOverBudget(sourceId)) {
+        // A source pinned to this title by hand is never skipped for an earlier
+        // timeout: they asked for it, so it gets tried (and may fail) each time.
+        if (sourceId != _matcher.pinnedSource(p.show) &&
+            _recentlyOverBudget(sourceId)) {
           debugPrint(
             '[playback] _resolve · skip $sourceId (over budget recently)',
           );
           note(sourceId, SweepReason.cooldown);
+          continue;
+        }
+        // Windows playback: the same site installed twice (JS and Aniyomi)
+        // is asked once per pass.
+        if (accept == null && _duplicateSite(sourceId, sites)) {
+          debugPrint(
+            '[playback] _resolve · hold $sourceId (same site as a source '
+            'already asked)',
+          );
           continue;
         }
         wave.add(sourceId);
@@ -1019,7 +1854,17 @@ class PlaybackResolver {
 
       // `ask` never throws — every failure inside it is caught and returns
       // null — so one bad source in a wave cannot take the others down.
-      final answers = await Future.wait([for (final id in wave) ask(id)]);
+      // Windows playback: the top source gets a head start, then the first
+      // ready source wins (see [_waveAnswers]). Never with a hand-pinned
+      // source in the wave: nothing may be substituted for that one.
+      final answers = await _waveAnswers(
+        [for (final id in wave) ask(id)],
+        headStart:
+            _patient &&
+            accept == null &&
+            wave.length > 1 &&
+            !wave.contains(pinned),
+      );
       if (accept == null) _checkProviderInventory(zmEpisodeUrl, providerSignature);
 
       // Again on the way out, not only on the way in. Every candidate in the
@@ -1059,6 +1904,7 @@ class PlaybackResolver {
             // The whole sweep, not just this wave: the point is that no OTHER
             // source gets substituted, and the rest of the wave is other
             // sources. Their answers are discarded with the loop.
+            pinnedStopped = true;
             break outer;
           }
           continue;
@@ -1090,35 +1936,27 @@ class PlaybackResolver {
           );
         }
 
-        // Written here rather than inside _tryCandidate so an abandoned
-        // (timed-out) candidate that finishes later can never overwrite the
-        // winner of the source we actually settled on.
-        _winners[_winKey(zmEpisodeUrl, category)] = (
-          episodeUrl: attempt.episodeUrl,
-          sourceId: attempt.match.sourceId,
-          match: attempt.match,
-        );
-        // Per-title only — remembered for THIS show's own re-ranking (see
-        // `_orderedCandidates`). This must never write the kind-wide
-        // `ZSourcePrefs` default: that's an explicit, rare user choice (the
-        // "source went quiet" recovery picker), and a single successful
-        // Auto Resolve play silently promoting itself to play EVERY title of
-        // the kind is exactly the bug this design fixes.
-        if (!attempt.match.pinned) {
-          await _store.rememberLastPlayed(p.show, attempt.match.sourceId);
-          await _scores?.bump(attempt.match.sourceId);
-        }
+        return settle(attempt);
+      }
+    }
+
+    // Windows: every wave came back empty but some sources only ran out of
+    // budget. Keep waiting for them instead of calling the episode missing.
+    // After a hand-picked source failed, only that source is waited on, so
+    // no other source gets substituted for it.
+    if (accept == null && slow.isNotEmpty) {
+      if (pinnedStopped) slow.removeWhere((id, _) => id != pinned);
+      final late = await _awaitSlowSources('_resolve', slow, abortFuture);
+      if (gen != _sweepGen) {
         debugPrint(
-          '[playback] $zmEpisodeUrl -> ${attempt.match.sourceId} '
-          '(${attempt.streams.length} streams)',
+          '[playback] _resolve · abandoned while waiting for slow sources — '
+          'the viewer left',
         );
-        return ResolvedPlayback(
-          match: attempt.match,
-          episodeUrl: attempt.episodeUrl,
-          streams: attempt.streams,
-          show: p.show,
-          episode: p.episode,
-        );
+        throw const PlaybackAborted();
+      }
+      if (late != null) {
+        _checkProviderInventory(zmEpisodeUrl, providerSignature);
+        return settle(late);
       }
     }
 
@@ -1179,18 +2017,28 @@ class PlaybackResolver {
       final p = ZmodeIds.parseEpisode(zmEpisodeUrl);
       final budget = p == null
           ? _budget
-          : _budgetFor(hit.sourceId, _chosenSources(p.show));
+          : _budgetFor(hit.sourceId, _chosenSources(p.show), fast: fast);
+      final started = DateTime.now();
+      final raw = _sources.sources(
+        hit.episodeUrl,
+        sourceId: hit.sourceId,
+        fast: fast,
+      );
       try {
-        return await _sources
-            .sources(hit.episodeUrl, sourceId: hit.sourceId, fast: fast)
-            .timeout(budget);
+        final cached = await raw.timeout(budget);
+        // Windows playback: a winner left with only torrent links (which
+        // cannot play there) serves nothing; sweep the others instead.
+        if (!fast || !_patient) return cached;
+        final playable = withoutDesktopTorrents(cached);
+        if (playable.isNotEmpty || cached.isEmpty) return playable;
+        if (_winners[key] == hit) _winners.remove(key);
       } on TimeoutException {
         debugPrint(
           '[playback] sources · cached ${hit.sourceId} over '
           '${budget.inSeconds}s budget — sweeping the others',
         );
         if (_winners[key] == hit) _winners.remove(key);
-        _overBudget[hit.sourceId] = DateTime.now();
+        _overBudgetHit(hit.sourceId, raw, started);
       }
     }
     return (await resolveForPlayback(
@@ -1216,6 +2064,23 @@ class PlaybackResolver {
     return _sources.polledSources(winner.episodeUrl, sourceId: winner.sourceId);
   }
 
+  /// Reads the late links of the source that already won [zmEpisodeUrl] in
+  /// [category], and nothing else. Unlike [polledSources], it never starts a
+  /// new sweep of the sites: when there is no winner for that cut it simply
+  /// answers "nothing more". The Windows player's background late-mirror
+  /// poll (plan item R5) uses this, so a read during playback can never kick
+  /// off a fresh search or read links of the other Sub/Dub cut.
+  Future<({List<VideoSource> sources, bool done})> polledWinnerSources(
+    String zmEpisodeUrl, {
+    String category = 'sub',
+  }) async {
+    final winner = _availableWinner(_winKey(zmEpisodeUrl, category));
+    if (winner == null) {
+      return (sources: const <VideoSource>[], done: true);
+    }
+    return _sources.polledSources(winner.episodeUrl, sourceId: winner.sourceId);
+  }
+
   /// The source that last resolved [zmEpisodeUrl], if any this session.
   String? resolvedSourceId(String zmEpisodeUrl, {String category = 'sub'}) =>
       _availableWinner(_winKey(zmEpisodeUrl, category))?.sourceId;
@@ -1234,10 +2099,19 @@ class PlaybackResolver {
     // EVERY category: the keys carry one now, and a caller retrying an episode
     // means "forget what you know about it", not "forget the sub cut".
     bool mine(String k) => k == zmEpisodeUrl || k.startsWith('$zmEpisodeUrl|');
+    // Windows: a pick the viewer just made in "search all sources" survives
+    // this call ONCE (see [useProbed]). The player calls this right before
+    // opening, and wiping the pick there made it play whatever a fresh sweep
+    // found instead. The marker is consumed here, so a later Retry clears it
+    // like any other winner.
+    final spared = _patient ? _takeProbedPick(zmEpisodeUrl) : null;
     // BOTH maps, independently. A sweep that found nothing leaves a _noSource
     // entry and no winner at all, so walking _winners alone would clear
     // nothing and Retry would keep answering from the remembered no.
-    final winners = _winners.keys.where(mine).toList();
+    final winners = _winners.keys
+        .where(mine)
+        .where((k) => k != spared)
+        .toList();
     final misses = _noSource.keys.where(mine).toList();
     for (final k in winners) {
       _winners.remove(k);
@@ -1250,6 +2124,8 @@ class PlaybackResolver {
     }
     final clearedBudget = _overBudget.isNotEmpty;
     if (clearedBudget) _overBudget.clear();
+    // A tap or Retry starts every source with a clean record again.
+    _slowStrikes.clear();
     if (winners.isNotEmpty || misses.isNotEmpty || clearedBudget) {
       debugPrint(
         '[playback] invalidateWinner · $zmEpisodeUrl '
@@ -1257,6 +2133,24 @@ class PlaybackResolver {
         '${clearedBudget ? ', over-budget cleared' : ''})',
       );
     }
+  }
+
+  /// Windows: winner keys set by [useProbed] that the next [invalidateWinner]
+  /// must spare, with when they were set. One-shot and short-lived: a pick
+  /// is only spared by the "start fresh" call of the open that follows it.
+  final Map<String, DateTime> _probedPick = {};
+
+  /// How long a [useProbed] pick may wait for its player open and still be
+  /// spared. Past this the pick is treated like any other winner.
+  static const Duration _probedPickLife = Duration(minutes: 2);
+
+  /// Removes and returns the spared winner key for [zmEpisodeUrl], or null
+  /// when there is none, it expired, or the winner under it is already gone.
+  String? _takeProbedPick(String zmEpisodeUrl) {
+    final key = _winKey(zmEpisodeUrl, 'sub');
+    final at = _probedPick.remove(key);
+    if (at == null || !_winners.containsKey(key)) return null;
+    return DateTime.now().difference(at) <= _probedPickLife ? key : null;
   }
 
   /// Drop every cached winner for [c] — the whole show, not one episode.
@@ -1287,9 +2181,15 @@ class PlaybackResolver {
     for (final k in flights) {
       _inFlight.remove(k);
     }
+    // Windows: a show page warm-up asked the OLD source; nobody may join it.
+    for (final k in _warmups.keys.where((k) => k.startsWith(prefix)).toList()) {
+      _warmups.remove(k)?.ticket.cancel();
+    }
     // Source switch / CF solve — same "try again" intent as an episode tap.
     final clearedBudget = _overBudget.isNotEmpty;
     if (clearedBudget) _overBudget.clear();
+    // A tap or Retry starts every source with a clean record again.
+    _slowStrikes.clear();
     if (winners.isNotEmpty ||
         misses.isNotEmpty ||
         flights.isNotEmpty ||
@@ -1339,13 +2239,29 @@ class PlaybackResolver {
   /// whether it must run serially (in-process JS). Cloudflare-flagged sources
   /// are listed with a skip reason rather than asked, since asking would pop a
   /// blocking challenge over the dialog.
-  List<({String id, String name, Duration budget, bool serial, String? skipReason})>
-      downloadCandidates(String zmEpisodeUrl, {String? preferred}) {
+  ///
+  /// Windows Aniyomi sources get [downloadAniyomiBudget], but free their
+  /// search worker after the budget they had before (freeWorkerAfter) and
+  /// may get one more budget while the gate is queueing (extendIf).
+  List<
+    ({
+      String id,
+      String name,
+      Duration budget,
+      bool serial,
+      String? skipReason,
+      Duration? freeWorkerAfter,
+      bool Function(DateTime askedAt)? extendIf,
+    })
+  >
+  downloadCandidates(String zmEpisodeUrl, {String? preferred}) {
     final p = ZmodeIds.parseEpisode(zmEpisodeUrl);
     if (p == null) return const [];
     final ids = _orderedCandidates(p.show).toList();
-    if (preferred != null && preferred.isNotEmpty &&
-        preferred != ZmodeIds.sourceId && _sources.hasSource(preferred)) {
+    if (preferred != null &&
+        preferred.isNotEmpty &&
+        preferred != ZmodeIds.sourceId &&
+        _sources.hasSource(preferred)) {
       ids
         ..remove(preferred)
         ..insert(0, preferred);
@@ -1356,10 +2272,16 @@ class PlaybackResolver {
         (
           id: id,
           name: _sources.displayName(id),
-          budget: _budgetFor(id, chosen),
+          budget: usesDownloadAniyomiBudget(id)
+              ? downloadAniyomiBudget
+              : _budgetFor(id, chosen),
           serial: !_isNativeSource(id),
-          skipReason: CfSolveNeeded.sourceFlagged(id)
-              ? 'Cloudflare check needed'
+          skipReason: _skipForCloudflare(id) ? 'Cloudflare check needed' : null,
+          freeWorkerAfter: usesDownloadAniyomiBudget(id)
+              ? _budgetFor(id, chosen)
+              : null,
+          extendIf: usesDownloadAniyomiBudget(id)
+              ? downloadAniyomiExtendIf
               : null,
         ),
     ];
@@ -1371,21 +2293,37 @@ class PlaybackResolver {
   /// search applies each candidate's budget so it can report progress.
   /// Never touches the winner cache, miss memory or scores: picking a file to
   /// download is not a playback verdict.
-  Future<({String sourceId, String showUrl, String episodeUrl, List<VideoSource> streams})?>
-      attemptForDownload(String zmEpisodeUrl, String sourceId,
-          {String category = 'sub'}) async {
+  Future<
+    ({
+      String sourceId,
+      String showUrl,
+      String episodeUrl,
+      List<VideoSource> streams,
+    })?
+  >
+  attemptForDownload(
+    String zmEpisodeUrl,
+    String sourceId, {
+    String category = 'sub',
+  }) async {
     final p = ZmodeIds.parseEpisode(zmEpisodeUrl);
     if (p == null) return null;
     final t = await _titleLookup(p.show);
-    final a = await _passively(() => _tryCandidate(
-          p,
-          sourceId,
-          t,
-          fast: false,
-          category: category,
-          onTitleMatch: () {},
-          onMiss: (_) {},
-        ));
+    // Windows: a download ask feeds the same Cloudflare cooldown as playback.
+    final cfBefore = CfSolveNeeded.sourceRevision(sourceId);
+    final pending = _passively(
+      () => _tryCandidate(
+        p,
+        sourceId,
+        t,
+        fast: false,
+        category: category,
+        onTitleMatch: () {},
+        onMiss: (_) {},
+      ),
+    );
+    _trackCloudflare(sourceId, cfBefore, pending, (a) => a != null);
+    final a = await pending;
     if (a == null) return null;
     return (
       sourceId: a.match.sourceId,
@@ -1420,6 +2358,27 @@ class PlaybackResolver {
     String zmEpisodeUrl, {
     Duration wallClock = const Duration(seconds: 20),
     Set<String> skip = const {},
+  }) => _probeEach(zmEpisodeUrl, wallClock: wallClock, skip: skip);
+
+  /// Windows: [probeEach] plus [extra] sources outside the normal candidate
+  /// list, asked after it (once each, only while installed). The "search all
+  /// sources" sheet uses it to also ask the sources switched off for Auto
+  /// Resolve, since asking there is the viewer's deliberate, on-demand
+  /// choice. A separate method (not a new [probeEach] argument) so classes
+  /// that override [probeEach] keep compiling and behaving as before.
+  Stream<SourceProbe> probeEachWithExtra(
+    String zmEpisodeUrl, {
+    required Iterable<String> extra,
+    Duration wallClock = const Duration(seconds: 20),
+    Set<String> skip = const {},
+  }) =>
+      _probeEach(zmEpisodeUrl, wallClock: wallClock, skip: skip, extra: extra);
+
+  Stream<SourceProbe> _probeEach(
+    String zmEpisodeUrl, {
+    required Duration wallClock,
+    required Set<String> skip,
+    Iterable<String> extra = const [],
   }) {
     final out = StreamController<SourceProbe>();
     final clock = Stopwatch()..start();
@@ -1433,6 +2392,12 @@ class PlaybackResolver {
       final all = _orderedCandidates(
         p.show,
       ).where((id) => !skip.contains(id)).toList();
+      // Extra sources go last, once each, and only while still installed.
+      for (final id in extra) {
+        if (!skip.contains(id) && !all.contains(id) && _sources.hasSource(id)) {
+          all.add(id);
+        }
+      }
       debugPrint(
         '[probe] ── pass start · ${all.length} to ask · '
         'up to ${wallClock.inSeconds}s',
@@ -1442,7 +2407,7 @@ class PlaybackResolver {
       Future<bool> probeOne(String sourceId) async {
         if (full()) return false;
         final name = _sources.displayName(sourceId);
-        if (CfSolveNeeded.sourceFlagged(sourceId) ||
+        if (_skipForCloudflare(sourceId) ||
             _health.isSkippable(sourceId) ||
             _recentlyOverBudget(sourceId)) {
           if (!out.isClosed) {
@@ -1464,18 +2429,25 @@ class PlaybackResolver {
         // unrelated lines, with nothing saying who was being waited on.
         final sw = Stopwatch()..start();
         var how = 'no';
+        final started = DateTime.now();
+        Future<(SourceMatch?, Episode?)>? raw;
         try {
           // Passive: a survey must never pop the blocking Cloudflare WebView.
           // One challenged source did exactly that and stalled the app for
           // twelve seconds — after its own probe had already been abandoned.
           // Challenged sources are recorded via CfSolveNeeded instead, so the
           // solve can still be offered when the viewer actually picks one.
-          (match, srcEp) = await _passively(
-            () => _hasEpisode(p, sourceId, t),
-          ).timeout(probeBudget);
+          final cfBefore = CfSolveNeeded.sourceRevision(sourceId);
+          raw = _passively(() => _hasEpisode(p, sourceId, t));
+          // Windows: a listing found clears the Cloudflare cooldown, a miss
+          // behind a fresh challenge starts it (see [_trackCloudflare]).
+          _trackCloudflare(sourceId, cfBefore, raw, (r) => r.$2 != null);
+          (match, srcEp) = await raw.timeout(probeBudget);
           how = srcEp != null ? 'HAS' : 'no';
         } on TimeoutException {
-          _overBudget[sourceId] = DateTime.now();
+          // Windows: a slow 5s browse probe alone no longer skips the source
+          // for playback; see [_overBudgetHit].
+          _overBudgetHit(sourceId, raw ?? Future<Object?>.value(), started);
           how = 'timeout';
         } catch (e) {
           how = 'error: $e';
@@ -1599,12 +2571,16 @@ class PlaybackResolver {
 
     // Bounded like a sweep candidate. Unbounded, a hung source held every
     // caller (download re-resolve, the Windows download dialog) forever.
+    // Always the full limit, even for a fast ask: a named source has no sweep
+    // and no "keep listening" behind it, so on Windows the shorter playback
+    // limit (plan item C2) would turn a slow first link into "nothing found".
     final budget = _budgetFor(sourceId, _chosenSources(p.show));
     try {
       return await body().timeout(budget);
     } on TimeoutException {
       debugPrint(
-        '[playback] sourcesFrom · $sourceId → over ${budget.inSeconds}s budget',
+        '[playback] sourcesFrom · $sourceId → over ${budget.inSeconds}s budget '
+        '(window ${lifecycleLabel()})',
       );
       return const [];
     }
@@ -1623,7 +2599,10 @@ class PlaybackResolver {
   }) async {
     final parsed = ZmodeIds.parseEpisode(zmEpisodeUrl);
     if (parsed == null) return const [];
-    final remembered = _store.bestFor(parsed.show, available: _sources.hasSource);
+    final remembered = _store.bestFor(
+      parsed.show,
+      available: _sources.hasSource,
+    );
     if (remembered == null) return const [];
     final title = await _titleLookup(parsed.show);
     await _hasEpisode(parsed, remembered.sourceId, title, category: category);
@@ -1682,8 +2661,26 @@ class PlaybackResolver {
     final url = probe.episodeUrl;
     final m = probe.match;
     if (url == null || m == null) return;
-    _noSource.remove(zmEpisodeUrl);
-    _winners[zmEpisodeUrl] = (episodeUrl: url, sourceId: m.sourceId, match: m);
+    if (_patient) {
+      // Windows: store the pick under the key every reader uses
+      // ([_winKey], category 'sub' because [probeEach] always asks the sub
+      // list). The bare url below is never read, so on the phone a pick from
+      // the sheet is silently re-swept; that plain key bug is left for the
+      // phone code's owners. The pick is also marked so the player's
+      // "start fresh" [invalidateWinner], which runs right before it opens,
+      // spares it once instead of wiping it.
+      final key = _winKey(zmEpisodeUrl, 'sub');
+      _noSource.remove(key);
+      _winners[key] = (episodeUrl: url, sourceId: m.sourceId, match: m);
+      _probedPick[key] = DateTime.now();
+    } else {
+      _noSource.remove(zmEpisodeUrl);
+      _winners[zmEpisodeUrl] = (
+        episodeUrl: url,
+        sourceId: m.sourceId,
+        match: m,
+      );
+    }
     final p = ZmodeIds.parseEpisode(zmEpisodeUrl);
     if (p != null && !m.pinned) {
       await _store.rememberLastPlayed(p.show, m.sourceId);
@@ -1703,6 +2700,10 @@ class PlaybackResolver {
     required void Function() onTitleMatch,
     required void Function(SweepReason) onMiss,
     String category = 'sub',
+
+    /// Windows playback: leave out torrent and magnet links, which cannot
+    /// play there, and count an answer of only those as no links.
+    bool dropTorrents = false,
   }) async {
     final match = await _matcher.matchOn(
       p.show,
@@ -1734,11 +2735,18 @@ class PlaybackResolver {
       return null;
     }
 
-    final streams = await _sources.sources(
+    final all = await _sources.sources(
       srcEp.url,
       sourceId: match.sourceId,
       fast: fast,
     );
+    final streams = dropTorrents ? withoutDesktopTorrents(all) : all;
+    if (streams.isEmpty && all.isNotEmpty) {
+      debugPrint(
+        '[playback] _resolve · $sourceId → only torrent links for ep '
+        '${p.episode}, which cannot play here — counted as no links',
+      );
+    }
     if (streams.isEmpty) {
       debugPrint(
         '[playback] _resolve · $sourceId → 0 streams for ep ${p.episode}',
@@ -1788,11 +2796,28 @@ class PlaybackResolver {
     if (ids.isEmpty) return const [];
     final last = _store.lastPlayed(c);
     final preferred = _prefs.get(c.kind);
+    // Windows: the preferred source (Settings > Source Priority, "try first")
+    // outranks the source that merely happened to play last, so one lucky
+    // play no longer overrides the user's setting. Only when a preferred
+    // source is set, is a candidate here, and differs from last-played; then
+    // last-played is no longer first, so it is not asked alone either (see
+    // [_rememberedPlaybackSource]) and the first wave is the normal 3-wide
+    // one. Phone/TV keep last-played first.
+    final preferredFirst =
+        SourceMatcher.preferredIsTryFirst &&
+        preferred != null &&
+        preferred != last &&
+        ids.contains(preferred);
 
     int rank(String id) {
       if (id == pinned) return 0;
-      if (id == last) return 1;
-      if (id == preferred) return 2;
+      if (preferredFirst) {
+        if (id == preferred) return 1;
+        if (id == last) return 2;
+      } else {
+        if (id == last) return 1;
+        if (id == preferred) return 2;
+      }
       return 3 + _healthRank(id);
     }
 
@@ -1812,7 +2837,8 @@ class PlaybackResolver {
     // all 32 here — the setting meant one thing on that screen and another in
     // the player, which makes it not a setting.
     //
-    // A pinned source and the last one that played rank 0 and 1 above, so the
+    // A pinned source and the last one that played rank 0 and 1 above (on
+    // Windows the preferred source can take 1 and last-played 2), so the
     // sources most likely to work are inside any cap, however small.
     //
     // The cost, deliberately taken: set it low and if those few serve dead
@@ -1884,4 +2910,106 @@ class SourceProbe {
   /// This source lists the episode. Not a promise that it will play — see
   /// [PlaybackResolver._hasEpisode] for why the check stops there.
   bool get hasEpisode => episodeUrl != null;
+}
+
+/// Windows: the bookkeeping one playback pass keeps about sites installed
+/// twice (see [PlaybackResolver._duplicateSite]).
+class _SitePass {
+  /// The first source asked per normalised site name.
+  final Map<String, String> firstBySite = {};
+
+  /// Per source asked in this pass: true when it answered with playable
+  /// links, false when it missed. Missing while it still runs.
+  final Map<String, bool> answered = {};
+
+  /// Copies held back, each with the first copy it waits on.
+  final Map<String, String> held = {};
+
+  /// Sources this pass sent out.
+  final Set<String> _launched = {};
+
+  /// Records [sourceId] as sent out and returns false ("not a duplicate"),
+  /// so [PlaybackResolver._duplicateSite] can end with it.
+  bool launch(String sourceId) {
+    _launched.add(sourceId);
+    return false;
+  }
+
+  /// Records how [sourceId]'s ask ended.
+  void settle(String sourceId, bool hadLinks) => answered[sourceId] = hadLinks;
+
+  /// [waves], then one more wave of the held-back copies whose first copy
+  /// missed. Lazy, so the extra wave is worked out only after the last
+  /// planned wave was asked (and only reached when the pass did not stop).
+  Iterable<List<String>> withRetry(Iterable<List<String>> waves) sync* {
+    yield* waves;
+    final again = [
+      for (final e in held.entries)
+        if (!_launched.contains(e.key) && answered[e.value] == false) e.key,
+    ];
+    if (again.isNotEmpty) yield again;
+  }
+}
+
+/// Windows: one hidden warm-up started by the show page for the source it
+/// matched (see [PlaybackResolver.prefetchMatched]), which a Play press can
+/// take over instead of asking that source again.
+class _Warmup {
+  _Warmup(this.sourceId, this.ticket);
+
+  /// The only source this warm-up asks.
+  final String sourceId;
+
+  /// Ranks and drops its Aniyomi calls (see [AniyomiCallGate]).
+  final AniyomiCallTicket ticket;
+
+  /// When it started; see [fresh].
+  final DateTime at = DateTime.now();
+
+  /// The request itself; may throw like any sweep candidate.
+  late Future<_Attempt?> request;
+
+  /// [request] with every error turned into null, for the warm-up's own wait.
+  late Future<_Attempt?> raw;
+
+  /// Set once a sweep took it over; the show page closing no longer drops it.
+  bool joined = false;
+
+  /// True when the request threw.
+  bool failed = false;
+
+  /// What the request reported so far, replayed to a sweep that joins late.
+  bool _titleMatched = false;
+  SweepReason? _miss;
+  void Function()? _onTitleMatch;
+  void Function(SweepReason)? _onMiss;
+
+  /// Young enough to be joined (see [PlaybackResolver.warmupLife]).
+  bool get fresh =>
+      DateTime.now().difference(at) < PlaybackResolver.warmupLife;
+
+  /// Forwards the request's "title matched" note to the joined sweep.
+  void noteTitleMatch() {
+    _titleMatched = true;
+    _onTitleMatch?.call();
+  }
+
+  /// Forwards the request's miss reason to the joined sweep.
+  void noteMiss(SweepReason reason) {
+    _miss = reason;
+    _onMiss?.call(reason);
+  }
+
+  /// Hands the joined sweep's bookkeeping to this warm-up: what already
+  /// happened is replayed now, what happens later is forwarded.
+  void attach({
+    required void Function() onTitleMatch,
+    required void Function(SweepReason) onMiss,
+  }) {
+    if (_titleMatched) onTitleMatch();
+    final miss = _miss;
+    if (miss != null) onMiss(miss);
+    _onTitleMatch = onTitleMatch;
+    _onMiss = onMiss;
+  }
 }

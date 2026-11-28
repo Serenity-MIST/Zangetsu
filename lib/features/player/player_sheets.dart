@@ -748,6 +748,78 @@ class _OnlineSubtitleSheetState extends State<_OnlineSubtitleSheet> {
   }
 }
 
+/// "Translate subtitles to…": the language list as a bottom sheet. Returns the
+/// ISO-639-1 code picked, or null when dismissed. Shared by both players.
+Future<String?> showTranslateLanguageSheet(
+  BuildContext context, {
+  required String current,
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
+  return showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      onRoute?.call(ModalRoute.of(sheetContext));
+      return _SheetSurface(
+        child: SafeArea(
+          top: false,
+          child: _SheetColumn(
+            header: sheetContext.l10n.translateSubtitlesTo,
+            children: [
+              for (final lang in kSubtitleLanguages)
+                _SheetRow(
+                  label: lang.name,
+                  active: lang.iso1 == current,
+                  onTap: () => Navigator.pop(sheetContext, lang.iso1),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Opens the online subtitle search (OpenSubtitles) as a bottom sheet. Shared
+/// by the MPV player and the native Android player; [onApply] gets the path of
+/// the downloaded subtitle file.
+Future<void> showOnlineSubtitleSheet(
+  BuildContext context, {
+  required String initialQuery,
+  required Future<void> Function(String localPath) onApply,
+  String? imdbId,
+  int? tmdbId,
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
+  // Default the manual search to the preferred language, falling back to
+  // English when none is set.
+  final preferred = sl<PlaybackPrefs>().preferredSubtitleLanguage;
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      onRoute?.call(ModalRoute.of(sheetContext));
+      return _SheetSurface(
+        blur: true,
+        opacity: 0.82,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        child: SafeArea(
+          top: false,
+          child: _OnlineSubtitleSheet(
+            initialQuery: initialQuery,
+            initialLanguage: preferred.isEmpty ? 'en' : preferred,
+            imdbId: imdbId,
+            tmdbId: tmdbId,
+            onApply: onApply,
+          ),
+        ),
+      );
+    },
+  );
+}
+
 /// True when in-player menus open as a right-docked Windows panel rather than
 /// a phone bottom sheet. TV builds (Android) never take this path.
 bool get playerMenusDocked =>
@@ -759,6 +831,7 @@ bool get playerMenusDocked =>
 class _DesktopPlayerPanel extends InheritedWidget {
   const _DesktopPlayerPanel({required super.child});
 
+  /// True when [context] sits inside a Windows docked player panel.
   static bool of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_DesktopPlayerPanel>() != null;
 
@@ -787,8 +860,8 @@ Future<T?> showDesktopPlayerPanel<T>(
   );
 }
 
-// The docked dialog itself, shared by [showDesktopPlayerPanel] and the More
-// panel.
+/// The docked dialog itself, shared by [showDesktopPlayerPanel] and the More
+/// panel.
 Future<T?> _showDockedPlayerPanel<T>(
   BuildContext context, {
   required WidgetBuilder builder,
@@ -906,6 +979,7 @@ class _DesktopMoreSubPage extends InheritedWidget {
 
   final VoidCallback onBack;
 
+  /// The back action of the sub-page around [context], or null outside one.
   static VoidCallback? backOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<_DesktopMoreSubPage>()
       ?.onBack;
@@ -948,6 +1022,8 @@ Future<void> showDesktopPlayerMorePanel({
   ),
 );
 
+/// Body of the Windows More panel: the list of rows and, when one opens a
+/// menu in place, that menu as a sub-page.
 class _DesktopMorePanel extends StatefulWidget {
   const _DesktopMorePanel({
     required this.outerContext,
@@ -979,6 +1055,7 @@ class _DesktopMorePanel extends StatefulWidget {
   State<_DesktopMorePanel> createState() => _DesktopMorePanelState();
 }
 
+/// State of [_DesktopMorePanel]: which sub-page shows and where focus sits.
 class _DesktopMorePanelState extends State<_DesktopMorePanel> {
   /// Set only while a row's action runs, so the panel that action opens
   /// lands in here (see [showDesktopPlayerPanel]).
@@ -1011,6 +1088,7 @@ class _DesktopMorePanelState extends State<_DesktopMorePanel> {
     return done.future.then((v) => v is T ? v : null);
   }
 
+  /// Completes the open sub-page's result (null) and forgets it.
   void _finishSub() {
     final done = _subDone;
     _subDone = null;
@@ -1040,12 +1118,13 @@ class _DesktopMorePanelState extends State<_DesktopMorePanel> {
     action();
   }
 
+  /// The first key bound to shortcut [id], as text, or null when unbound.
   String? _hint(String id) {
     final keys = DesktopShortcuts.activatorsFor(id);
     return keys.isEmpty ? null : DesktopShortcuts.describe(keys.first);
   }
 
-  // Title for an external player window: show and episode.
+  /// Title for an external player window: show and episode.
   String? _externalTitle() {
     final c = widget.controller;
     if (c == null || c.episodes.isEmpty) return c?.showTitle;
@@ -1068,7 +1147,7 @@ class _DesktopMorePanelState extends State<_DesktopMorePanel> {
     _focusCurrent();
   }
 
-  // Focuses the list or the sub-page after the switch has been laid out.
+  /// Focuses the list or the sub-page after the switch has been laid out.
   void _focusCurrent() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -1097,6 +1176,7 @@ class _DesktopMorePanelState extends State<_DesktopMorePanel> {
     );
   }
 
+  /// The More list itself (no sub-page open).
   Widget _root() {
     final l10n = context.l10n;
     final c = widget.controller;
@@ -1149,13 +1229,17 @@ class _DesktopMorePanelState extends State<_DesktopMorePanel> {
                   onTap: () => _closeThen(widget.onScreenshot),
                 ),
                 const Divider(color: AppColors.hairline, height: 13),
-                _MoreRow(
-                  key: const ValueKey('more-mini-player'),
-                  icon: Icons.picture_in_picture_alt_rounded,
-                  label: context.l10n.shortcutPlayerMiniPlayer,
-                  hint: _hint('player.miniPlayer'),
-                  onTap: () => _closeThen(onPip ?? DesktopWindow.enterMiniPlayer),
-                ),
+                // The player passes its floating mini player action; the old
+                // window-shrinking mini player is no longer opened. Without
+                // an action the row is left out instead of doing nothing.
+                if (onPip != null)
+                  _MoreRow(
+                    key: const ValueKey('more-mini-player'),
+                    icon: Icons.picture_in_picture_alt_rounded,
+                    label: context.l10n.shortcutPlayerMiniPlayer,
+                    hint: _hint('player.miniPlayer'),
+                    onTap: () => _closeThen(onPip),
+                  ),
                 ValueListenableBuilder<bool>(
                   valueListenable: DesktopWindow.alwaysOnTop,
                   builder: (context, onTop, _) => _MoreRow(
@@ -1232,10 +1316,12 @@ class _ExternalPlayersPage extends StatefulWidget {
   State<_ExternalPlayersPage> createState() => _ExternalPlayersPageState();
 }
 
+/// State of [_ExternalPlayersPage]: the detected players and the launch.
 class _ExternalPlayersPageState extends State<_ExternalPlayersPage> {
   late Future<List<DesktopExternalPlayerApp>> _players =
       DesktopExternalPlayers.detect();
 
+  /// Opens the stream in [app] and pauses the built-in player once it started.
   Future<void> _open(DesktopExternalPlayerApp app) async {
     final c = widget.controller;
     final url = c.previewUri;
@@ -1358,6 +1444,7 @@ Widget debugPlayerMenuList(
   ],
 );
 
+/// Test hook: the shared chip menu body with the first chip selected.
 @visibleForTesting
 Widget debugPlayerMenuChips(String header, List<String> labels) =>
     _SheetChips(header: header, labels: labels, selected: 0, onSelect: (_) {});
@@ -1367,11 +1454,13 @@ Widget debugPlayerMenuChips(String header, List<String> labels) =>
 /// Opens the shared Subtitle-style sheet (live preview + all controls). Pass a
 /// [controller] from the player so changes apply to the video live; pass null
 /// from Settings, where there's no active player and it just persists prefs.
-void openSubtitleStyleSheet(
+Future<void> openSubtitleStyleSheet(
   BuildContext context,
   PlayerCubit? controller,
-  VoidCallback onInteract,
-) {
+  VoidCallback onInteract, {
+  Future<void> Function()? onStyleChanged,
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
   // Windows: a bounded graphite dialog instead of a phone drag-up sheet. From
   // the player it docks to the right with a light scrim so the video and its
   // subtitles stay visible while they are restyled live.
@@ -1379,19 +1468,19 @@ void openSubtitleStyleSheet(
     final inPlayer = controller != null;
     if (inPlayer) {
       // Same right-docked panel as every other in-player menu.
-      showDesktopPlayerPanel<void>(
+      return showDesktopPlayerPanel<void>(
         context,
         dialogKey: const ValueKey('subtitle-style-desktop-dialog'),
         width: 520,
         builder: (_) => _SubtitleStyleSheet(
           controller: controller,
           onInteract: onInteract,
+          onStyleChanged: onStyleChanged,
           desktop: true,
         ),
       );
-      return;
     }
-    showDialog<void>(
+    return showDialog<void>(
       context: context,
       useRootNavigator: false,
       barrierColor: Colors.black54,
@@ -1415,30 +1504,34 @@ void openSubtitleStyleSheet(
             child: _SubtitleStyleSheet(
               controller: controller,
               onInteract: onInteract,
+              onStyleChanged: onStyleChanged,
               desktop: true,
             ),
           ),
         ),
       ),
     );
-    return;
   }
-  showModalBottomSheet<void>(
+  return showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
-    builder: (_) => _SheetSurface(
-      blur: true,
-      opacity: 0.82,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-      child: SafeArea(
-        top: false,
-        child: _SubtitleStyleSheet(
-          controller: controller,
-          onInteract: onInteract,
+    builder: (sheetContext) {
+      onRoute?.call(ModalRoute.of(sheetContext));
+      return _SheetSurface(
+        blur: true,
+        opacity: 0.82,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        child: SafeArea(
+          top: false,
+          child: _SubtitleStyleSheet(
+            controller: controller,
+            onInteract: onInteract,
+            onStyleChanged: onStyleChanged,
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 
@@ -1449,10 +1542,12 @@ class _SubtitleStyleSheet extends StatefulWidget {
   const _SubtitleStyleSheet({
     required this.controller,
     required this.onInteract,
+    this.onStyleChanged,
     this.desktop = false,
   });
   final PlayerCubit? controller;
   final VoidCallback onInteract;
+  final Future<void> Function()? onStyleChanged;
 
   /// Windows dialog: no drag handle, a title row with a close button.
   final bool desktop;
@@ -1563,6 +1658,7 @@ class _SubtitleStyleSheetState extends State<_SubtitleStyleSheet> {
   Future<void> _apply(Future<void> Function() mutate) async {
     await mutate();
     await widget.controller?.applySubtitleStyle();
+    await widget.onStyleChanged?.call();
     if (mounted) setState(() {});
     widget.onInteract();
   }

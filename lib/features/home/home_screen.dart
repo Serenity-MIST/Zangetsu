@@ -4,27 +4,27 @@ import '../../core/error/exceptions.dart';
 import 'dart:async';
 
 import 'desktop_home_page.dart';
+import 'home_banner_meta.dart';
+import 'home_known_artwork.dart';
+import 'cubit/home_cache.dart';
 import 'desktop_continue_store.dart';
 import 'desktop_source_catalogue_split.dart';
 import '../../core/desktop/desktop_catalogue_switch.dart';
 import '../../core/desktop/desktop_undo_toast.dart';
 import '../../core/reading/read_store.dart';
-import 'desktop_home_downloads.dart';
+import 'desktop_home_downloads_feed.dart';
 import '../../core/boot_network.dart';
 import '../../core/download/chapter_download_store.dart';
 import '../../core/download/download_manager.dart';
-import '../downloads/desktop_download_library.dart';
 
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../core/app_mode.dart';
-import '../../core/aniyomi/aniyomi_image_provider.dart';
 import '../../core/di/injector.dart';
 import '../../core/stremio/stremio_poster_shape.dart';
 import '../../core/stremio/stremio_ref.dart';
@@ -34,7 +34,6 @@ import '../../core/ui/streaming_prefs.dart';
 import '../../core/zmode/tmdb_catalogue.dart';
 import '../../core/platform/apple_tv.dart';
 import '../../core/mihon/mihon_extension_service.dart';
-import '../../core/mihon/mihon_image_provider.dart';
 import '../../core/mode/content_mode.dart';
 import '../../core/ui/nav_prefs.dart';
 import '../../core/mode/content_mode_cubit.dart';
@@ -42,7 +41,6 @@ import '../../core/models/watch_status.dart';
 import '../../core/tracker/tracker_hub.dart';
 import '../../core/notify/notification_service.dart';
 import '../../core/ui/global_messenger.dart';
-import '../../core/ui/artwork_quality.dart';
 import '../../core/update/extension_auto_updater.dart';
 import '../../core/provider/cloudstream_provider.dart';
 import '../../core/provider/provider_manager.dart';
@@ -82,10 +80,10 @@ import '../sources/aniyomi_repo_tab.dart' show kAniyomiReposBoxName;
 import '../sources/providers_hub_screen.dart';
 import '../sources/source_picker_row_actions.dart';
 // Wraps the Providers hub in the desktop settings look on Windows (src-3).
-import '../sources/sources_desktop_kit.dart' show DesktopProviderScope;
 import '../sources/zangetsu_sources_screen.dart';
 import '../update/update_dialog.dart';
 import 'continue_section.dart';
+import '../../core/ui/placement_slide.dart';
 import 'my_list_screen.dart';
 import 'tracker_continue_section.dart';
 import '../../core/ui/content_row.dart';
@@ -99,6 +97,7 @@ import '../../core/ui/poster_palette.dart';
 import 'metadata_switch_sheet.dart';
 import 'home_banner_header.dart';
 import 'home_catalogue_prefs.dart';
+import 'home_rows_slivers.dart';
 import 'source_catalogue_home_content.dart';
 import '../../core/ui/list_status_sheet.dart';
 import '../../core/ui/media_info_sheet.dart';
@@ -110,6 +109,7 @@ import '../auth/auth_cubit.dart';
 import '../auth/reconnect.dart';
 import '../detail/detail_screen.dart';
 import '../history/history_screen.dart';
+import '../player/episode_player_route.dart';
 import '../player/player_screen.dart';
 import '../shell/dock_icons.dart';
 import '../../core/zmode/source_matcher.dart';
@@ -120,7 +120,6 @@ import 'streaming_services_row.dart';
 import 'cubit/home_cubit.dart';
 import 'cubit/home_rows_composer.dart';
 import 'home_screen_tv.dart';
-import 'genres_screen.dart';
 import 'search_screen.dart';
 import 'cubit/tracker_home_rows.dart' show releasedCount;
 import 'see_all_screen.dart';
@@ -131,16 +130,27 @@ import '../downloads/resume_downloaded.dart';
 /// Stateful for the per-item lazy hero-description cache and the navigation
 /// helpers.
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, this.isTabActive = true});
+  const HomeScreen({
+    super.key,
+    this.isTabActive = true,
+    this.activeDockTab,
+    this.deferStartupPrompts = false,
+  });
 
   final bool isTabActive;
+  final ValueListenable<DockTab>? activeDockTab;
+  final bool deferStartupPrompts;
 
   @override
   Widget build(BuildContext context) {
     // Use the shared singleton so the splash can warm it before this mounts.
     return BlocProvider.value(
       value: sl<HomeCubit>(),
-      child: _HomeView(isTabActive: isTabActive),
+      child: _HomeView(
+        isTabActive: isTabActive,
+        activeDockTab: activeDockTab,
+        deferStartupPrompts: deferStartupPrompts,
+      ),
     );
   }
 }
@@ -283,16 +293,21 @@ abstract final class AppLaunchChecks {
 }
 
 class _HomeView extends StatefulWidget {
-  const _HomeView({required this.isTabActive});
+  const _HomeView({
+    required this.isTabActive,
+    required this.activeDockTab,
+    required this.deferStartupPrompts,
+  });
 
   final bool isTabActive;
+  final ValueListenable<DockTab>? activeDockTab;
+  final bool deferStartupPrompts;
 
   @override
   State<_HomeView> createState() => _HomeViewState();
 }
 
-class _HomeViewState extends State<_HomeView>
-    with SingleTickerProviderStateMixin {
+class _HomeViewState extends State<_HomeView> {
   /// Selects the Windows featured/header presentation and desktop interactions.
   // Presentation follows Flutter's platform so phone/desktop widget tests can
   // select their target without changing native engine platform detection.
@@ -308,6 +323,10 @@ class _HomeViewState extends State<_HomeView>
   List<HomeSection> _sourceCatalogueSections = const [];
   bool _sourceCatalogueSelected = HomeCataloguePrefs.catalogueShown;
 
+  /// Hero metadata cache: key = "sourceId:id". Futures are stored so they're
+  /// never re-fetched on carousel rotation; pre-warmed when hero items load.
+  final Map<String, Future<HeroMeta?>> _metaCache = {};
+
   /// Windows Home Continue lists (home-10): only notifies when entries are
   /// added, removed or reordered, never on a plain position save. Created on
   /// first use by the desktop Home and disposed with this state.
@@ -318,6 +337,20 @@ class _HomeViewState extends State<_HomeView>
         read: sl.isRegistered<ReadHistory>() ? sl<ReadHistory>() : null,
       );
 
+  /// Windows Home saved-shows shelf: redraws Home only when that shelf is
+  /// needed and really changed, not on every download progress tick. Created
+  /// on first use by the desktop Home and disposed with this state.
+  DesktopHomeDownloadsFeed? _downloadsFeedStore;
+  DesktopHomeDownloadsFeed get _downloadsFeed =>
+      _downloadsFeedStore ??= DesktopHomeDownloadsFeed(
+        changes: Listenable.merge([
+          sl<DownloadManager>(),
+          sl<ChapterDownloadStore>().listenable(),
+        ]),
+        videos: () => sl<DownloadManager>().all,
+        chapters: () => sl<ChapterDownloadStore>().all(),
+      );
+
   /// Windows (home-11 B): the last rows a source catalogue loaded, kept on
   /// screen while a refresh of the same source is in flight.
   ({String key, List<HomeSection> sections})? _lastDesktopSourceRows;
@@ -326,9 +359,70 @@ class _HomeViewState extends State<_HomeView>
   /// switch, so it is only republished when the choices really change.
   String? _publishedCatalogueSignature;
 
-  /// Hero metadata cache: key = "sourceId:id". Futures are stored so they're
-  /// never re-fetched on carousel rotation; pre-warmed when hero items load.
-  final Map<String, Future<HeroMeta?>> _metaCache = {};
+  /// Hero metadata, cached per "sourceId:id" so a slide is never re-fetched
+  /// on carousel rotation; pre-warmed when hero items load. Windows never
+  /// loads it at all (see [HomeBannerMeta]).
+  late final HomeBannerMeta _bannerMeta = HomeBannerMeta(
+    loadDetail: _detailOf,
+    known: _heldCatalogueTitles,
+  );
+
+  /// Windows: catalogue titles already held (see [_heldCatalogueTitles]),
+  /// rebuilt only when one of the in-memory row lists changes.
+  HomeKnownTitles? _heldTitles;
+  int? _heldStamp;
+
+  /// Windows: metadata Home rows saved on disk, read once per Home.
+  List<MediaItem>? _diskCatalogueTitles;
+
+  /// Windows: every metadata catalogue title the app already holds, of any
+  /// kind (anime, movies, TV, manga, novels): the rows loaded this session
+  /// and the ones saved on disk. Used to borrow a show's wide picture or
+  /// description for the banner and the Continue cards. Reads only what is
+  /// already there; nothing is fetched. Empty on other platforms.
+  HomeKnownTitles _heldCatalogueTitles() {
+    if (!_isDesktop) return HomeKnownTitles.empty;
+    final meta = sl.isRegistered<MetadataRepository>()
+        ? sl<MetadataRepository>()
+        : null;
+    final live = [for (final k in ZKind.values) meta?.peekHomeCache(k)];
+    final stamp = Object.hashAll(live.map(identityHashCode));
+    final held = _heldTitles;
+    if (held != null && stamp == _heldStamp) return held;
+    final disk = _diskCatalogueTitles ??= [
+      for (final k in ZKind.values)
+        for (final section
+            in HomeCache.read(ZmodeIds.sourceId, k.name) ?? const [])
+          ...section.items,
+    ];
+    _heldStamp = stamp;
+    // Live rows first: they carry descriptions, which disk rows do not keep.
+    return _heldTitles = HomeKnownTitles([
+      for (final rows in live)
+        for (final section in rows ?? const <HomeSection>[]) ...section.items,
+      ...disk,
+    ]);
+  }
+
+  /// Windows: the wide picture for history entry [e]: the one stored with it,
+  /// else the one last seen for that show this session, else the same show's
+  /// from catalogue titles already held. Null when none is known.
+  String? _heldBackdropFor(HistoryEntry e) {
+    final stored = e.backdrop ?? ShowBackdrops.of(e.showUrl);
+    if (stored != null) return stored;
+    final twin = _heldCatalogueTitles().twin(
+      title: e.showTitle,
+      url: e.showUrl.isEmpty ? null : e.showUrl,
+      malId: e.malId,
+      reading: false,
+      wanted: (i) => homeWideArtOf(i) != null,
+      // A Continue card keeps its poster rather than risk the picture of a
+      // different show that only shares the title.
+      titleNeedsKind: true,
+    );
+    return twin == null ? null : homeWideArtOf(twin);
+  }
+
   bool _heroPrewarmed = false;
   bool _resumePrewarmed = false;
   bool _openingSourceCatalogueItem = false;
@@ -337,15 +431,23 @@ class _HomeViewState extends State<_HomeView>
   /// (null → normal theme background). Fed by [FeaturedHero.onArtColor].
   final ValueNotifier<Color?> _heroTint = ValueNotifier(null);
 
-  // ── Logo-strike mode transition ──────────────────────────────────────────
-  // Tapping a mode card runs a full-screen overlay: the Zangetsu mark springs
-  // in at centre behind a scrim, a red glow pulses and a steel glint sweeps the
-  // blade, the mode swaps hidden at that peak, then it reveals. Self-contained —
-  // see [_enterMode] / [_slashOverlay].
-  late final AnimationController _slashCtrl;
-  bool _slashing = false;
-  bool _slashSwapped = false;
-  ContentMode? _slashTarget;
+  // Auto update-check runs at most once per app process (not on every rebuild
+  // or tab revisit). Static so it survives this widget being recreated.
+  static bool _updateChecked = false;
+
+  /// Continue cards mid-dissolve (key → ghost entry), retained in the row
+  /// until the ash finishes and [_commitContinueExit] removes them for real —
+  /// same exiting-retention as My List's poster grid.
+  final _exitingWatch = <String, HistoryEntry>{};
+  final _exitingReading = <String, ReadEntry>{};
+
+  /// Committed-but-unconfirmed continue removals (w:/r: prefixed ghost keys).
+  /// The row hides these the instant the commit starts so the slot closes and
+  /// neighbours glide right away — instead of waiting out the store write
+  /// plus the cloud round-trip, which is the seconds-long gap. Same shape as
+  /// My List's `_gone`.
+  final _goneContinue = <String>{};
+  final _pendingContinue = <String, Future<void> Function()>{};
 
   @override
   void initState() {
@@ -371,29 +473,6 @@ class _HomeViewState extends State<_HomeView>
       }
     });
     ThemeController.revision.addListener(_onThemeRevision);
-    // Swap the content mode at the slash's peak (hidden behind the scrim), then
-    // tear the overlay down once it finishes.
-    _slashCtrl =
-        AnimationController(
-            vsync: this,
-            duration: const Duration(milliseconds: 600),
-          )
-          ..addListener(() {
-            if (!_slashSwapped &&
-                _slashTarget != null &&
-                _slashCtrl.value >= 0.5) {
-              _slashSwapped = true;
-              sl<ContentModeCubit>().setMode(_slashTarget!);
-            }
-          })
-          ..addStatusListener((status) {
-            if (status == AnimationStatus.completed && mounted) {
-              setState(() {
-                _slashing = false;
-                _slashTarget = null;
-              });
-            }
-          });
     // The splash usually pre-warms the rows; only fetch here if it didn't
     // (e.g. first run right after onboarding, or a source with no warm yet).
     // tvOS: provider JS loads AFTER the splash (runDeferredAppleTvBootTasks).
@@ -404,10 +483,79 @@ class _HomeViewState extends State<_HomeView>
       final cubit = context.read<HomeCubit>();
       if (cubit.state.sections == null && !cubit.state.loading) cubit.load();
     }
-    // Launch checks (update dialog, welcome sheets, extension updates). On
-    // Windows RootShell already started them at launch, whatever the Start
-    // page, so this is a no-op there; phones keep running them from Home.
-    AppLaunchChecks.runOnce(this);
+    _maybeStartLaunchChecks();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HomeView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.deferStartupPrompts && !widget.deferStartupPrompts) {
+      _maybeStartLaunchChecks();
+    }
+  }
+
+  void _maybeStartLaunchChecks() {
+    // Windows: RootShell starts the launch checks at startup whatever the
+    // Start page; AppLaunchChecks runs once per process, so this is a no-op
+    // there unless the shell has not started them yet.
+    if (_isDesktop) {
+      AppLaunchChecks.runOnce(this);
+      return;
+    }
+    if (widget.deferStartupPrompts || _updateChecked || isAppleTv) return;
+    _updateChecked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await maybeShowUpdateDialog(context);
+      if (mounted) await maybeShowCommunitySheet(context);
+      if (mounted) await maybeShowAnnouncement(context);
+    });
+    _checkSourceUpdates();
+  }
+
+  Future<void> _commitContinueExit(String key) async {
+    final watch = _exitingWatch.remove(key);
+    final reading = _exitingReading.remove(key);
+    final goneKey = watch != null
+        ? 'w::$key'
+        : reading != null
+        ? 'r::$key'
+        : null;
+    Future<void> commit() async {
+      if (watch != null) {
+        await sl<WatchHistory>().remove(watch.sourceId, watch.showId);
+      } else if (reading != null) {
+        await sl<ReadHistory>().remove(reading.sourceId, reading.showId);
+      }
+    }
+
+    if (goneKey == null) return;
+    if (_pendingContinue.containsKey(goneKey)) {
+      await _pendingContinue[goneKey]!();
+      return;
+    }
+    // Hide the slot NOW and glide shut while the store (and the cloud
+    // round-trip inside the commit) catch up — never after. The rebuild is
+    // deferred a frame: committing from an unmount-phase dispose (screen
+    // popped as the ash ended) must not setState synchronously.
+    _pendingContinue[goneKey] = commit;
+    _goneContinue.add(goneKey);
+    safeRebuild(this);
+    try {
+      await commit();
+    } catch (_) {
+      _goneContinue.remove(goneKey);
+      _pendingContinue.remove(goneKey);
+      if (!mounted) return;
+      safeRebuild(this);
+      showGlobalSnack(
+        reading != null
+            ? "Couldn't remove from Continue Reading"
+            : "Couldn't remove from Continue Watching",
+      );
+      return;
+    }
+    _pendingContinue.remove(goneKey);
   }
 
   @override
@@ -417,10 +565,10 @@ class _HomeViewState extends State<_HomeView>
       _onSourceCatalogueSelectionChanged,
     );
     HomeCataloguePrefs.revision.removeListener(_onCatalogueRevision);
-    _slashCtrl.dispose();
     ThemeController.revision.removeListener(_onThemeRevision);
     _heroTint.dispose();
     _continueStore?.dispose();
+    _downloadsFeedStore?.dispose();
     // Home owns the shell's catalogue switch content; drop it with Home.
     // Deferred to after the frame: clearing now would rebuild the shell's
     // switcher while this tree is being torn down. Skipped if a new Home
@@ -514,6 +662,66 @@ class _HomeViewState extends State<_HomeView>
     return sections.first.items;
   }
 
+  /// Best-effort, non-blocking check for CloudStream source updates on launch.
+  /// READ-ONLY (re-fetches catalogs, downloads nothing); posts a notification
+  /// when updates exist and the user left that toggle on. Deferred a few seconds
+  /// so it never competes with first content load, and fully guarded so it can
+  /// NEVER affect startup or playback.
+  Future<void> _checkSourceUpdates() async {
+    final prefs = sl<PlaybackPrefs>();
+    final autoUpdate = prefs.autoUpdateExtensions;
+    // The read-only notify path below is Android-only; keep that gate unless
+    // we're auto-updating (JS providers auto-update on any platform).
+    if (!autoUpdate && !Platform.isAndroid) return;
+    await Future<void>.delayed(const Duration(seconds: 4));
+    if (!mounted) return;
+
+    // Auto-update path: apply updates across all ecosystems, throttled to
+    // ~once a day across launches. Best-effort — never touches startup.
+    if (autoUpdate) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      const dayMs = 24 * 60 * 60 * 1000;
+      if (now - prefs.lastExtensionUpdateMs < dayMs) return;
+      await prefs.setLastExtensionUpdateMs(now);
+      final updated = await ExtensionAutoUpdater.run();
+      if (!mounted) return;
+      if (updated > 0) {
+        final title = context.l10n.extensionsUpdated;
+        await NotificationService.instance.showMessage(
+          id: 779100,
+          title: title,
+          body:
+              '$updated extension${updated == 1 ? '' : 's'} updated to the latest version.',
+        );
+      }
+      return;
+    }
+
+    try {
+      final csManager = sl<CloudStreamManager>();
+      final csCount = await csManager.checkAllUpdates();
+
+      var aniCount = 0;
+      try {
+        final repoUrls = Hive.isBoxOpen(kAniyomiReposBoxName)
+            ? Hive.box<String>(kAniyomiReposBoxName).values.toList()
+            : const <String>[];
+        if (repoUrls.isNotEmpty) {
+          aniCount = await sl<AniyomiManager>().checkAllUpdates(repoUrls);
+        }
+      } catch (_) {
+        /* aniyomi check must never break the CS check or startup */
+      }
+
+      final total = csCount + aniCount;
+      if (total > 0 && csManager.notifyUpdates) {
+        await NotificationService.instance.showSourceUpdates(count: total);
+      }
+    } catch (_) {
+      /* never affects startup */
+    }
+  }
+
   /// Genres + episode count for the hero banner (lazily fetched, cached).
   ///
   /// Settles on the FIRST of two answers: the partial a metadata title hands
@@ -530,8 +738,12 @@ class _HomeViewState extends State<_HomeView>
   ///
   /// A source-backed title never calls `onPartial` — it has nothing to search
   /// for — and completes on the second branch exactly as it always did.
-  Future<HeroMeta?> _heroMeta(MediaItem m) =>
-      _metaCache.putIfAbsent('${m.sourceId}:${m.id}', () async {
+  ///
+  /// Windows: the loading rules live in [HomeBannerMeta], which never loads
+  /// a detail, so rotating slides costs no catalogue or source request.
+  Future<HeroMeta?> _heroMeta(MediaItem m) => _isDesktop
+      ? _bannerMeta(m)
+      : _metaCache.putIfAbsent('${m.sourceId}:${m.id}', () async {
         final first = Completer<MediaDetail?>();
         void settle(MediaDetail? d) {
           if (!first.isCompleted) first.complete(d);
@@ -550,7 +762,6 @@ class _HomeViewState extends State<_HomeView>
         if (d == null) return null;
         return HeroMeta(
           genres: d.genres,
-          description: d.description,
           episodeCount: d.episodes.length,
           year: d.year,
         );
@@ -722,15 +933,12 @@ class _HomeViewState extends State<_HomeView>
         );
         return _myList.contains(stub);
       },
-      onRemoveFromContinue: () async {
-        // Tapping Remove and having the row stay put with no explanation is
-        // the worst version of this: it reads as the button being broken.
-        try {
-          await sl<WatchHistory>().remove(e.sourceId, e.showId);
-        } catch (_) {
-          showGlobalSnack("Couldn't remove from Continue Watching");
-          return;
-        }
+      onRemoveFromContinue: () {
+        // The sheet already popped: hold the card as a ghost so the ash
+        // plays in place, then commit the removal when it finishes.
+        final key = watchGhostKey(e);
+        if (_exitingWatch.containsKey(key)) return;
+        _exitingWatch[key] = e;
         if (mounted) setState(() {});
       },
     );
@@ -773,15 +981,10 @@ class _HomeViewState extends State<_HomeView>
         );
         return _myList.contains(stub);
       },
-      onRemoveFromContinue: () async {
-        // Tapping Remove and having the row stay put with no explanation is
-        // the worst version of this: it reads as the button being broken.
-        try {
-          await sl<ReadHistory>().remove(e.sourceId, e.showId);
-        } catch (_) {
-          showGlobalSnack("Couldn't remove from Continue Reading");
-          return;
-        }
+      onRemoveFromContinue: () {
+        final key = readGhostKey(e);
+        if (_exitingReading.containsKey(key)) return;
+        _exitingReading[key] = e;
         if (mounted) setState(() {});
       },
     );
@@ -821,7 +1024,8 @@ class _HomeViewState extends State<_HomeView>
     // Instant nav — the player resolves the episode list behind its loader.
     await Navigator.push(
       context,
-      MaterialPageRoute(
+      episodePlayerRoute(
+        nativeHandoff: _nativePlayerHandoff,
         builder: (_) => PlayerScreen(
           sourceId: item.sourceId,
           episodesResolver: () =>
@@ -831,6 +1035,8 @@ class _HomeViewState extends State<_HomeView>
               _repo.sources(u, sourceId: item.sourceId, fast: true),
           history: sl<WatchHistory>(),
           showTitle: item.title,
+          loadingLogo: item.titleLogo,
+          loadingBackdrop: item.banner,
           cover: item.cover,
           coverHeaders: item.coverHeaders,
           showUrl: item.url,
@@ -846,26 +1052,39 @@ class _HomeViewState extends State<_HomeView>
     if (mounted) setState(() {});
   }
 
+  /// True when PlayerScreen will hand off to the native ExoPlayer activity.
+  /// The route must then paint nothing (like Detail's handoff) so the grey
+  /// loading skeleton never flashes before the Activity takes over. No seed
+  /// or override here, so the choice is exactly [PlaybackPrefs]'s package.
+  bool get _nativePlayerHandoff =>
+      Platform.isAndroid &&
+      sl<PlaybackPrefs>().externalPlayerPackage ==
+          PlaybackPrefs.androidPlayerId;
+
   /// Resume from Continue Watching. Navigates to the player INSTANTLY; the
   /// player resolves the episode list behind its own branded loader (no blocking
   /// pre-navigation spinner).
   Future<void> _resume(HistoryEntry e) async {
-    // A downloaded episode resumes from the saved file (works offline).
-    final local = await resumeFromDownload(
+    // Windows: a downloaded episode resumes from the saved file (works
+    // offline). Phone and TV stream as before.
+    if (_isDesktop) {
+      final local = await resumeFromDownload(
+        context,
+        e,
+        onlineEpisodes: () => _repo.episodes(
+          e.showUrl,
+          category: e.category,
+          sourceId: e.sourceId,
+        ),
+        onlineSources: (u) =>
+            _repo.sources(u, sourceId: e.sourceId, fast: true),
+      );
+      if (!mounted || local) return;
+    }
+    await Navigator.push(
       context,
-      e,
-      onlineEpisodes: () => _repo.episodes(
-        e.showUrl,
-        category: e.category,
-        sourceId: e.sourceId,
-      ),
-      onlineSources: (u) => _repo.sources(u, sourceId: e.sourceId, fast: true),
-    );
-    if (!mounted) return;
-    if (!local) {
-      await Navigator.push(
-      context,
-      MaterialPageRoute(
+      episodePlayerRoute(
+        nativeHandoff: _nativePlayerHandoff,
         builder: (_) => PlayerScreen(
           sourceId: e.sourceId,
           episodesResolver: () => _repo.episodes(
@@ -890,7 +1109,6 @@ class _HomeViewState extends State<_HomeView>
         ),
       ),
     );
-    }
     if (mounted) setState(() {});
   }
 
@@ -1010,17 +1228,22 @@ class _HomeViewState extends State<_HomeView>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: brand,
+                      // Windows bounds the wider "Discover" title so it
+                      // never pushes the actions; phone keeps the Spacer row.
+                      if (_isDesktop)
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: brand,
+                              ),
                             ),
-                          ),
-                          ...actions,
-                        ],
-                      ),
+                            ...actions,
+                          ],
+                        )
+                      else
+                        Row(children: [brand, const Spacer(), ...actions]),
                       ValueListenableBuilder<int>(
                         valueListenable: ZModePrefs.revision,
                         builder: (context, _, _) {
@@ -1080,7 +1303,11 @@ class _HomeViewState extends State<_HomeView>
 
   /// The banner for [bannerId], with the same items and the same callbacks
   /// whichever one is showing.
-  Widget _featuredBanner(String bannerId, List<MediaItem> heroItems) {
+  Widget _featuredBanner(
+    String bannerId,
+    List<MediaItem> heroItems,
+    bool isActive,
+  ) {
     final reading = sl<ContentModeCubit>().state.isReading;
     void toggleList(MediaItem m) {
       Future<void> showSheet(MediaItem target) => showListStatusSheet(
@@ -1124,7 +1351,7 @@ class _HomeViewState extends State<_HomeView>
         return FeaturedBannerEdge(
           items: heroItems,
           reading: reading,
-          isActive: widget.isTabActive,
+          isActive: isActive,
           onInfo: onInfo,
           meta: _heroMeta,
           onArtColor: ThemeController.adaptiveColour
@@ -1151,7 +1378,7 @@ class _HomeViewState extends State<_HomeView>
                     : tintFromDominant(c, blend: adaptiveColourBlend)
               : null,
           backgroundTint: ThemeController.adaptiveColour ? _heroTint : null,
-          isActive: widget.isTabActive,
+          isActive: isActive,
         );
     }
   }
@@ -1331,56 +1558,58 @@ class _HomeViewState extends State<_HomeView>
   /// switch makes a future row type a compile error here instead of a silent
   /// gap, and the local row reuses [ContinueSection] itself so its reactive
   /// Hive/mode behaviour is identical wherever the user drags it.
-  Widget _homeRowSliver(HomeRow row) => switch (row) {
-    LocalContinueHomeRow() => ContinueSection(
-      onResume: _resume,
-      onLongPress: _showContinueInfo,
-      onSeeAll: _openHistory,
-      onResumeReading: _resumeReading,
-      onLongPressReading: _showContinueReadingInfo,
+  Widget _homeRowSliver(HomeRow row) => row is LocalContinueHomeRow
+      ? ContinueSection(
+          onResume: _resume,
+          onLongPress: _showContinueInfo,
+          onSeeAll: _openHistory,
+          onResumeReading: _resumeReading,
+          onLongPressReading: _showContinueReadingInfo,
+          exitingIds: {..._exitingWatch.keys, ..._exitingReading.keys},
+          ghostWatch: _exitingWatch.values.toList(),
+          ghostReading: _exitingReading.values.toList(),
+          hiddenIds: _goneContinue,
+          pendingIds: _pendingContinue.keys.toSet(),
+          onExited: _commitContinueExit,
+        )
+      : SliverToBoxAdapter(child: _homeRowContent(row));
+
+  Widget _homeRowContent(HomeRow row) => switch (row) {
+    LocalContinueHomeRow() => throw StateError(
+      'Continue is rendered as a sliver',
     ),
-    StreamingServicesHomeRow() => SliverToBoxAdapter(
-      child: StreamingServicesRow(
-        onOpen: _openStreamingService,
-        onSeeAll: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => const StreamingServicesScreen(),
-          ),
+    StreamingServicesHomeRow() => StreamingServicesRow(
+      onOpen: _openStreamingService,
+      onSeeAll: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const StreamingServicesScreen(),
         ),
       ),
     ),
-    ProviderHomeRow(:final section) => SliverToBoxAdapter(
-      child: _sectionRow(section),
-    ),
+    ProviderHomeRow(:final section) => _sectionRow(section),
     TrackerContinueHomeRow(:final items, :final trackerName) =>
-      SliverToBoxAdapter(
-        child: TrackerContinueSection(
-          items: items,
-          trackerName: trackerName,
-          onOpen: _openTrackerEntry,
-          onSeeAll: () => _openTrackerList(trackerName, WatchStatus.watching),
-          onLongPress: _showTrackerInfo,
-        ),
-      ),
-    NewEpisodesHomeRow(:final items, :final trackerName) => SliverToBoxAdapter(
-      child: NewEpisodesSection(
+      TrackerContinueSection(
         items: items,
         trackerName: trackerName,
         onOpen: _openTrackerEntry,
-        onSeeAll: () => _openNewEpisodes(items),
+        onSeeAll: () => _openTrackerList(trackerName, WatchStatus.watching),
         onLongPress: _showTrackerInfo,
       ),
+    NewEpisodesHomeRow(:final items, :final trackerName) => NewEpisodesSection(
+      items: items,
+      trackerName: trackerName,
+      onOpen: _openTrackerEntry,
+      onSeeAll: () => _openNewEpisodes(items),
+      onLongPress: _showTrackerInfo,
     ),
     TrackerListHomeRow(:final status, :final items, :final trackerName) =>
-      SliverToBoxAdapter(
-        child: TrackerListSection(
-          status: status,
-          items: items,
-          trackerName: trackerName,
-          onOpen: _openTrackerEntry,
-          onSeeAll: () => _openTrackerList(trackerName, status),
-          onLongPress: _showTrackerInfo,
-        ),
+      TrackerListSection(
+        status: status,
+        items: items,
+        trackerName: trackerName,
+        onOpen: _openTrackerEntry,
+        onSeeAll: () => _openTrackerList(trackerName, status),
+        onLongPress: _showTrackerInfo,
       ),
   };
 
@@ -1406,10 +1635,11 @@ class _HomeViewState extends State<_HomeView>
     return slivers;
   }
 
-  Widget _sourceCatalogueHomeSliver() => SliverToBoxAdapter(
-    child: BlocBuilder<ContentModeCubit, ContentMode>(
+  Widget _sourceCatalogueHomeSliver() {
+    return BlocBuilder<ContentModeCubit, ContentMode>(
       bloc: sl<ContentModeCubit>(),
       builder: (context, mode) => SourceCatalogueHomeContent(
+        sliver: true,
         controller: _sourceCatalogueController,
         // Fresh prefs read, not the field: the cubit emits before our stream
         // listener refreshes the field, and handing the content a stale
@@ -1425,8 +1655,8 @@ class _HomeViewState extends State<_HomeView>
         showSourcePicker: false,
         mode: mode,
       ),
-    ),
-  );
+    );
+  }
 
   /// "See all" on New Episodes: the same entries as a grid, keeping the count
   /// badge so the reason each one is here survives the jump.
@@ -1527,6 +1757,7 @@ class _HomeViewState extends State<_HomeView>
         builder: (_) => SeeAllScreen(
           title: section.title,
           items: section.items,
+          lazyFixedList: section.more == null && section.lazyFallback,
           onTap: sourceCatalogue ? _openSourceCatalogueDetail : _openDetail,
           onLongPress: sourceCatalogue ? _showSourceCatalogueInfo : _showInfo,
           // Only paginable rows carry a `more` descriptor; everything else
@@ -1592,501 +1823,6 @@ class _HomeViewState extends State<_HomeView>
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  /// Mode shortcuts and Genres for the active catalogue.
-  Widget _modeCards() {
-    return BlocBuilder<ContentModeCubit, ContentMode>(
-      bloc: sl<ContentModeCubit>(),
-      builder: (context, current) {
-        // Z Mode owns mode switching; the Windows home has its own mode
-        // controls, so the switcher cards would duplicate them there too.
-        final others = ZModePrefs.enabled || _isDesktop
-            ? const <ContentMode>[]
-            : ContentMode.values.where((m) => m != current).toList();
-        // A brand new install has watched nothing and read nothing, so every
-        // card below falls through to its flat fill and the row opens dead.
-        // The catalogue is already loaded underneath it, so borrow from that
-        // instead — one cover per card that has none of its own, handed out
-        // in the order the Row draws them so no two cards land on the same
-        // picture.
-        final spare = _catalogueArt();
-        var next = 0;
-        ({String? cover, Map<String, String>? headers}) orBorrow(
-          ({String? cover, Map<String, String>? headers}) own,
-        ) {
-          if (own.cover?.isNotEmpty ?? false) return own;
-          return next < spare.length ? spare[next++] : own;
-        }
-
-        final cards = <Widget>[
-          for (final m in others) _modeCard(m, orBorrow(_modeArt(m))),
-          // Genres shortcut is temporarily disabled.
-          // if (sl.isRegistered<MetadataRepository>() &&
-          //     sl<MetadataRepository>().supportsFilters)
-          //   _genresCard(orBorrow(_genresArt())),
-        ];
-        if (cards.isEmpty) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-          child: Row(
-            children: [
-              for (var i = 0; i < cards.length; i++) ...[
-                if (i > 0) const SizedBox(width: 12),
-                Expanded(child: cards[i]),
-              ],
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _modeCard(
-    ContentMode m,
-    ({String? cover, Map<String, String>? headers}) art,
-  ) {
-    return GestureDetector(
-      onTap: _slashing ? null : () => _enterMode(m),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: SizedBox(
-          height: _isDesktop ? 76 : 52,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // A cover from the user's recent content for this mode, one
-              // borrowed from the catalogue when they have none, and a tint
-              // of the accent only when there is no catalogue either.
-              _cardBg(art, scrim: _neutralScrim, empty: _emptyTint(0.16, 0.09)),
-              Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(m.icon, size: 18, color: Colors.white),
-                    const SizedBox(width: 8),
-                    // Flexible, not bare: at three cards on a 320px phone the
-                    // label has ~68px and "Streaming" does not fit.
-                    Flexible(
-                      child: Text(
-                        m.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.body.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                          shadows: const [
-                            Shadow(color: Colors.black, blurRadius: 6),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Art for the cards to borrow when the user's own history has none — a
-  /// fresh install, or a mode they have not opened yet.
-  ///
-  /// Comes from the rows already loaded below the cards, so it costs no fetch
-  /// and is guaranteed to be something the active source can actually show.
-  /// Anything the carousel directly above could rotate onto is skipped, by
-  /// TITLE rather than by url. Both halves of that matter: the hero is not
-  /// simply the first section (it prefers a Trending row — see
-  /// [HomeState.heroItems]), and a popular show sits in several rows with
-  /// different art in each, so matching urls alone still put the card on a
-  /// second picture of whatever the banner was already showing.
-  List<({String? cover, Map<String, String>? headers})> _catalogueArt() {
-    final state = context.read<HomeCubit>().state;
-    final hero = {for (final it in state.heroItems) it.title.toLowerCase()};
-    final out = <({String? cover, Map<String, String>? headers})>[];
-    final seen = <String>{};
-    for (final s in state.sections ?? const <HomeSection>[]) {
-      for (final it in s.items) {
-        if (hero.contains(it.title.toLowerCase())) continue;
-        final art = _itemArt(it);
-        final url = art.cover;
-        if (url == null || url.isEmpty || !seen.add(url)) continue;
-        out.add(art);
-        // Two switchers, the hub and Genres is every card the row can hold.
-        if (out.length == 4) return out;
-      }
-    }
-    return out;
-  }
-
-  /// Wide art if the item has it, else the poster. These cards are a 3:1
-  /// strip and a poster cropped to that is a sliver of someone's forehead.
-  ///
-  /// An item from an installed extension keeps its cover and headers
-  /// together: [_art] routes those through that source's own client, and a
-  /// banner url would not survive the trip.
-  ({String? cover, Map<String, String>? headers}) _itemArt(MediaItem it) {
-    final native =
-        it.coverHeaders?['x-ani-src'] != null ||
-        it.coverHeaders?['x-mihon-src'] != null;
-    final wide = native ? null : it.banner;
-    return (cover: wide ?? it.cover, headers: it.coverHeaders);
-  }
-
-  /// A cover for the Genres card that is NOT the one on the Lists card.
-  ///
-  /// The Lists card always shows the last thing watched, so feeding this the
-  /// same [_modeArt] put one image twice in a two-card row. Prefer something
-  /// read rather than watched, else the second distinct thing watched, else
-  /// nothing — at which point the tint below carries the difference.
-  // ignore: unused_element
-  ({String? cover, Map<String, String>? headers}) _genresArt() {
-    for (final m in const [ContentMode.manga, ContentMode.novel]) {
-      final a = _modeArt(m);
-      if (a.cover?.isNotEmpty ?? false) return a;
-    }
-    if (Hive.isBoxOpen(WatchHistory.boxName)) {
-      final seen = <String>{};
-      for (final e in sl<WatchHistory>().all()) {
-        final c = e.thumbnail ?? e.cover;
-        if (c == null || c.isEmpty) continue;
-        // The Lists card took the first, so hand back the second.
-        if (seen.add(c) && seen.length == 2) {
-          return (cover: c, headers: e.coverHeaders);
-        }
-      }
-    }
-    return (cover: null, headers: null);
-  }
-
-  /// Same card shell again, for [GenresScreen] — the genre list for whatever
-  /// mode you are in, each one a way straight into a filtered Search.
-  // ignore: unused_element
-  Widget _genresCard(({String? cover, Map<String, String>? headers}) art) {
-    return GestureDetector(
-      key: const ValueKey('home_genres_card'),
-      onTap: _slashing
-          ? null
-          : () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const GenresScreen()),
-            ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: SizedBox(
-          height: _isDesktop ? 76 : 52,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Accent-tinted rather than the neutral black the Lists card
-              // uses: side by side at equal width, two identically scrimmed
-              // cards read as one wide slab split by a gap. Not at 0.82
-              // though — that buried the cover under a flat sheet of accent,
-              // so the tint now sits over the art rather than in place of it.
-              _cardBg(
-                art,
-                // Toned, not the raw accent: a light Material You accent
-                // washed the card out and took the white label with it.
-                scrim: [
-                  _toned(0.30).withValues(alpha: 0.78),
-                  Colors.black.withValues(alpha: 0.55),
-                ],
-                empty: _emptyTint(0.32, 0.15),
-              ),
-              Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.local_offer_outlined,
-                      size: 18,
-                      color: Colors.white,
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        context.l10n.genres,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.body.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                          shadows: const [
-                            Shadow(color: Colors.black, blurRadius: 6),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// A representative cover for [m] from the user's own history — last watched
-  /// show (streaming) or last read manga/novel. Null when there's nothing yet.
-  ({String? cover, Map<String, String>? headers}) _modeArt(ContentMode m) {
-    if (m == ContentMode.anime) {
-      if (!Hive.isBoxOpen(WatchHistory.boxName)) {
-        return (cover: null, headers: null);
-      }
-      for (final e in sl<WatchHistory>().all()) {
-        final c = e.thumbnail ?? e.cover;
-        if (c != null && c.isNotEmpty) {
-          return (cover: c, headers: e.coverHeaders);
-        }
-      }
-      return (cover: null, headers: null);
-    }
-    if (!Hive.isBoxOpen(ReadHistory.boxName)) {
-      return (cover: null, headers: null);
-    }
-    final type = m == ContentMode.manga
-        ? ProviderType.manga
-        : ProviderType.novel;
-    for (final e in sl<ReadHistory>().all()) {
-      if (e.type == type && (e.cover?.isNotEmpty ?? false)) {
-        return (cover: e.cover, headers: e.coverHeaders);
-      }
-    }
-    return (cover: null, headers: null);
-  }
-
-  /// The neutral scrim the switcher and Lists cards lay over their art, so a
-  /// white icon and label stay legible whatever the cover looks like.
-  static const _neutralScrim = [Color(0xCC000000), Color(0x55000000)];
-
-  /// The accent's hue at a darkness we choose.
-  ///
-  /// The accent cannot be used raw here. With Material You on it is tone 80
-  /// of the wallpaper palette (see [ThemeController]) — a LIGHT colour, meant
-  /// for text and icons ON a dark ground. Tinting a card with it lightened
-  /// the card instead of colouring it, and took the white label with it.
-  /// Hue and saturation carry the theme; the lightness is this screen's.
-  Color _toned(double lightness) =>
-      HSLColor.fromColor(AppColors.accent).withLightness(lightness).toColor();
-
-  /// Gradient for a card with no art behind it, [from] darkness to [to].
-  ///
-  /// Flat grey is what an empty history used to get — the fallback was
-  /// surface2 to surface, and the scrim on top then knocked even that back,
-  /// so a fresh install opened onto a row of dead slabs. These sit in the
-  /// same dark range as the surfaces, just carrying the theme's colour.
-  List<Color> _emptyTint(double from, double to) => [_toned(from), _toned(to)];
-
-  /// Background for one of the 52dp cards: the art under [scrim], or the
-  /// [empty] gradient alone when there is no art. The scrim is skipped in
-  /// that case — it is there to tame a photograph, and over a flat fill it
-  /// only muddies it.
-  Widget _cardBg(
-    ({String? cover, Map<String, String>? headers}) art, {
-    required List<Color> scrim,
-    required List<Color> empty,
-  }) {
-    final url = art.cover;
-    if (url == null || url.isEmpty) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: empty,
-          ),
-        ),
-      );
-    }
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        _art(url, art.headers),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              colors: scrim,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Decodes shortcut artwork for its painted desktop width, avoiding the
-  /// phone's fixed 420-pixel thumbnail on wide or high-DPI windows.
-  Widget _art(String url, Map<String, String>? headers) => LayoutBuilder(
-    builder: (context, constraints) {
-      final width = Platform.isWindows
-          ? artworkDecodeWidth(
-              constraints.hasBoundedWidth ? constraints.maxWidth : 420,
-              MediaQuery.devicePixelRatioOf(context),
-              maximum: 2048,
-            )
-          : 420;
-      final imageUrl = Platform.isWindows ? desktopArtworkUrl(url) : url;
-      if (headers?['x-ani-src'] != null || headers?['x-mihon-src'] != null) {
-        return Image(
-          image: ResizeImage(
-            headers?['x-ani-src'] != null
-                ? AniyomiImage(int.parse(headers!['x-ani-src']!), imageUrl)
-                : MihonImage(int.parse(headers!['x-mihon-src']!), imageUrl),
-            width: width,
-          ),
-          fit: BoxFit.cover,
-          alignment: const Alignment(0, -0.2),
-          errorBuilder: (_, _, _) => ColoredBox(color: AppColors.surface2),
-        );
-      }
-      return CachedNetworkImage(
-        imageUrl: imageUrl,
-        httpHeaders: headers,
-        memCacheWidth: width,
-        fit: BoxFit.cover,
-        alignment: const Alignment(0, -0.2),
-        placeholder: (_, _) => ColoredBox(color: AppColors.surface2),
-        errorWidget: (_, _, _) => ColoredBox(color: AppColors.surface2),
-      );
-    },
-  );
-
-  /// Kicks off the slash transition into [m]. The actual mode swap happens
-  /// mid-animation via the controller listener wired in [initState].
-  void _enterMode(ContentMode m) {
-    if (_slashing) return;
-    setState(() {
-      _slashing = true;
-      _slashSwapped = false;
-      _slashTarget = m;
-    });
-    _slashCtrl.forward(from: 0);
-  }
-
-  /// Full-screen logo-strike overlay: the mark springs in at centre behind a
-  /// scrim (peaking at the midpoint to hide the content swap), a red glow pulses
-  /// and a steel glint sweeps the blade at the strike. Absorbs taps for its
-  /// ~600ms so the switch can't be double-fired.
-  Widget _slashOverlay() {
-    const logoSize = 152.0;
-    return Positioned.fill(
-      child: AbsorbPointer(
-        child: AnimatedBuilder(
-          animation: _slashCtrl,
-          builder: (context, _) {
-            final t = _slashCtrl.value;
-            // Triangular pulse: 0 at the ends, 1 at the midpoint.
-            final scrim = (1 - (t * 2 - 1).abs()).clamp(0.0, 1.0);
-            // Spring in (easeOutBack overshoots ~1), then a slight scale-up on
-            // the way out as it fades.
-            final inP = (t / 0.45).clamp(0.0, 1.0);
-            final outP = ((t - 0.75) / 0.25).clamp(0.0, 1.0);
-            final scale =
-                0.62 + 0.38 * Curves.easeOutBack.transform(inP) + outP * 0.12;
-            final logoOpacity =
-                (t < 0.12
-                        ? t / 0.12
-                        : t > 0.8
-                        ? (1 - t) / 0.2
-                        : 1.0)
-                    .clamp(0.0, 1.0);
-            // Steel glint: a white streak that sweeps across the mark around the
-            // strike (t≈0.38–0.62, peaking with the swap).
-            final glintOn = t > 0.38 && t < 0.62;
-            final glintP = ((t - 0.38) / 0.24).clamp(0.0, 1.0);
-            final glintPulse = (1 - (glintP * 2 - 1).abs()).clamp(0.0, 1.0);
-
-            return Stack(
-              children: [
-                Positioned.fill(
-                  child: ColoredBox(
-                    color: AppColors.bg.withValues(alpha: scrim * 0.92),
-                  ),
-                ),
-                Center(
-                  child: Opacity(
-                    opacity: logoOpacity,
-                    child: Transform.scale(
-                      scale: scale,
-                      child: SizedBox(
-                        width: logoSize,
-                        height: logoSize,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            // Red energy glow behind the mark.
-                            SizedBox(
-                              width: logoSize * 0.8,
-                              height: logoSize * 0.8,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: AppColors.accent.withValues(
-                                        alpha: 0.5 * scrim,
-                                      ),
-                                      blurRadius: 48,
-                                      spreadRadius: 4,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            Image.asset(
-                              'assets/icon/logo_mark.png',
-                              width: logoSize,
-                              height: logoSize,
-                            ),
-                            if (glintOn)
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(26),
-                                child: SizedBox(
-                                  width: logoSize,
-                                  height: logoSize,
-                                  child: Transform.translate(
-                                    offset: Offset(
-                                      (glintP * 2 - 1) * logoSize * 0.9,
-                                      0,
-                                    ),
-                                    child: Transform.rotate(
-                                      angle: -0.5,
-                                      child: Container(
-                                        width: 34,
-                                        height: logoSize * 2,
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            colors: [
-                                              Colors.white.withValues(alpha: 0),
-                                              Colors.white.withValues(
-                                                alpha: 0.85 * glintPulse,
-                                              ),
-                                              Colors.white.withValues(alpha: 0),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
         ),
       ),
     );
@@ -2439,6 +2175,7 @@ class _HomeViewState extends State<_HomeView>
         cover: e.cover,
         coverHeaders: e.coverHeaders,
         thumbnail: e.thumbnail,
+        backdrop: e.backdrop,
         showUrl: e.showUrl,
         category: e.category,
         episodeId: e.episodeId,
@@ -2475,6 +2212,7 @@ class _HomeViewState extends State<_HomeView>
         cover: e.cover,
         coverHeaders: e.coverHeaders,
         thumbnail: e.thumbnail,
+        backdrop: e.backdrop,
         showUrl: e.showUrl,
         category: e.category,
         episodeId: e.episodeId,
@@ -2758,12 +2496,13 @@ class _HomeViewState extends State<_HomeView>
             // same list feeds the shell's catalogue switch (home-6).
             final catalogues = _desktopCatalogueChoices(mode);
             _publishDesktopCatalogues(catalogues);
-            // Rebuilds when downloads change or the offline state flips, so the
-            // saved-shows shelf appears and disappears by itself.
+            // Rebuilds when the saved-shows shelf changes or the offline state
+            // flips, so the shelf appears and disappears by itself. Download
+            // progress alone never rebuilds Home.
+            final feed = _downloadsFeed;
             return ListenableBuilder(
               listenable: Listenable.merge([
-                sl<DownloadManager>(),
-                sl<ChapterDownloadStore>().listenable(),
+                feed,
                 BootConnectivity.instance.offline,
               ]),
               builder: (context, _) => DesktopHomePage(
@@ -2774,11 +2513,11 @@ class _HomeViewState extends State<_HomeView>
               onDownloads: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const DownloadsScreen()),
               ),
-              downloads: desktopHomeDownloads(
-                collections: desktopDownloadCollections(
-                  videos: sl<DownloadManager>().all,
-                  chapters: sl<ChapterDownloadStore>().all(),
-                ),
+              downloads: feed.cards(
+                // The shelf is only drawn then (see DesktopHomePage).
+                needed:
+                    BootConnectivity.instance.offline.value ||
+                    (featured.isEmpty && !loading),
                 reading: mode.isReading,
                 open: (collection) => Navigator.of(
                   context,
@@ -2799,6 +2538,9 @@ class _HomeViewState extends State<_HomeView>
                   : null,
               reconnectLabel: context.l10n.reconnectToSync,
               featured: featured,
+              // Windows: a banner title without a wide picture of its own
+              // borrows the same show's from catalogue data already held.
+              wideArt: (item) => _heldCatalogueTitles().wideArtFor(item),
               sections: sections,
               // Settings > Home rows: order, visibility and reset.
               rows: _desktopHomeRows(state.rows, sections, mode),
@@ -2922,7 +2664,16 @@ class _HomeViewState extends State<_HomeView>
                           subtitle: e.episodeNumber == null
                               ? 'Resume playback'
                               : 'Episode ${e.episodeNumber!.toInt()}',
-                          image: e.thumbnail ?? e.cover,
+                          // The wide card picks the episode still first,
+                          // then the show's backdrop, then this poster.
+                          image: e.cover,
+                          still: e.thumbnail,
+                          backdrop: _heldBackdropFor(e),
+                          sourceId: e.sourceId,
+                          showId: e.showId,
+                          malId: e.malId,
+                          // Windows: lets the card find the TMDB backdrop.
+                          showUrl: e.showUrl,
                           headers: e.coverHeaders,
                           progress: e.progress,
                           remaining: e.duration > e.position
@@ -3079,252 +2830,258 @@ class _HomeViewState extends State<_HomeView>
       listener: (context, _) {
         if (!mounted) return;
         _metaCache.clear();
+        _bannerMeta.clear();
         _heroPrewarmed = false;
         // reset:true clears the old source's rows so the switch is visible
         // immediately (skeletons), even if the new source's home is slow.
         context.read<HomeCubit>().load(reset: true);
       },
+      // Windows: the desktop Home layout; every other platform keeps this
+      // Scaffold unchanged.
       child: _isDesktop
           ? _buildNewDesktopHome()
           : Scaffold(
-              backgroundColor: AppColors.bg,
-              // Extend content behind the status bar; the floating header handles
-              // its own SafeArea(bottom: false).
-              body: Stack(
-                children: [
-                  // Adaptive colour: poster-tinted wash behind everything, only
-                  // while the setting is on (Theme & colour → Adaptive colour).
-                  if (ThemeController.adaptiveColour)
-                    PosterTintLayer(notifier: _heroTint),
-                  RefreshIndicator(
-                    color: AppColors.accent,
-                    onRefresh: () {
-                      // Pull-to-refresh is the user saying "try again", so it also
-                      // re-tests a session the startup check only assumed was dead
-                      // (the "Reconnect to sync" banner). force: it must not sit out
-                      // the cool-off when someone deliberately pulled.
-                      if (sl.isRegistered<AuthCubit>()) {
-                        unawaited(
-                          sl<AuthCubit>().revalidateIfFlagged(force: true),
-                        );
-                      }
-                      if (_sourceCatalogueSelected) {
-                        return _sourceCatalogueController.refresh();
-                      }
-                      return context.read<HomeCubit>().load();
-                    },
-                    child: BlocBuilder<HomeCubit, HomeState>(
-                      builder: (context, state) {
-                        final sections =
-                            state.sections ?? const <HomeSection>[];
-                        // Which sections render as rows (the phone drops a
-                        // non-repeating first section so the hero isn't duplicated
-                        // right below itself) is decided by the cubit's merge now —
-                        // providerRowSections in home_rows_composer.dart, moved
-                        // verbatim from here. This build only branches on whether a
-                        // load finished at all.
-                        final showSkeletons = state.loading && sections.isEmpty;
-                        // The load finished but the source returned no rows — almost
-                        // always a dead/blocked site (or a search-only source). Show a
-                        // clear message instead of a blank screen.
-                        final loadedEmpty =
-                            !state.loading &&
-                            state.sections != null &&
-                            state.sections!.isEmpty;
-                        // Manga/novel with nothing installed: the mode-switch fallback
-                        // sets a matching source when one exists, so a reading mode
-                        // still on a non-matching (usually stale anime) active id means
-                        // nothing's installed for it — show the install guide and drop
-                        // the leaking anime rows/hero. Cheap DI-free prefix check, so
-                        // it's safe to run every build (unlike categorizedSources()).
-                        // Anime's own zero-source case (skipped setup) has no source to
-                        // load and flows through `loadedEmpty` → HomeLoadedEmptyView.
-                        // Z Mode manga/novel rows come from AniList, not an installed
-                        // `mihon:`/`lnr:` source, so the active-source prefix check
-                        // would wrongly call a fetch that just succeeded "no sources".
-                        final activeId = context
-                            .read<ActiveSourceCubit>()
-                            .state;
-                        final noSourceForMode =
-                            _sourceCatalogueSelected || ZModePrefs.enabled
-                            ? false
-                            : switch (sl<ContentModeCubit>().state) {
-                                ContentMode.manga =>
-                                  !sourceIdMatchesContentMode(
-                                    activeId,
-                                    ContentMode.manga,
-                                  ),
-                                ContentMode.novel =>
-                                  !sourceIdMatchesContentMode(
-                                    activeId,
-                                    ContentMode.novel,
-                                  ),
-                                ContentMode.anime => false,
-                              };
-                        return Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: _isDesktop ? 20 : 0,
+        backgroundColor: AppColors.bg,
+        // Extend content behind the status bar; the floating header handles
+        // its own SafeArea(bottom: false).
+        body: Stack(
+          children: [
+            // Adaptive colour: poster-tinted wash behind everything, only
+            // while the setting is on (Theme & colour → Adaptive colour).
+            if (ThemeController.adaptiveColour)
+              PosterTintLayer(notifier: _heroTint),
+            RefreshIndicator(
+              color: AppColors.accent,
+              onRefresh: () {
+                // Pull-to-refresh is the user saying "try again", so it also
+                // re-tests a session the startup check only assumed was dead
+                // (the "Reconnect to sync" banner). force: it must not sit out
+                // the cool-off when someone deliberately pulled.
+                if (sl.isRegistered<AuthCubit>()) {
+                  unawaited(sl<AuthCubit>().revalidateIfFlagged(force: true));
+                }
+                if (_sourceCatalogueSelected) {
+                  return _sourceCatalogueController.refresh();
+                }
+                return context.read<HomeCubit>().load();
+              },
+              child: BlocBuilder<HomeCubit, HomeState>(
+                builder: (context, state) {
+                  final sections = state.sections ?? const <HomeSection>[];
+                  // Which sections render as rows (the phone drops a
+                  // non-repeating first section so the hero isn't duplicated
+                  // right below itself) is decided by the cubit's merge now —
+                  // providerRowSections in home_rows_composer.dart, moved
+                  // verbatim from here. This build only branches on whether a
+                  // load finished at all.
+                  final showSkeletons = state.loading && sections.isEmpty;
+                  // The load finished but the source returned no rows — almost
+                  // always a dead/blocked site (or a search-only source). Show a
+                  // clear message instead of a blank screen.
+                  final loadedEmpty =
+                      !state.loading &&
+                      state.sections != null &&
+                      state.sections!.isEmpty;
+                  // Manga/novel with nothing installed: the mode-switch fallback
+                  // sets a matching source when one exists, so a reading mode
+                  // still on a non-matching (usually stale anime) active id means
+                  // nothing's installed for it — show the install guide and drop
+                  // the leaking anime rows/hero. Cheap DI-free prefix check, so
+                  // it's safe to run every build (unlike categorizedSources()).
+                  // Anime's own zero-source case (skipped setup) has no source to
+                  // load and flows through `loadedEmpty` → HomeLoadedEmptyView.
+                  // Z Mode manga/novel rows come from AniList, not an installed
+                  // `mihon:`/`lnr:` source, so the active-source prefix check
+                  // would wrongly call a fetch that just succeeded "no sources".
+                  final activeId = context.read<ActiveSourceCubit>().state;
+                  final noSourceForMode =
+                      _sourceCatalogueSelected || ZModePrefs.enabled
+                      ? false
+                      : switch (sl<ContentModeCubit>().state) {
+                          ContentMode.manga => !sourceIdMatchesContentMode(
+                            activeId,
+                            ContentMode.manga,
                           ),
-                          child: CustomScrollView(
-                            slivers: [
-                              SliverToBoxAdapter(
-                                child: Builder(
-                                  builder: (context) {
-                                    final heroItems = _sourceCatalogueSelected
-                                        ? _sourceCatalogueHeroItems
-                                        : state.heroItems;
-                                    final hasHero = heroItems.isNotEmpty;
-                                    if (hasHero) _prewarmHeroMeta(heroItems);
-                                    // No hero (loading / empty / no source):
-                                    // clear any wash left over from the last
-                                    // poster.
-                                    if (!hasHero || noSourceForMode) {
-                                      _clearHeroTintSoon();
-                                    }
+                          ContentMode.novel => !sourceIdMatchesContentMode(
+                            activeId,
+                            ContentMode.novel,
+                          ),
+                          ContentMode.anime => false,
+                        };
+                  return CustomScrollView(
+                    slivers: [
+                      // ── Hero + floating header (first sliver) ─────────────────
+                      SliverToBoxAdapter(
+                        child: Builder(
+                          builder: (context) {
+                            final heroItems = _sourceCatalogueSelected
+                                ? _sourceCatalogueHeroItems
+                                : state.heroItems;
+                            final hasHero = heroItems.isNotEmpty;
+                            if (hasHero) _prewarmHeroMeta(heroItems);
+                            // No hero (loading / empty / no source): clear any
+                            // wash left over from the last poster.
+                            if (!hasHero || noSourceForMode) {
+                              _clearHeroTintSoon();
+                            }
 
-                                    return HomeBannerHeader(
-                                      headerAboveBanner: _isDesktop,
-                                      bannerStyle: BannerStyle.current,
-                                      hasHero: hasHero && !noSourceForMode,
-                                      bannerBuilder: (bannerId) =>
-                                          _featuredBanner(bannerId, heroItems),
-                                      headerBuilder: (edgeBanner) =>
-                                          _buildHeader(edgeBanner: edgeBanner),
-                                    );
-                                  },
-                                ),
-                              ),
-
-                              // Mode shortcuts and Genres.
-                              SliverToBoxAdapter(child: _modeCards()),
-
-                              // ── Reconnect banner (session lapsed → sync is off) ───────
-                              if (needsReconnect)
-                                SliverToBoxAdapter(child: _reconnectBanner()),
-
-                              // ── The arrangement ─────────────────────────────────────
-                              // state.rows is the merged view of this load: the local
-                              // Continue row, the tracker rows the user enabled, and the
-                              // provider sections, in the saved order (Settings →
-                              // Interface → Appearance → Home rows). ContinueSection renders wherever
-                              // the layout puts it — the same widgets as before, just
-                              // arranged. Before the first merge lands (rows null), the
-                              // ContinueSection keeps its old spot above the skeletons
-                              // so the loading screen is exactly today's.
-                              if (state.rows case final rows?)
-                                if (_sourceCatalogueSelected)
-                                  ..._sourceCatalogueHomeSlivers(rows)
-                                else
-                                  ...rows.map(_homeRowSliver)
-                              else ...[
-                                ContinueSection(
-                                  onResume: _resume,
-                                  onLongPress: _showContinueInfo,
-                                  onSeeAll: _openHistory,
-                                  onResumeReading: _resumeReading,
-                                  onLongPressReading: _showContinueReadingInfo,
-                                ),
-                                if (_sourceCatalogueSelected)
-                                  _sourceCatalogueHomeSliver(),
-                              ],
-
-                              // ── Skeletons while the first load runs / empty states ───
-                              // The provider rows themselves are part of state.rows
-                              // above; this branch only owns the loading placeholders
-                              // and the "nothing came back" views.
-                              if (!_sourceCatalogueSelected &&
+                            return HomeBannerHeader(
+                              bannerStyle: BannerStyle.current,
+                              hasHero: hasHero && !noSourceForMode,
+                              loading:
                                   showSkeletons &&
-                                  !noSourceForMode)
-                                ...List.generate(
-                                  3,
-                                  (_) => const SliverToBoxAdapter(
-                                    child: RowSkeleton(),
+                                  !noSourceForMode &&
+                                  !_sourceCatalogueSelected,
+                              bannerBuilder: (bannerId) {
+                                final activeDockTab = widget.activeDockTab;
+                                if (activeDockTab == null) {
+                                  return _featuredBanner(
+                                    bannerId,
+                                    heroItems,
+                                    widget.isTabActive,
+                                  );
+                                }
+                                return ValueListenableBuilder<DockTab>(
+                                  valueListenable: activeDockTab,
+                                  builder: (_, tab, _) => _featuredBanner(
+                                    bannerId,
+                                    heroItems,
+                                    tab == DockTab.home,
                                   ),
-                                )
-                              else if (!_sourceCatalogueSelected &&
-                                  (noSourceForMode || loadedEmpty))
-                                SliverFillRemaining(
-                                  hasScrollBody: false,
-                                  child: HomeLoadedEmptyView(
-                                    offline: state.offline,
-                                    mode: sl<ContentModeCubit>().state,
-                                    // Name whatever ACTUALLY answered: in Z Mode the
-                                    // rows come from AniList/MAL/TMDB/Simkl, not the
-                                    // active source, so blaming the source was simply
-                                    // pointing at the wrong thing. The router hands
-                                    // back the right name in either mode.
-                                    sourceName: _repo.displayName(
-                                      _repo.sourceId,
-                                    ),
-                                    // A metadata catalogue, not an installed source —
-                                    // the "switch source at the top" advice does not
-                                    // apply to it.
-                                    isMetadataProvider:
-                                        _repo.sourceId == ZmodeIds.sourceId,
-                                    rateLimitedSeconds:
-                                        state.rateLimitedSeconds,
-                                    onRetry: () => context
-                                        .read<HomeCubit>()
-                                        .load(reset: true),
-                                    // No-source guide points at the Providers hub (all
-                                    // ecosystems); the source-returned-nothing case
-                                    // (_SourceUnavailable) keeps its retry.
-                                    onInstallSources: () =>
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute<void>(
-                                            // src-3: desktop settings look on
-                                            // Windows (pass-through elsewhere).
-                                            builder: (_) =>
-                                                const DesktopProviderScope(
-                                                  child: ProvidersHubScreen(),
-                                                ),
-                                          ),
-                                        ),
-                                    // Cloudflare-blocked source: solve, then reload after
-                                    // the user closes the WebView.
-                                    cloudflareUrl: state.cloudflareUrl,
-                                    onSolveCloudflare:
-                                        state.cloudflareUrl == null
-                                        ? null
-                                        : () async {
-                                            if (_repo.sourceId.startsWith(
-                                              'mg:',
-                                            )) {
-                                              await MangayomiCloudflare.solve(
-                                                state.cloudflareUrl!,
-                                              );
-                                            } else {
-                                              await MihonExtensionService.solveCloudflare(
-                                                state.cloudflareUrl!,
-                                              );
-                                            }
-                                            if (context.mounted) {
-                                              context.read<HomeCubit>().load(
-                                                reset: true,
-                                              );
-                                            }
-                                          },
-                                  ),
-                                ),
+                                );
+                              },
+                              headerBuilder: (edgeBanner) =>
+                                  _buildHeader(edgeBanner: edgeBanner),
+                            );
+                          },
+                        ),
+                      ),
 
-                              // ── Bottom padding ────────────────────────────────────────
-                              // Clear the floating dock, which overlays content (the
-                              // shell's extendBody reserves it no space of its own).
-                              SliverToBoxAdapter(
-                                child: SizedBox(
-                                  height: MediaQuery.paddingOf(context).bottom,
-                                ),
+                      // ── Reconnect banner (session lapsed → sync is off) ───────
+                      if (needsReconnect)
+                        SliverToBoxAdapter(child: _reconnectBanner()),
+
+                      // ── The arrangement ─────────────────────────────────────
+                      // state.rows is the merged view of this load: the local
+                      // Continue row, the tracker rows the user enabled, and the
+                      // provider sections, in the saved order (Settings →
+                      // Interface → Appearance → Home rows). ContinueSection renders wherever
+                      // the layout puts it — the same widgets as before, just
+                      // arranged. Before the first merge lands (rows null), the
+                      // ContinueSection keeps its old spot above the skeletons
+                      // so the loading screen is exactly today's.
+                      if (state.rows case final rows?)
+                        if (_sourceCatalogueSelected)
+                          ..._sourceCatalogueHomeSlivers(rows)
+                        else
+                          ...homeRowsSlivers(
+                            rows,
+                            rowBuilder: _homeRowContent,
+                            continueBuilder: () =>
+                                _homeRowSliver(const LocalContinueHomeRow()),
+                          )
+                      else ...[
+                        ContinueSection(
+                          onResume: _resume,
+                          onLongPress: _showContinueInfo,
+                          onSeeAll: _openHistory,
+                          onResumeReading: _resumeReading,
+                          onLongPressReading: _showContinueReadingInfo,
+                          exitingIds: {
+                            ..._exitingWatch.keys,
+                            ..._exitingReading.keys,
+                          },
+                          ghostWatch: _exitingWatch.values.toList(),
+                          ghostReading: _exitingReading.values.toList(),
+                          hiddenIds: _goneContinue,
+                          pendingIds: _pendingContinue.keys.toSet(),
+                          onExited: _commitContinueExit,
+                        ),
+                        if (_sourceCatalogueSelected)
+                          _sourceCatalogueHomeSliver(),
+                      ],
+
+                      // ── Skeletons while the first load runs / empty states ───
+                      // The provider rows themselves are part of state.rows
+                      // above; this branch only owns the loading placeholders
+                      // and the "nothing came back" views.
+                      if (!_sourceCatalogueSelected &&
+                          showSkeletons &&
+                          !noSourceForMode)
+                        ...List.generate(
+                          3,
+                          (_) => const SliverToBoxAdapter(child: RowSkeleton()),
+                        )
+                      else if (!_sourceCatalogueSelected &&
+                          (noSourceForMode || loadedEmpty))
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: HomeLoadedEmptyView(
+                            offline: state.offline,
+                            mode: sl<ContentModeCubit>().state,
+                            // Name whatever ACTUALLY answered: in Z Mode the
+                            // rows come from AniList/MAL/TMDB/Simkl, not the
+                            // active source, so blaming the source was simply
+                            // pointing at the wrong thing. The router hands
+                            // back the right name in either mode.
+                            sourceName: _repo.displayName(_repo.sourceId),
+                            // A metadata catalogue, not an installed source —
+                            // the "switch source at the top" advice does not
+                            // apply to it.
+                            isMetadataProvider:
+                                _repo.sourceId == ZmodeIds.sourceId,
+                            rateLimitedSeconds: state.rateLimitedSeconds,
+                            onRetry: () =>
+                                context.read<HomeCubit>().load(reset: true),
+                            // No-source guide points at the Providers hub (all
+                            // ecosystems; on Windows the desktop Sources
+                            // manager); the source-returned-nothing case
+                            // (_SourceUnavailable) keeps its retry.
+                            onInstallSources: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => providersEntryScreen(),
                               ),
-                            ],
+                            ),
+                            // Cloudflare-blocked source: solve, then reload after
+                            // the user closes the WebView.
+                            cloudflareUrl: state.cloudflareUrl,
+                            onSolveCloudflare: state.cloudflareUrl == null
+                                ? null
+                                : () async {
+                                    if (_repo.sourceId.startsWith('mg:')) {
+                                      await MangayomiCloudflare.solve(
+                                        state.cloudflareUrl!,
+                                      );
+                                    } else {
+                                      await MihonExtensionService.solveCloudflare(
+                                        state.cloudflareUrl!,
+                                      );
+                                    }
+                                    if (context.mounted) {
+                                      context.read<HomeCubit>().load(
+                                        reset: true,
+                                      );
+                                    }
+                                  },
                           ),
-                        );
-                      },
-                    ),
-                  ),
-                  if (_slashing) _slashOverlay(),
-                ],
+                        ),
+
+                      // ── Bottom padding ────────────────────────────────────────
+                      // Clear the floating dock, which overlays content (the
+                      // shell's extendBody reserves it no space of its own).
+                      SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: MediaQuery.paddingOf(context).bottom,
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
+          ],
+        ),
+      ),
     );
   }
 }

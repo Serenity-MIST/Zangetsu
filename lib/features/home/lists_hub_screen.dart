@@ -243,10 +243,13 @@ class ListsHubNavigation {
       openTitle(context, title);
 
   /// "Connect": the tracker's connect screen, in the desktop settings look.
+  /// It fills the window without the Settings sidebar, so its column is
+  /// centred.
   Future<void> openConnect(BuildContext context, Tracker tracker) =>
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => DesktopSettingsScope(
+            standalone: true,
             child: TrackerSettingsScreen(tracker: tracker),
           ),
         ),

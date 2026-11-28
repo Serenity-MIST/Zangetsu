@@ -135,6 +135,11 @@ class BootConnectivity {
     if (!_reconnectTasks.contains(task)) _reconnectTasks.add(task);
   }
 
+  /// Stops running [task] on reconnect (its owner was disposed).
+  void removeReconnectTask(Future<void> Function() task) {
+    _reconnectTasks.remove(task);
+  }
+
   /// Begins watching. [offline] is what boot already found; later changes come
   /// from the checks.
   void start(

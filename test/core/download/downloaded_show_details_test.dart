@@ -266,6 +266,43 @@ void main() {
     expect(File.fromUri(Uri.parse(detail.cover!)).existsSync(), isTrue);
   });
 
+  test('offline, a banner with no saved copy shows the saved poster', () async {
+    final folder = Directory('${dir.path}/show-nobanner')..createSync();
+    File('${folder.path}/e1.mp4').writeAsBytesSync(const [0]);
+    await FolderManifestStore(hideOnWindows: false).write(
+      folder,
+      FolderManifest(folderId: 'f2', title: 'The Strongest Sage'),
+    );
+    final record = _rec(filePath: '${folder.path}/e1.mp4');
+    // The banner could not be fetched when the details were saved.
+    DownloadedShowDetails.artwork = DownloadedShowArtwork(
+      sync: DownloadFolderSync(
+        fetchArtwork: (url, _) async => url.toString().contains('banner') ? null : _png(),
+      ),
+    );
+    await DownloadedShowDetails.save(
+      _online(),
+      sourceId: 'zm',
+      showId: 'show-1',
+      records: [record],
+    );
+    final offline = await loadDownloadedShowDetail(
+      _item,
+      records: [record],
+      offline: () => true,
+    );
+    expect(offline.cover, startsWith('file:'));
+    expect(offline.banner, offline.cover);
+    // Online the web banner still loads, so it is kept.
+    final online = await loadDownloadedShowDetail(
+      _item,
+      records: [record],
+      offline: () => false,
+    );
+    expect(online.cover, startsWith('file:'));
+    expect(online.banner, 'https://img/banner.jpg');
+  });
+
   test('without a cache the records fill the basics', () async {
     final detail = await loadDownloadedShowDetail(_item, records: [_rec()]);
     expect(detail.title, 'The Strongest Sage');

@@ -1,10 +1,12 @@
 // Windows Sources manager (two-pane): list, Streaming / Manga / Novel chips
 // (default follows the content pill, a picked chip sticks), no repositories
 // section, selection, details, Update visibility, Remove confirmation,
-// keyboard, empty state with 'Manage in Settings'.
+// keyboard, empty state with Add repository / All ecosystems, and the pushed
+// entry screen's Back inside a nested (settings workspace) navigator.
 //
 // Uses fake Zangetsu registries (the pattern of providers_hub_windows_test)
 // and the real, empty CloudStream / Aniyomi / Mihon managers.
+import 'dart:async';
 
 import 'dart:io';
 
@@ -27,8 +29,11 @@ import 'package:watch_app/core/provider/provider_registry.dart';
 import 'package:watch_app/core/provider/provider_repo_registry.dart';
 import 'package:watch_app/core/state/active_source_cubit.dart';
 import 'package:watch_app/features/sources/aniyomi_repo_tab.dart';
+import 'package:watch_app/features/sources/desktop_add_repo_dialog.dart'
+    show DesktopAddRepoDialog;
 import 'package:watch_app/features/sources/desktop_sources_manager.dart';
 import 'package:watch_app/features/sources/mihon_repo_tab.dart';
+import 'package:watch_app/features/sources/providers_hub_screen.dart';
 
 const _repoUrl = 'https://example.com/z/repo.json';
 
@@ -363,11 +368,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('desktop-source-row-mdx')), findsNothing);
     expect(find.byKey(const ValueKey('desktop-source-row-ak')), findsNothing);
-    // No novel sources: the list points to Settings, never Add repository.
+    // No novel sources: the list points to All ecosystems, never Add
+    // repository, and never says Settings.
     expect(
-      find.byKey(const ValueKey('desktop-sources-manage-settings')),
+      find.byKey(const ValueKey('desktop-sources-all-ecosystems')),
       findsOneWidget,
     );
+    expect(find.text('All ecosystems…'), findsOneWidget);
+    expect(find.text('Manage in Settings'), findsNothing);
     expect(
       find.byKey(const ValueKey('desktop-sources-add-repo')),
       findsNothing,
@@ -389,7 +397,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('desktop-source-row-ak')), findsNothing);
     // A search miss says 'No matches found' and does not offer the
-    // 'Manage in Settings' button (that is only for an empty kind).
+    // 'All ecosystems' button (that is only for an empty kind).
     await tester.enterText(
       find.byKey(const ValueKey('desktop-sources-search')),
       'zzz-nothing',
@@ -397,7 +405,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No matches found'), findsWidgets);
     expect(
-      find.byKey(const ValueKey('desktop-sources-manage-settings')),
+      find.byKey(const ValueKey('desktop-sources-all-ecosystems')),
       findsNothing,
     );
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -519,24 +527,74 @@ void main() {
     expect(find.text('Unpin'), findsOneWidget);
   }, variant: windows);
 
-  testWidgets('empty state offers Manage in Settings, not Add repository', (
+  testWidgets('empty state offers Add repository and All ecosystems', (
     tester,
   ) async {
     register(entries: [], repos: []);
     final observer = _PushObserver();
     await pump(tester, observers: [observer]);
     expect(find.byKey(const ValueKey('desktop-sources-empty')), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('desktop-sources-empty-add')),
-      findsNothing,
-    );
+    // Nothing on the empty state points to Settings any more.
+    expect(find.text('Manage in Settings'), findsNothing);
     final pushesBefore = observer.pushes;
+    // Add repository opens the graphite add-repository dialog directly.
+    await tester.tap(find.byKey(const ValueKey('desktop-sources-empty-add')));
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopAddRepoDialog), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopAddRepoDialog), findsNothing);
+    // All ecosystems pushes the hub on top of the manager.
+    final afterDialog = observer.pushes;
+    expect(afterDialog, greaterThanOrEqualTo(pushesBefore));
     await tester.tap(
-      find.byKey(const ValueKey('desktop-sources-manage-settings')),
+      find.byKey(const ValueKey('desktop-sources-all-ecosystems')),
     );
     await tester.pump();
-    // Settings > Sources was pushed on top of the manager.
-    expect(observer.pushes, pushesBefore + 1);
+    expect(observer.pushes, afterDialog + 1);
+  }, variant: windows);
+
+  testWidgets('entry screen pushed into a nested navigator (the settings '
+      'workspace) has a Back that pops only that navigator', (tester) async {
+    register(entries: [_entry('ak', 'Anikoto', '1.0.0')]);
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final nested = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              const SizedBox(width: 200, child: Text('settings-sidebar')),
+              Expanded(
+                child: Navigator(
+                  key: nested,
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    builder: (_) => const Text('settings-home'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    // Settings > Providers on Windows: the same screen Home and first run
+    // push, landing on the workspace's own navigator.
+    unawaited(
+      nested.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => providersEntryScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopSourcesManager), findsOneWidget);
+    expect(find.byType(ProvidersHubScreen), findsNothing);
+    expect(find.byType(BackButton), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopSourcesManager), findsNothing);
+    expect(find.text('settings-home'), findsOneWidget);
+    expect(find.text('settings-sidebar'), findsOneWidget);
   }, variant: windows);
 
   testWidgets('engine missing shows the notice with Open folder', (

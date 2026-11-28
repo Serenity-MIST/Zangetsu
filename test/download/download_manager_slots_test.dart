@@ -1,4 +1,5 @@
 import 'package:watch_app/core/download/folder_manifest.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:watch_app/core/download/desktop_download_retry.dart';
 import 'package:watch_app/core/download/desktop_download_recovery.dart';
@@ -359,7 +360,16 @@ void main() {
     PathProviderPlatform.instance = originalPaths;
     await Hive.close();
     hiveBoxDir = null;
-    await root.delete(recursive: true);
+    // On Windows a worker that outlived the test may still hold a file open
+    // for a moment after dispose, so the folder delete is retried briefly.
+    for (var i = 0; i < 20; i++) {
+      try {
+        await root.delete(recursive: true);
+        break;
+      } on FileSystemException {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
   });
 
   /// Enqueues a distinct episode through the same public API used by the UI.
@@ -2182,8 +2192,9 @@ void main() {
         if (manager.all.any(
               (r) => r.storageKey != oldKey && r.subtitles.isNotEmpty,
             ) &&
-            !saved.isCompleted)
+            !saved.isCompleted) {
           saved.complete();
+        }
       });
       await start('new');
       await saved.future.timeout(const Duration(seconds: 5));
@@ -3024,6 +3035,10 @@ void main() {
   test(
     'direct dub selection rejects a known sub-only source before enqueue',
     () async {
+      // The cut filter follows the Windows target platform (phone and TV keep
+      // upstream's lenient single-cut rule), so pin it for this Windows path.
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       await manager.enqueueSource(
         sourceId: 'source',
         showId: 'show',
@@ -3125,8 +3140,9 @@ void main() {
     final failed = Completer<void>();
     manager.addListener(() {
       if (manager.all.single.status == DownloadStatus.failed &&
-          !failed.isCompleted)
+          !failed.isCompleted) {
         failed.complete();
+      }
     });
     native.events.add(TaskStatusUpdate(native.tasks.single, TaskStatus.failed));
     await failed.future.timeout(const Duration(seconds: 5));

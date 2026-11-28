@@ -11,6 +11,10 @@ import '../../l10n/l10n.dart';
 /// Windows "Download settings": a centered, bounded graphite dialog in the
 /// style of the desktop settings dialogs. The caller owns the values and
 /// persistence; this widget only reports slider moves and releases.
+///
+/// Every row is a standard Windows settings row (the shared slider and
+/// [GraphiteSettingsControl]), so the two sliders and the two switches share
+/// one left edge, one icon column and one right edge.
 class DesktopDownloadSettingsDialog extends StatelessWidget {
   const DesktopDownloadSettingsDialog({
     super.key,
@@ -29,6 +33,13 @@ class DesktopDownloadSettingsDialog extends StatelessWidget {
   final ValueChanged<int> onConnectionsChanged;
   final ValueChanged<int> onConnectionsCommit;
 
+  /// Widest the dialog gets. Wide enough that "8 connections · Default: 4
+  /// connections" fits on the value line beside the slider.
+  static const double maxWidth = 560;
+
+  /// Slider width inside the dialog (a settings page uses 240).
+  static const double sliderWidth = 150;
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -44,67 +55,74 @@ class DesktopDownloadSettingsDialog extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: 520,
+          maxWidth: maxWidth,
           maxHeight: MediaQuery.sizeOf(context).height * 0.85,
         ),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 20, 20, 24),
+          // Rows bring their own inner padding (as on a settings page), so
+          // the dialog edge is narrow and the header adds its own.
+          padding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      l10n.downloadSettings,
-                      style: AppText.headline.copyWith(
-                        fontSize: 22,
-                        color: AppColors.textPrimary,
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 12, end: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        l10n.downloadSettings,
+                        style: AppText.headline.copyWith(
+                          fontSize: 22,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: MaterialLocalizations.of(
-                      context,
-                    ).closeButtonTooltip,
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close_rounded),
-                    color: AppColors.textSecondary,
-                  ),
-                ],
+                    IconButton(
+                      tooltip: MaterialLocalizations.of(
+                        context,
+                      ).closeButtonTooltip,
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded),
+                      color: AppColors.textSecondary,
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 12),
               Divider(height: 1, color: GraphiteSettingsColors.dialogEdge),
-              const SizedBox(height: 16),
+              const SizedBox(height: 8),
               _SliderRow(
                 key: const ValueKey('desktop-parallel-downloads'),
                 icon: Icons.download_rounded,
                 title: l10n.parallelDownloads,
+                // The shared, translated sentence first, then the Windows-only
+                // note, so other languages keep their own first sentence
+                // until the note is translated.
                 subtitle:
-                    '${l10n.parallelDownloadsSubtitle} Applies right away: '
-                    'raising it starts queued episodes now.',
+                    '${l10n.parallelDownloadsSubtitle} '
+                    '${l10n.desktopParallelDownloadsNote}',
                 value: parallel,
                 min: DownloadPrefs.parallelMin,
                 max: DownloadPrefs.parallelMax,
-                unit: (_) => 'at once',
+                unit: (_) => l10n.desktopDownloadsAtOnceUnit,
                 // DownloadPrefs.parallelDownloads' stored default.
                 defaultValue: 3,
                 onChanged: onParallelChanged,
                 onCommit: onParallelCommit,
               ),
-              const SizedBox(height: 8),
               _SliderRow(
                 key: const ValueKey('desktop-connections-per-download'),
                 icon: Icons.lan_outlined,
                 title: l10n.connectionsPerDownload,
                 subtitle:
-                    '${l10n.connectionsPerDownloadSubtitle} Applies to '
-                    'downloads that start after the change.',
+                    '${l10n.connectionsPerDownloadSubtitle} '
+                    '${l10n.desktopConnectionsPerDownloadNote}',
                 value: connections,
                 min: DownloadPrefs.connectionsMin,
                 max: DownloadPrefs.connectionsMax,
-                unit: (n) => n == 1 ? 'connection' : 'connections',
+                unit: l10n.desktopConnectionsUnit,
                 // DownloadPrefs.connectionsPerDownload' stored default.
                 defaultValue: 4,
                 onChanged: onConnectionsChanged,
@@ -113,15 +131,17 @@ class DesktopDownloadSettingsDialog extends StatelessWidget {
               // dl-11: Windows notification + taskbar progress switches.
               // Stored straight in DesktopPrefs (no caller plumbing); the
               // download manager reads them when a batch updates.
-              const SizedBox(height: 16),
+              const SizedBox(height: 8),
               Divider(height: 1, color: GraphiteSettingsColors.dialogEdge),
               const SizedBox(height: 8),
               ListenableBuilder(
                 listenable: DesktopPrefs.changes,
                 builder: (context, _) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _ToggleRow(
                       key: const ValueKey('desktop-download-notifications'),
+                      icon: Icons.notifications_none_rounded,
                       title: context.l10n.notifyDownloadsFinishOrFail,
                       subtitle: context.l10n.notifyDownloadsSubtitle,
                       value: DesktopPrefs.downloadNotifications,
@@ -129,6 +149,7 @@ class DesktopDownloadSettingsDialog extends StatelessWidget {
                     ),
                     _ToggleRow(
                       key: const ValueKey('desktop-taskbar-progress'),
+                      icon: Icons.web_asset_rounded,
                       title: context.l10n.taskbarProgressTitle,
                       subtitle: context.l10n.taskbarProgressSubtitle,
                       value: DesktopPrefs.taskbarProgress,
@@ -145,60 +166,35 @@ class DesktopDownloadSettingsDialog extends StatelessWidget {
   }
 }
 
-/// One labelled switch in the dialog's style: title and explanation on the
-/// left, the switch on the right; tapping the row flips it too.
+/// One labelled switch as a standard Windows settings row: icon, title and
+/// explanation on the left, the switch on the right; tapping the row flips
+/// it too.
 class _ToggleRow extends StatelessWidget {
   const _ToggleRow({
     super.key,
+    required this.icon,
     required this.title,
     required this.subtitle,
     required this.value,
     required this.onChanged,
   });
 
+  final IconData icon;
   final String title;
   final String subtitle;
   final bool value;
   final ValueChanged<bool> onChanged;
 
   @override
-  Widget build(BuildContext context) => InkWell(
-    borderRadius: BorderRadius.circular(12),
+  Widget build(BuildContext context) => GraphiteSettingsControl(
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
     onTap: () => onChanged(!value),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: AppText.body.copyWith(
-                    color: AppColors.textPrimary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: AppText.caption.copyWith(
-                    color: AppColors.textSecondary,
-                    height: 1.45,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Switch.adaptive(
-            value: value,
-            activeThumbColor: AppColors.accent,
-            onChanged: onChanged,
-          ),
-        ],
-      ),
+    trailing: Switch.adaptive(
+      value: value,
+      activeThumbColor: AppColors.accent,
+      onChanged: onChanged,
     ),
   );
 }
@@ -248,8 +244,9 @@ class _SliderRow extends StatelessWidget {
     format: (v) => '${v.round()}',
     unit: (v) => unit(v.round()),
     defaultValue: defaultValue.toDouble(),
-    // Narrower than on a settings page: the dialog is at most 520 wide.
-    sliderWidth: 180,
+    // Narrower than on a settings page, so the value line keeps its
+    // "Default" text beside the number.
+    sliderWidth: DesktopDownloadSettingsDialog.sliderWidth,
     onChanged: (v) => onChanged(v.round()),
     onChangeEnd: (v) => onCommit(v.round()),
   );

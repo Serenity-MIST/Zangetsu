@@ -162,7 +162,6 @@ void main() {
 
       // Rows Windows renders, under the page that renders them.
       const presentOnWindows = [
-        'playback:Player opens in',
         'playback:Player controls',
         'playback:Seek Duration',
         'playback:Play downloaded copy if streaming fails',
@@ -198,11 +197,13 @@ void main() {
       Iterable<String> hits(String q) => settingsLeaves
           .where((l) => l.isVisible && l.matches(q, en))
           .map((l) => l.title(en));
+      // Windows has no "Player opens in" row any more (the player always
+      // opens on the watch page), so no platform finds it.
       for (final q in ['player opens in', 'watch page', 'full window']) {
         expect(hits(q), isNot(contains('Player opens in')), reason: q);
         debugDefaultTargetPlatformOverride = TargetPlatform.windows;
         try {
-          expect(hits(q), contains('Player opens in'), reason: q);
+          expect(hits(q), isNot(contains('Player opens in')), reason: q);
         } finally {
           debugDefaultTargetPlatformOverride = null;
         }
@@ -279,8 +280,8 @@ void main() {
       // Windows still finds its own settings.
       expect(windows, contains('playback:Autoplay next episode'));
       expect(windows, contains('appearance:Pure black background'));
-      // The orientation row is "Player opens in" on Windows; search matches.
-      expect(windows, contains('playback:Player opens in'));
+      // Windows has neither the orientation row nor "Player opens in".
+      expect(windows, isNot(contains('playback:Player opens in')));
       expect(windows, isNot(contains('playback:Orientation lock')));
       expect(phone, contains('playback:Orientation lock'));
       // Without the bundled engine, the Aniyomi NSFW switch is not offered.

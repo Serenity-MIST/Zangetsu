@@ -21,6 +21,7 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/source_icon_tile.dart';
 import '../../l10n/l10n.dart';
 import 'desktop_add_repo_dialog.dart' show DesktopEngineMissingNotice;
+import '../../core/desktop/desktop_smooth_scroll.dart';
 import 'desktop_sources_model.dart';
 
 /// Fixed height of one source row (keeps scrolling arithmetic simple).
@@ -41,7 +42,7 @@ class DesktopSourcesListPane extends StatelessWidget {
     required this.onSelectSource,
     required this.onBrowseSource,
     required this.sourceMenu,
-    required this.onManageInSettings,
+    required this.onAllEcosystems,
     required this.onContentSearch,
     required this.onMove,
     required this.onSubmit,
@@ -74,8 +75,8 @@ class DesktopSourcesListPane extends StatelessWidget {
   /// Right-click items for a source row.
   final List<DesktopMenuItem<Object?>> Function(DesktopSourceEntry) sourceMenu;
 
-  /// Opens Settings > Sources (offered when this kind has no sources).
-  final VoidCallback onManageInSettings;
+  /// Opens the 'All ecosystems' hub (offered when this kind has no sources).
+  final VoidCallback onAllEcosystems;
 
   /// Opens the content search across sources (the old app-bar search).
   final VoidCallback onContentSearch;
@@ -225,72 +226,76 @@ class DesktopSourcesListPane extends StatelessWidget {
         builder: (context) {
           // Only the list's own node, not a banner or button inside it.
           final listFocused = Focus.of(context).hasPrimaryFocus;
-          return ListView(
-            key: const ValueKey('desktop-sources-list'),
-            padding: EdgeInsets.zero,
-            children: [
-              if (loadFailures > 0) ...[
-                _LoadFailuresBanner(count: loadFailures),
-                const SizedBox(height: 10),
-              ],
-              if (showEngineMissing) ...[
-                const DesktopEngineMissingNotice(),
-                const SizedBox(height: 10),
-              ],
-              if (sources.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  child: Text(
-                    // No query: this kind simply has nothing installed.
-                    // With a query: the search found nothing.
-                    totalSources == 0 || searchController.text.trim().isEmpty
-                        ? context.l10n.noSourcesInstalled
-                        : context.l10n.noMatchesFound,
-                    textAlign: TextAlign.center,
-                    style: AppText.caption,
-                  ),
-                ),
-              // Nothing of this kind installed (not just a search miss):
-              // point to Settings > Sources, where repositories are managed,
-              // instead of offering an Add repository button here.
-              if (sources.isEmpty && searchController.text.trim().isEmpty)
-                Center(
-                  child: FilledButton.tonalIcon(
-                    key: const ValueKey('desktop-sources-manage-settings'),
-                    onPressed: onManageInSettings,
-                    icon: const Icon(Icons.settings_outlined, size: 18),
-                    // Translated label (English fallback in app_en.arb).
-                    label: Text(context.l10n.desktopManageSourcesInSettings),
-                  ),
-                ),
-              for (final s in sources)
-                _SourceRow(
-                  key: 'src:${s.id}' == selectedKey
-                      ? selectedRowKey
-                      : ValueKey('desktop-source-row-${s.id}'),
-                  entry: s,
-                  selected: 'src:${s.id}' == selectedKey,
-                  focusRing: listFocused && 'src:${s.id}' == selectedKey,
-                  onTap: () {
-                    listFocus.requestFocus();
-                    onSelectSource(s);
-                  },
-                  onDoubleTap: () => onBrowseSource(s),
-                  menu: () => sourceMenu(s),
-                ),
-              if (caption != null && caption!.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-                  child: Text(
-                    caption!,
-                    key: const ValueKey('desktop-sources-caption'),
-                    style: AppText.caption.copyWith(
-                      color: AppColors.textTertiary,
+          // Windows: the wheel glides through the list instead of jumping.
+          return DesktopSmoothScroll(
+            builder: (context, controller) => ListView(
+              controller: controller,
+              key: const ValueKey('desktop-sources-list'),
+              padding: EdgeInsets.zero,
+              children: [
+                if (loadFailures > 0) ...[
+                  _LoadFailuresBanner(count: loadFailures),
+                  const SizedBox(height: 10),
+                ],
+                if (showEngineMissing) ...[
+                  const DesktopEngineMissingNotice(),
+                  const SizedBox(height: 10),
+                ],
+                if (sources.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 18),
+                    child: Text(
+                      // No query: this kind simply has nothing installed.
+                      // With a query: the search found nothing.
+                      totalSources == 0 || searchController.text.trim().isEmpty
+                          ? context.l10n.noSourcesInstalled
+                          : context.l10n.noMatchesFound,
+                      textAlign: TextAlign.center,
+                      style: AppText.caption,
                     ),
                   ),
-                ),
-              const SizedBox(height: 8),
-            ],
+                // Nothing of this kind installed (not just a search miss):
+                // point to the 'All ecosystems' hub, where repositories are
+                // browsed and sources installed.
+                if (sources.isEmpty && searchController.text.trim().isEmpty)
+                  Center(
+                    child: FilledButton.tonalIcon(
+                      key: const ValueKey('desktop-sources-all-ecosystems'),
+                      onPressed: onAllEcosystems,
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      // Translated label (English fallback in app_en.arb).
+                      label: Text(context.l10n.desktopAllEcosystemsMenu),
+                    ),
+                  ),
+                for (final s in sources)
+                  _SourceRow(
+                    key: 'src:${s.id}' == selectedKey
+                        ? selectedRowKey
+                        : ValueKey('desktop-source-row-${s.id}'),
+                    entry: s,
+                    selected: 'src:${s.id}' == selectedKey,
+                    focusRing: listFocused && 'src:${s.id}' == selectedKey,
+                    onTap: () {
+                      listFocus.requestFocus();
+                      onSelectSource(s);
+                    },
+                    onDoubleTap: () => onBrowseSource(s),
+                    menu: () => sourceMenu(s),
+                  ),
+                if (caption != null && caption!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                    child: Text(
+                      caption!,
+                      key: const ValueKey('desktop-sources-caption'),
+                      style: AppText.caption.copyWith(
+                        color: AppColors.textTertiary,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+              ],
+            ),
           );
         },
       ),

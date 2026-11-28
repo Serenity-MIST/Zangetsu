@@ -29,6 +29,15 @@ InitialWindowRect ComputeInitialWindowRect();
 // Writes |placement| (from GetWindowPlacement) when Remember is on.
 void SaveWindowPlacement(const WINDOWPLACEMENT& placement);
 
+// Picture-in-picture window frame (outer rect, physical screen pixels) the
+// user last left it at, so the next one opens there. False when none was
+// saved, the values are damaged or the frame no longer touches a monitor.
+bool LoadPictureInPictureFrame(RECT* frame);
+
+// Remembers the picture-in-picture frame (PipLeft/Top/Right/Bottom under
+// HKCU\Software\Zangetsu\Window).
+void SavePictureInPictureFrame(const RECT& frame);
+
 // True when the Run value named "Zangetsu" exists for this user.
 bool IsLaunchAtSignInEnabled();
 

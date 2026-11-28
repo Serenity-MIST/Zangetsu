@@ -19,7 +19,6 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/anilist/anilist_service.dart';
 import '../../core/app_config.dart';
 import '../../core/app_mode.dart';
 import '../../core/metadata/streaming_providers.dart';
@@ -29,24 +28,18 @@ import '../../core/zmode/metadata_provider_prefs.dart';
 import '../../core/cache/media_cache.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/logging/log_report_service.dart';
-import '../../core/tracker/mal_service.dart';
-import '../../core/tracker/mangabaka_service.dart';
-import '../../core/tracker/simkl_service.dart';
-import '../../core/tracker/tracker.dart';
+import '../player/in_app_mini_player.dart';
 import '../player/player_screen.dart' show openSubtitleStyleSheet;
+import '../player/desktop_floating_player.dart'
+    show closeFloatingPlayerBeforeProfileSwitch;
 import '../player/shader_presets.dart';
 import '../player/tv_exo_spike_screen.dart';
 import '../../core/di/injector.dart';
 import '../../core/platform/apple_tv.dart';
 import '../../core/playback/external_player.dart';
-import '../../core/playback/my_list.dart';
 import '../../core/playback/list_idle_runner.dart'; // R5 rows in Playback
 import '../../core/playback/list_idle_status.dart' show ListIdleRule;
 import '../../core/playback/playback_prefs.dart';
-import '../../core/playback/watch_history.dart';
-import '../../core/reading/read_history.dart';
-import 'library_cloud_sync.dart';
-import '../auth/reconnect.dart';
 import '../home/home_catalogue_prefs.dart';
 import '../../core/privacy/incognito_mode.dart';
 import '../../core/profiles/viewer_profile.dart';
@@ -65,8 +58,6 @@ import 'poster_card_settings_screen.dart';
 import 'home_rows_screen.dart';
 import 'nav_tabs_screen.dart';
 import 'reader_settings_screen.dart';
-import 'discord_settings_screen.dart';
-import 'download_location_screen.dart';
 import 'keyboard_shortcuts_screen.dart';
 import 'window_system_settings_screen.dart';
 import 'torrent_settings_screen.dart';
@@ -87,17 +78,20 @@ import '../../core/update/update_service.dart';
 import '../update/update_dialog.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/settings_widgets.dart';
+import '../../core/ui/settings_search_target.dart';
+import 'download_location_screen.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import '../../core/desktop/desktop_chrome_colors.dart';
 import '../../core/desktop/desktop_reveal.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../core/tv/tv_list_focusable.dart';
+
 import '../../core/ui/dock_visibility.dart';
 import '../../core/ui/team_section.dart';
+import '../auth/account_screen.dart';
 import 'contributors_screen.dart';
 import 'donate_screen.dart';
 import '../auth/auth_cubit.dart';
-import '../backup/backup_screen.dart';
 import '../watch_together/ui/watch_party_lobby_screen.dart';
 import '../watch_together/watch_together_controller.dart';
 import '../profiles/viewer_profiles_screen.dart';
@@ -106,7 +100,6 @@ import '../../core/profiles/profile_lock_store.dart';
 import '../../core/update/extension_auto_updater.dart';
 import '../onboarding/how_it_works.dart';
 import '../notify/subscriptions_screen.dart';
-import 'tracker_settings_screen.dart';
 // set-6: Windows storage dashboard, used by the settings_storage.dart part.
 import 'desktop_storage_dashboard.dart';
 import '../sources/source_health_screen.dart';
@@ -115,7 +108,7 @@ import 'source_priority_screen.dart';
 import 'desktop_settings_slider.dart'; // shared Windows slider row (Playback)
 import 'player_controls_screen.dart';
 import 'native_player_cache_screen.dart';
-import 'connections_screen_tv.dart';
+import 'connected_services_screen.dart';
 import 'settings_search_index.dart';
 import 'cubit/settings_cubit.dart';
 import '../../core/tv/tv_focusable.dart';
@@ -123,7 +116,6 @@ import '../../core/tv/tv_focusable.dart';
 part 'settings_playback.dart';
 part 'settings_storage.dart';
 part 'settings_about.dart';
-part 'settings_connections.dart';
 part 'settings_privacy.dart';
 part 'settings_tv_pickers.dart';
 
@@ -134,19 +126,6 @@ String windowsLogFileName(DateTime now) {
   String two(int v) => v.toString().padLeft(2, '0');
   return 'zangetsu-logs-${now.year}${two(now.month)}${two(now.day)}-'
       '${two(now.hour)}${two(now.minute)}.txt';
-}
-
-/// "Sync library" result when some uploads failed: says what did sync, how
-/// many did not, and what to do, with correct singular/plural wording.
-@visibleForTesting
-String syncPartialFailureMessage({required int pushed, required int failed}) {
-  String items(int n) => n == 1 ? '1 item' : '$n items';
-  final notSent = "${items(failed)} couldn't be uploaded";
-  return pushed == 0
-      ? "Couldn't sync your library: $notSent. "
-            'Check your connection and try again.'
-      : 'Synced ${items(pushed)}, but $notSent. '
-            'Run Sync library again to retry.';
 }
 
 /// Windows desktop UI gate for this library and its parts. Read through
@@ -210,8 +189,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// they can never disagree; tests flip it with
   /// [SettingsScreen.debugDesktopWorkspaceOverride].
   bool get _desktopWorkspace =>
-      !_isTv &&
-      (SettingsScreen.debugDesktopWorkspaceOverride ?? _windowsUi);
+      !_isTv && (SettingsScreen.debugDesktopWorkspaceOverride ?? _windowsUi);
 
   /// Guards the avatar strip against a second switch while one is running.
   bool _switchingProfile = false;
@@ -255,14 +233,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
-  /// Counts every account type, including the reading-only MangaBaka tracker.
-  int get _connectedTrackerCount => <Tracker>[
-    if (sl.isRegistered<AniListService>()) sl<AniListService>(),
-    if (sl.isRegistered<MalService>()) sl<MalService>(),
-    if (sl.isRegistered<SimklService>()) sl<SimklService>(),
-    if (sl.isRegistered<MangaBakaService>()) sl<MangaBakaService>(),
-  ].where((tracker) => tracker.isConnected).length;
-
   ProviderRegistry get _registry => sl<ProviderRegistry>();
 
   Future<void> _push(Widget screen) => _pushBuilder((_) => screen);
@@ -282,11 +252,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     // Desktop leaf pages must match the in-hub section slide/fade below;
     // MaterialPageRoute otherwise chooses a different platform animation.
-    final desktop = switch (defaultTargetPlatform) {
-      TargetPlatform.windows || TargetPlatform.linux || TargetPlatform.macOS =>
-        true,
-      _ => false,
-    };
+    final desktop = _windowsUi;
     return Navigator.of(context).push<void>(
       desktop
           ? PageRouteBuilder<void>(
@@ -382,7 +348,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// TV multi-item section list — same Material page push/pop as Playback.
   Widget _tvSectionPage(BuildContext context, String section) {
     final enabledCount = _registry.getAll().where((e) => e.enabled).length;
-    final connectedCount = _connectedTrackerCount;
+    final connectedCount = ConnectedServicesScreen.connectedTrackerCount;
     final items = _buildSettingsEntries(
       l10n: context.l10n,
       enabledCount: enabledCount,
@@ -560,7 +526,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final picked = await showGraphiteSettingsChoice<DockTab>(
       context,
       title: 'Start page',
-      description: 'The page Zangetsu shows when it opens. Applies the next '
+      description:
+          'The page Zangetsu shows when it opens. Applies the next '
           'time you start the app.',
       current: prefs.startTab,
       options: _desktopStartPages,
@@ -774,13 +741,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<String?> _keepLogsInAppFolder(File file, String name) async {
     try {
       final support = await getApplicationSupportDirectory();
-      final dir = Directory(
-        '${support.path}${Platform.pathSeparator}logs',
-      );
+      final dir = Directory('${support.path}${Platform.pathSeparator}logs');
       await dir.create(recursive: true);
-      final copy = await file.copy(
-        '${dir.path}${Platform.pathSeparator}$name',
-      );
+      final copy = await file.copy('${dir.path}${Platform.pathSeparator}$name');
       return copy.path;
     } catch (e) {
       AppLogger.instance.log('Keeping logs in the app folder failed: $e');
@@ -841,7 +804,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: Text(sheetL10n.dnsBlurb, style: AppText.caption),
@@ -942,7 +905,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: Text(
@@ -1047,7 +1010,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: Text(
@@ -1199,8 +1162,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() {});
   }
 
-  /// One Settings entry for both the active viewer profile and the account.
-  Widget _accountCard(BuildContext context) {
+  /// Viewer, account, and external services each have their own destination.
+  Widget _accountCard(BuildContext context, List<_SettingsEntry> entries) {
+    final services = entries
+        .where((entry) => entry.section == SettingsSection.account)
+        .toList();
     final profiles = sl<ViewerProfileStore>();
     return BlocBuilder<AuthCubit, AuthState>(
       builder: (context, auth) => ValueListenableBuilder<ViewerProfile?>(
@@ -1213,7 +1179,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (_desktopWorkspace) {
             return DesktopSettingsProfile(
               title: context.l10n.profilesAndAccount,
-              subtitle: context.l10n.watchingAsNameStatus(profile.name, accountStatus),
+              subtitle: context.l10n.watchingAsNameStatus(
+                profile.name,
+                accountStatus,
+              ),
               onOpen: () => _push(const ViewerProfilesScreen()),
               avatar: CircleAvatar(
                 radius: 22,
@@ -1233,13 +1202,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           return Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: SettingsCard(
+              radius: 26,
               children: [
-                _accountRow(
-                  onTap: () => _push(const ViewerProfilesScreen()),
+                SettingsTile(
+                  onTap: () => _push(
+                    ViewerProfilesScreen(onSwitchProfile: _openProfilePicker),
+                  ),
                   autofocus: _isTv,
-                  semanticLabel: context.l10n.profilesAndAccount,
-                  avatar: CircleAvatar(
-                    radius: 24,
+                  icon: Icons.people_outline_rounded,
+                  leading: CircleAvatar(
+                    radius: 17,
                     backgroundColor: viewerProfileAvatarColor(profile.avatar),
                     child: ProfileAvatarFace(
                       profile: profile,
@@ -1247,18 +1219,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         profile: profile,
                         accountPhotoUrl: auth.avatarUrl,
                       ),
-                      iconSize: 24,
-                      photoDiameter: 48,
+                      iconSize: 19,
+                      photoDiameter: 34,
                     ),
                   ),
-                  title: context.l10n.profilesAndAccount,
-                  subtitle: context.l10n.watchingAsNameStatus(profile.name, accountStatus),
-                  trailing: const Icon(
-                    Icons.chevron_right_rounded,
-                    color: AppColors.textTertiary,
-                    size: 20,
-                  ),
+                  title: 'Profiles',
+                  subtitle: 'Watching as ${profile.name}',
                 ),
+                _accountTile(auth),
+                services.single.toTile(),
               ],
             ),
           );
@@ -1267,60 +1236,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _accountRow({
-    required VoidCallback onTap,
-    required Widget avatar,
-    required String title,
-    required String subtitle,
-    required Widget trailing,
-    bool autofocus = false,
-    String? semanticLabel,
-  }) {
-    final content = Padding(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-      child: Row(
-        children: [
-          avatar,
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: AppText.headline.copyWith(fontSize: 16),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: AppText.caption,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          trailing,
-        ],
+  void _openProfilePicker() {
+    const picker = ViewerProfilesScreen(selectionOnly: true);
+    if (_isTv) {
+      _push(picker);
+      return;
+    }
+    Navigator.of(context).push(
+      ProfilePickerRoute(
+        reduceMotion: MediaQuery.disableAnimationsOf(context),
+        builder: (_) => picker,
       ),
     );
-    if (_isTv) {
-      return TvListFocusable(
-        autofocus: autofocus,
-        semanticLabel: semanticLabel ?? title,
-        onTap: onTap,
-        child: ExcludeSemantics(child: content),
-      );
-    }
-    return InkWell(onTap: onTap, child: content);
   }
+
+  SettingsTile _accountTile(AuthState auth) => SettingsTile(
+    icon: Icons.manage_accounts_outlined,
+    title: AccountScreen.title,
+    subtitle: auth.isLoggedIn
+        ? AccountScreen.statusLabel(context, auth)
+        : 'Sign in to sync',
+    onTap: () => _push(const AccountScreen()),
+  );
 
   /// A plain grey value shown at the row's trailing edge (before the chevron).
   /// Used for e.g. "Rows", "Off", "2 linked".
-  Widget _value(String text) => Row(
+  Widget _value(String text) =>
+      _desktopWorkspace ? DesktopSettingsValue(text) : _rowValue(text);
+
+  /// The phone and TV form of [_value].
+  Widget _rowValue(String text) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       Text(
@@ -1336,15 +1281,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ],
   );
 
+  /// The current accent colour, on the Theme & colour row.
+  Widget _accentDot() => Container(
+    width: 20,
+    height: 20,
+    decoration: BoxDecoration(
+      color: AppColors.accent,
+      shape: BoxShape.circle,
+      border: Border.all(color: AppColors.hairline),
+    ),
+  );
+
   /// Live "Search settings" field — filters every setting as you type
   /// (title, description and keyword synonyms), Samsung-style. A clear (×)
   /// button appears once there's a query.
   Widget _searchField(String query) => Padding(
-    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
     child: Container(
       decoration: BoxDecoration(
         color: AppColors.settingsCard,
-        borderRadius: BorderRadius.circular(13),
+        borderRadius: BorderRadius.circular(24),
       ),
       padding: const EdgeInsetsDirectional.only(start: 14, end: 4),
       child: Row(
@@ -1400,37 +1356,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required int enabledCount,
     required int connectedCount,
   }) => [
-    // Account & sync
     _SettingsEntry(
       section: SettingsSection.account,
-      icon: Icons.sync_alt_rounded,
-      title: l10n.connections,
-      subtitle: connectedCount > 0
-          ? l10n.connectedCount(connectedCount)
-          : l10n.connectionsTvSubtitle,
-      keywords: l10n.connectionsTvSubtitle.toLowerCase(),
+      icon: Icons.link_rounded,
+      title: settingsSectionTitle(l10n, SettingsSection.account),
+      subtitle: connectedCount == 0
+          ? 'Link a service'
+          : connectedCount == 1
+          ? '1 tracker connected'
+          : '$connectedCount trackers connected',
+      keywords:
+          'anilist myanimelist mal simkl mangabaka discord tracker rich presence',
       onTap: () async {
-        await _push(
-          _isTv ? const ConnectionsScreenTv() : const ConnectionsScreen(),
-        );
+        await _push(ConnectedServicesScreen(isTv: _isTv));
         if (mounted) setState(() {});
       },
     ),
-    if (!_isTv || !isAppleTv)
-      _SettingsEntry(
-        section: SettingsSection.account,
-        icon: Icons.gamepad_outlined,
-        title: l10n.discord,
-        subtitle: l10n.discordSubtitle,
-        keywords: 'discord rich presence',
-        onTap: () async {
-          await _push(const DiscordSettingsScreen());
-          if (mounted) setState(() {});
-        },
-      ),
     if (WatchTogetherController.isEnabled)
       _SettingsEntry(
-        section: SettingsSection.account,
+        section: SettingsSection.watchParty,
         icon: Icons.groups_2_outlined,
         title: l10n.watchParty,
         subtitle: l10n.watchPartySubtitle,
@@ -1445,74 +1389,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _push(const WatchPartyLobbyScreen());
         },
       ),
-    _SettingsEntry(
-      section: SettingsSection.account,
-      icon: Icons.cloud_upload_outlined,
-      title: l10n.syncLibraryToCloud,
-      subtitle: l10n.syncLibraryToCloudSubtitle,
-      keywords:
-          'sync cloud upload library history continue watching list device '
-          'cross-device re-sync fix restore',
-      onTap: () async {
-        if (sl<AuthCubit>().state.user == null) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(l10n.signInFirst)));
-          return;
-        }
-        // The session may have lapsed (logged-in from cache only). Get a live
-        // one first — otherwise every upsert silently no-ops ("Synced 0").
-        final live = await ensureLiveSession(context);
-        if (!mounted) return;
-        if (!live) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(l10n.reconnectToSyncLibrary)));
-          return;
-        }
-        final messenger = ScaffoldMessenger.of(context);
-        messenger
-          ..clearSnackBars()
-          ..showSnackBar(SnackBar(content: Text(l10n.syncingLibraryToCloud)));
-        // Reading progress is part of the same library as watch progress.
-        // Preserve partial failures instead of treating a failed upload as an
-        // empty, already-synced library, and continue with the other stores.
-        final history = await uploadLibraryStores([
-          sl<WatchHistory>().pushAllLocalToCloud,
-          if (sl.isRegistered<ReadHistory>())
-            sl<ReadHistory>().pushAllLocalToCloud,
-        ]);
-        final list = await uploadLibraryStores([
-          sl<MyListStore>().pushAllLocalToCloud,
-        ]);
-        final failed = history.failed + list.failed;
-        if (!mounted) return;
-        messenger
-          ..clearSnackBars()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(
-                failed > 0
-                    ? syncPartialFailureMessage(
-                        pushed: history.pushed + list.pushed,
-                        failed: failed,
-                      )
-                    : history.pushed == 0 && list.pushed == 0
-                    ? l10n.syncLibraryAlreadySynced
-                    : l10n.syncLibraryPushed(history.pushed, list.pushed),
-              ),
-            ),
-          );
-      },
-    ),
-    _SettingsEntry(
-      section: SettingsSection.account,
-      icon: Icons.cloud_sync_outlined,
-      title: l10n.backupAndRestore,
-      subtitle: l10n.backupAndRestoreSubtitle,
-      keywords: 'backup restore export import save cloud',
-      onTap: () => _push(const BackupScreen()),
-    ),
     // Sources
     _SettingsEntry(
       section: SettingsSection.sources,
@@ -1529,8 +1405,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _SettingsEntry(
       section: SettingsSection.sources,
       icon: Icons.low_priority_rounded,
-      title: context.l10n.sourcePriority,
-      subtitle: context.l10n.sourcePrioritySubtitle,
+      title: _windowsDesktop ? context.l10n.sourcePriority : 'Source Priority',
+      subtitle: _windowsDesktop
+          ? context.l10n.sourcePrioritySubtitle
+          : 'Order Auto Resolve tries sources in',
       keywords: 'source priority order auto resolve sweep anime movies tv',
       onTap: () => _push(const SourcePriorityScreen()),
     ),
@@ -1587,6 +1465,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         trailing: Switch.adaptive(
           value: sl<PlaybackPrefs>().autoUpdateExtensions,
           activeThumbColor: AppColors.accent,
+          // Windows: the same row height as the other pages' switches.
+          materialTapTargetSize: _desktopWorkspace
+              ? MaterialTapTargetSize.shrinkWrap
+              : null,
           onChanged: _updatingExtensions ? null : _setAutoUpdateExtensions,
         ),
         // The desktop row toggles on click, like every other switch row.
@@ -1698,19 +1580,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 'dark amoled black font type animation motion',
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
-        children: [
-          _value(themeAccentLabel(l10n)),
-          const SizedBox(width: 10),
-          Container(
-            width: 20,
-            height: 20,
-            decoration: BoxDecoration(
-              color: AppColors.accent,
-              shape: BoxShape.circle,
-              border: Border.all(color: AppColors.hairline),
-            ),
-          ),
-        ],
+        // Windows: the dot comes first, so this row's value and chevron end
+        // at the same right edge as every other row's.
+        children: _desktopWorkspace
+            ? [
+                _accentDot(),
+                const SizedBox(width: 10),
+                Flexible(child: _value(themeAccentLabel(l10n))),
+              ]
+            : [
+                _value(themeAccentLabel(l10n)),
+                const SizedBox(width: 10),
+                _accentDot(),
+              ],
       ),
       onTap: () => _push(const AppearanceScreen()),
     ),
@@ -1774,14 +1656,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         section: SettingsSection.interface,
         group: 'Layout',
         icon: Icons.dashboard_customize_outlined,
-        title: 'Customize dock',
-        subtitle: 'Choose buttons, reorder them and set the starting page',
+        title: l10n.navigationBar,
+        subtitle: l10n.navigationBarSubtitle,
         keywords:
             'navigation bar tabs dock bottom reorder hide downloads '
             'history customise customize interface',
         onTap: () => _push(const NavTabsScreen()),
       ),
-    if (!_isTv)
+    // Windows only: Classic tabs or a My List that follows the dock.
+    if (_windowsDesktop)
       _SettingsEntry(
         section: SettingsSection.interface,
         group: 'Layout',
@@ -2004,7 +1887,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final enabledCount = _registry.getAll().where((e) => e.enabled).length;
     final l10n = context.l10n;
-    final connectedCount = _connectedTrackerCount;
+    final connectedCount = ConnectedServicesScreen.connectedTrackerCount;
 
     // Single source of truth for both the grouped list and the search filter.
     final entries = _buildSettingsEntries(
@@ -2272,8 +2155,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!DesktopSettingsNavigation.leave()) Navigator.of(context).maybePop();
   }
 
-  /// Heading, summary and content for a Windows settings page body, capped to
-  /// the shared content width (set-4) and left-aligned like Windows Settings.
+  /// Heading, summary and content for a Windows settings page body. The
+  /// heading starts at the panels' left edge; the panels, section titles and
+  /// rows are the ones every other settings page uses (set-4 caps their width).
   Widget _desktopPageBody({
     required Key key,
     required String title,
@@ -2290,38 +2174,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
       backgroundColor: DesktopChrome.frame,
       body: SingleChildScrollView(
         key: key,
-        padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
-        child: Align(
-          alignment: AlignmentDirectional.topStart,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: kDesktopSettingsContentMaxWidth,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // No "Settings /" breadcrumb: the sidebar is the overview.
-                Text(
-                  title,
-                  style: AppText.headline.copyWith(
-                    fontSize: 30,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                if (summary != null) ...[
-                  const SizedBox(height: 8),
+        // Only top and bottom: the panels and section titles bring their own
+        // side margins, as on every other settings page.
+        padding: const EdgeInsets.only(top: 24, bottom: 32),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // No "Settings /" breadcrumb: the sidebar is the overview.
+            DesktopSettingsColumn(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    summary,
-                    style: AppText.body.copyWith(
-                      color: AppColors.textSecondary,
+                    title,
+                    style: AppText.headline.copyWith(
+                      fontSize: 30,
+                      color: AppColors.textPrimary,
                     ),
                   ),
+                  if (summary != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      summary,
+                      style: AppText.body.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
                 ],
-                const SizedBox(height: 20),
-                ...children,
-              ],
+              ),
             ),
-          ),
+            const SizedBox(height: 20),
+            ...children,
+          ],
         ),
       ),
     );
@@ -2341,21 +2226,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       summary: settingsSectionSummary(context.l10n, section),
       children: [
         if (section == SettingsSection.account) ...[
-          _accountCard(context),
+          _accountCard(context, entries),
           _desktopProfilesPanel(),
+          _desktopAccountPanel(),
+          const SizedBox(height: 16),
         ],
-        for (final group in groups.entries) ...[
+        for (final (index, group) in groups.entries.indexed) ...[
+          // The same section title, and the same gaps around it, as on the
+          // pages below.
           if (group.key.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 12, bottom: 10),
-              child: Text(
-                group.key,
-                style: AppText.body.copyWith(
-                  color: AppColors.textPrimary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
+            SettingsSectionLabel(group.key, first: index == 0)
+          else if (index > 0)
+            const SizedBox(height: 16),
           _desktopPanel([
             for (final item in group.value)
               DesktopSettingsAction(
@@ -2366,7 +2248,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap: item.onTap,
               ),
           ]),
-          const SizedBox(height: 16),
         ],
       ],
     );
@@ -2380,9 +2261,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       title: context.l10n.searchResults,
       children: [
         if (results.isEmpty)
-          Text(
-            context.l10n.settingsNoMatch(_searchCtrl.text.trim()),
-            style: AppText.body,
+          DesktopSettingsColumn(
+            child: Text(
+              context.l10n.settingsNoMatch(_searchCtrl.text.trim()),
+              style: AppText.body,
+            ),
           )
         else
           _desktopPanel([
@@ -2399,9 +2282,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  /// Windows Account section: the Zangetsu account row (sign-in, library sync
+  /// and backup live on [AccountScreen]), shown above the section's entries.
+  Widget _desktopAccountPanel() => BlocBuilder<AuthCubit, AuthState>(
+    builder: (context, auth) {
+      final tile = _accountTile(auth);
+      return _desktopPanel([
+        DesktopSettingsAction(
+          title: tile.title,
+          subtitle: tile.subtitle,
+          icon: tile.icon,
+          onTap: tile.onTap,
+        ),
+      ]);
+    },
+  );
+
   /// Panel boundaries group related actions without individual mobile cards.
   Widget _desktopPanel(List<Widget> children) =>
-      GraphiteSettingsPanel(margin: EdgeInsets.zero, children: children);
+      GraphiteSettingsPanel(children: children);
 
   /// Quick profile switcher. The card above already opens the profile editor,
   /// so this strip switches instead: clicking an avatar goes through
@@ -2420,7 +2319,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               return Padding(
                 padding: const EdgeInsets.only(bottom: 20),
                 child: _desktopPanel([
-                  Padding(
+                  Container(
+                    // As wide as the card, so the content starts at its left
+                    // edge instead of being centred in it.
+                    width: double.infinity,
                     padding: const EdgeInsets.all(22),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2478,7 +2380,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final locks = sl.isRegistered<ProfileLockStore>()
           ? sl<ProfileLockStore>()
           : null;
-      if (profiles.activeId != profile.id) locks?.approveSwitch(profile.id);
+      if (profiles.activeId != profile.id) {
+        // Windows: history is per profile, so a video in the floating mini
+        // player is saved to the profile that watched it and stopped first.
+        await closeFloatingPlayerBeforeProfileSwitch();
+        locks?.approveSwitch(profile.id);
+      }
       try {
         await profiles.switchTo(profile.id);
       } finally {
@@ -2508,7 +2415,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       for (final entry in entries)
         if (entry.id != null) entry.id!: entry,
     };
+    // Sign-in, library sync and backup live on AccountScreen rather than in
+    // an entry, so match its labels the way the phone hub search does.
+    final accountText = [
+      AccountScreen.title,
+      l10n.syncLibraryToCloud,
+      l10n.backupAndRestore,
+      l10n.signIn,
+      l10n.logOut,
+      'cloud sync library upload backup restore account',
+    ].join(' ');
     return [
+      if (settingsQueryMatches(accountText, query, allWords: true))
+        _DesktopResult(
+          title: AccountScreen.title,
+          subtitle: sl<AuthCubit>().state.isLoggedIn
+              ? AccountScreen.statusLabel(context, sl<AuthCubit>().state)
+              : 'Sign in to sync',
+          icon: Icons.manage_accounts_outlined,
+          open: () => _push(const AccountScreen()),
+        ),
       for (final entry in entries)
         if (entry.matches(query, allWords: true))
           _DesktopResult(
@@ -2546,63 +2472,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// workspace from build() before reaching this (set-10 removed the old
   /// Windows category-grid branches that used to live here).
   Widget _buildHub(List<_SettingsEntry> entries) {
-    return Scaffold(
-      backgroundColor: AppColors.bg,
-      appBar: widget.returnToPlayer
-          ? AppBar(
-              leading: BackButton(onPressed: () => Navigator.of(context).pop()),
-              title: const Text('Back to player'),
-            )
-          : widget.showBackButton
-          ? settingsAppBar('Settings')
-          : null,
-      // bottom: false — the shell's floating dock overlays the content
-      // (extendBody); a full SafeArea would clip the list at the dock's top
-      // edge, leaving a dead band on both sides of the capsule.
-      body: SafeArea(
-        bottom: false,
-        child: BlocConsumer<SettingsCubit, SettingsState>(
-          bloc: _settingsCubit,
-          // Hide the shell's floating dock while a section sub-page is open, so
-          // it reads as a full page. The shell also gates on the active tab.
-          listener: (context, s) {
-            _syncShellBackIntercept(state: s);
-          },
-          builder: (context, s) {
-            final section = s.openSection;
-            final query = s.query;
-            final children = <Widget>[];
-            if (section != null) {
-              // Drill-down: a back header, then just this section's rows
-              // (lead row accent-tinted).
-              final items = entries.where((e) => e.section == section).toList();
-              children
-                ..add(_sectionHeader(section))
-                ..addAll(_groupedRows(items));
-            } else {
-              children.add(
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    _isTv ? 56 : 20,
-                    _isTv ? 24 : 12,
-                    _isTv ? 48 : 20,
-                    _isTv ? 16 : 14,
-                  ),
-                  child: _settingsWordmark(size: _isTv ? 34 : 30),
+    return BlocConsumer<SettingsCubit, SettingsState>(
+      bloc: _settingsCubit,
+      // Hide the shell's floating dock while a section sub-page is open, so
+      // it reads as a full page. The shell also gates on the active tab.
+      listener: (context, s) {
+        _syncShellBackIntercept(state: s);
+      },
+      builder: (context, s) {
+        final section = s.openSection;
+        final query = s.query;
+        final children = <Widget>[];
+        if (section != null) {
+          // Drill-down: a back header, then just this section's rows
+          // (lead row accent-tinted).
+          final items = entries.where((e) => e.section == section).toList();
+          children
+            ..add(_sectionHeader(section))
+            ..addAll(_groupedRows(items));
+        } else {
+          if (!widget.showBackButton) {
+            children.add(
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  _isTv ? 56 : 20,
+                  _isTv ? 24 : 12,
+                  _isTv ? 48 : 20,
+                  _isTv ? 16 : 14,
                 ),
-              );
-              if (!_isTv) children.add(_searchField(query));
-              if (query.isEmpty) {
-                // Browse view: account row + one tappable row per section.
-                children
-                  ..add(_accountCard(context))
-                  ..addAll(_categoryRows(entries));
-              } else {
-                // Search cuts across every section (unchanged behaviour).
-                children.addAll(_buildSettingsList(entries, query));
-              }
-            }
-            return PopScope(
+                child: _settingsWordmark(size: _isTv ? 34 : 30),
+              ),
+            );
+          }
+          if (!_isTv) children.add(_searchField(query));
+          if (query.isEmpty) {
+            // Browse view: identity rows followed by the settings categories.
+            children
+              ..add(_accountCard(context, entries))
+              ..addAll(_categoryRows(entries));
+          } else {
+            // Search includes the account and matches across all categories.
+            children.addAll(_buildSettingsList(entries, query));
+          }
+        }
+        return Scaffold(
+          backgroundColor: AppColors.bg,
+          appBar: widget.returnToPlayer
+              ? AppBar(
+                  leading: BackButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  title: const Text('Back to player'),
+                )
+              : widget.showBackButton && section == null
+              ? settingsAppBar(context.l10n.settingsTitle)
+              : null,
+          body: SafeArea(
+            bottom: false,
+            child: PopScope(
               // Phone: top level with no search → back leaves Settings.
               // TV: the outer PopScope around the nested Navigator owns Back
               // (leaves + sections); this one must not also fire cubit.back().
@@ -2651,10 +2578,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
-            );
-          },
-        ),
-      ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -2695,13 +2622,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
           .where((l) => byId[l.parentId]!.section == section)
           .toList();
       if (items.isEmpty && hits.isEmpty) continue;
-      out.add(
-        SettingsSectionLabel(
-          settingsSectionTitle(context.l10n, section),
-          first: first,
-        ),
-      );
-      first = false;
+      if (section != SettingsSection.account) {
+        out.add(
+          SettingsSectionLabel(
+            settingsSectionTitle(context.l10n, section),
+            first: first,
+          ),
+        );
+        first = false;
+      }
       out.add(
         SettingsCard(
           children: [
@@ -2715,6 +2644,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 iconAccent: items.isEmpty && i == 0,
               ),
           ],
+        ),
+      );
+    }
+    if ([
+      AccountScreen.title,
+      l10n.syncLibraryToCloud,
+      l10n.backupAndRestore,
+      l10n.pairATV,
+      l10n.signIn,
+      l10n.logOut,
+      'cloud sync library upload backup restore account',
+    ].any((label) => label.toLowerCase().contains(q))) {
+      out.insert(
+        0,
+        BlocBuilder<AuthCubit, AuthState>(
+          builder: (context, auth) =>
+              SettingsCard(children: [_accountTile(auth)]),
         ),
       );
     }
@@ -2735,10 +2681,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return out;
   }
 
-  /// A search hit for a setting one level down. Reads as the setting itself
-  /// with its category beneath, and opens the page that owns it — we can't
-  /// scroll a sub-page to a specific row, so landing on the right page is the
-  /// useful part.
   Widget _leafTile(
     SettingsLeaf leaf,
     _SettingsEntry parent,
@@ -2748,9 +2690,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     icon: parent.icon,
     title: leaf.title(l10n),
     subtitle: parent.title,
-    onTap: parent.onTap,
+    onTap: () => _openLeaf(leaf, parent, l10n),
     iconAccent: iconAccent,
   );
+
+  Future<void> _openLeaf(
+    SettingsLeaf leaf,
+    _SettingsEntry parent,
+    AppLocalizations l10n,
+  ) async {
+    final title = leaf.title(l10n);
+    final Widget? page = switch (leaf.parentId) {
+      LeafParent.playback => const PlaybackSettingsScreen(),
+      LeafParent.reader => const ReaderSettingsScreen(),
+      LeafParent.appearance => const AppearanceScreen(),
+      LeafParent.privacy => const PrivacySettingsScreen(),
+      LeafParent.storage => const StorageSettingsScreen(),
+      LeafParent.downloads when !_isTv => const DownloadLocationScreen(),
+      _ => null,
+    };
+    if (page == null) {
+      parent.onTap?.call();
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    await _push(SettingsSearchTarget(title: title, child: page));
+    if (mounted) setState(() {});
+  }
 
   /// One tappable row per section (browse view). Each drills into the section's
   /// sub-page. Built from the same [entries], so counts/conditionals stay in
@@ -2758,32 +2724,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<Widget> _categoryRows(List<_SettingsEntry> entries) {
     final tiles = <Widget>[];
     for (final section in _sectionOrder) {
+      if (section == SettingsSection.account) continue;
       final items = entries.where((e) => e.section == section).toList();
       if (items.isEmpty) continue;
-      tiles.add(
-        SettingsTile(
-          icon: settingsSectionIcon(section),
-          title: settingsSectionTitle(context.l10n, section),
-          subtitle: settingsSectionSummary(context.l10n, section),
-          iconAccent: tiles.isEmpty, // accent the lead row
-          // A section with a single destination (Playback, History,
-          // Notifications) opens it directly — no redundant one-row sub-page.
-          // Multi-item sections: phone uses in-hub drill-down; TV pushes a
-          // section page so the transition matches Playback.
-          onTap: items.length == 1
-              ? items.first.onTap
-              : () {
-                  if (_isTv) {
-                    final id = section;
-                    _pushBuilder((ctx) => _tvSectionPage(ctx, id));
-                  } else {
-                    _settingsCubit.open(section);
-                  }
-                },
-        ),
-      );
+      tiles.add(_categoryTile(section, items, iconAccent: tiles.isEmpty));
     }
-    return [SettingsCard(children: tiles)];
+    return [SettingsCard(radius: 26, children: tiles)];
+  }
+
+  SettingsTile _categoryTile(
+    String section,
+    List<_SettingsEntry> items, {
+    bool iconAccent = false,
+  }) {
+    final l10n = context.l10n;
+    final summary = settingsSectionSummary(l10n, section);
+    return SettingsTile(
+      icon: settingsSectionIcon(section),
+      title: settingsSectionTitle(l10n, section),
+      subtitle: summary,
+      iconAccent: iconAccent,
+      // Single-destination sections open directly. Multi-item sections use
+      // the in-hub drill-down on phone and the nested navigator on TV.
+      onTap: items.length == 1
+          ? items.first.onTap
+          : () {
+              if (_isTv) {
+                _pushBuilder((ctx) => _tvSectionPage(ctx, section));
+              } else {
+                _settingsCubit.open(section);
+              }
+            },
+    );
   }
 
   /// A section's rows, split into cards under their [_SettingsEntry.group]
@@ -3091,11 +3063,12 @@ class _SettingsEntry {
 
   /// [q] is already lower-cased by the caller. [allWords] (Windows): every
   /// word of [q] must appear, in any order.
-  bool matches(String q, {bool allWords = false}) => settingsQueryMatches(
-    '$title ${subtitle ?? ''} $keywords $section',
-    q,
-    allWords: allWords,
-  );
+  bool matches(String q, {bool allWords = false}) {
+    final text = '$title ${subtitle ?? ''} $keywords $section';
+    return allWords
+        ? settingsQueryMatches(text, q, allWords: true)
+        : text.toLowerCase().contains(q);
+  }
 
   SettingsTile toTile({bool iconAccent = false, bool autofocus = false}) =>
       SettingsTile(

@@ -369,11 +369,11 @@ class _AiringRowState extends State<_AiringRow> {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(5),
                       child: SizedBox(
-                        width: 34,
+                        width: 32,
                         height: 48,
                         child: DesktopMediaArtwork(
                           url: item.cover,
-                          width: 34,
+                          width: 32,
                           headers: item.item?.coverHeaders,
                         ),
                       ),

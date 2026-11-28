@@ -39,6 +39,11 @@ class CfSolveNeeded {
 
   static bool hostFlagged(String host) => _hosts.containsKey(host);
 
+  /// The challenge url recorded for [host], or null when it isn't flagged.
+  /// Windows uses it to lift a flag only when the SAME page answers normally
+  /// again (see desktop_cf_flag_recovery.dart).
+  static String? urlForHost(String host) => _hosts[host]?.url;
+
   /// Identifies the transport that must receive this host's verified session.
   static String? sourceForHost(String host) => _hosts[host]?.sourceId;
 
@@ -59,6 +64,14 @@ class CfSolveNeeded {
       if (v.sourceId == sourceId) return v.url;
     }
     return null;
+  }
+
+  /// Forgets every flag and revision, so tests start from a clean slate.
+  /// Never called by the app: the flags are session state.
+  static void debugReset() {
+    _hosts.clear();
+    _sourceRevisions.clear();
+    _revision = 0;
   }
 
   /// The challenge url for the first of [sourceIds] that's flagged, or null.

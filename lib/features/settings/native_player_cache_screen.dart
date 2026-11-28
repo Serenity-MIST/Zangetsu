@@ -157,7 +157,7 @@ class _NativePlayerCacheScreenState extends State<NativePlayerCacheScreen> {
       _nativeLimitMb >= 32 ? _nativeLimitMb.toDouble() : 32.0,
     );
     return Scaffold(
-      backgroundColor: settingsPageBackground(context),
+      backgroundColor: AppColors.bg,
       appBar: settingsAppBar(l10n.androidPlayerCache),
       body: ListView(
         padding: const EdgeInsets.only(top: 8, bottom: 32),

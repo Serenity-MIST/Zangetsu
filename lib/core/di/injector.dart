@@ -26,6 +26,7 @@ import '../cache/app_image_cache.dart';
 import '../platform/apple_tv.dart';
 import '../platform/app_paths.dart';
 import '../playback/category_store.dart';
+import '../playback/series_groups.dart';
 import '../playback/list_idle_runner.dart';
 import '../playback/list_status_store.dart';
 import '../playback/my_list.dart';
@@ -53,6 +54,7 @@ import '../profiles/profile_avatar_uploader.dart';
 import '../search/title_suggestion_service.dart';
 import '../ui/animation_prefs.dart';
 import '../ui/detail_prefs.dart';
+import '../playback/parental_guide_service.dart';
 import '../playback/skip_service.dart';
 import '../playback/resume_store.dart';
 import '../reading/read_history.dart';
@@ -72,6 +74,7 @@ import '../repository/catalogue_repository.dart';
 import '../repository/provider_settings_repository.dart';
 import '../repository/source_domain_overrides.dart';
 import '../stremio/stremio_manager.dart';
+import '../stremio/stremio_home_cache.dart';
 import '../stremio/stremio_backup.dart';
 import '../stremio/stremio_remote.dart';
 import '../stremio/stremio_sync.dart';
@@ -95,6 +98,7 @@ import '../environment.dart';
 import '../metadata/tmdb.dart';
 import 'package:watch_app/core/metadata/tmdb_fallback.dart';
 import '../metadata/title_logo_service.dart';
+import '../metadata/tmdb_poster_service.dart';
 import '../mode/content_mode_cubit.dart';
 import '../trailer/trailer_service.dart';
 import '../anilist/anilist_graphql.dart';
@@ -426,6 +430,20 @@ Future<void> initDependencies({
       backendNamespace: backendNamespace,
     ),
   );
+  // Series groups: manual card-merge for My List. Its own box, beside the
+  // category store and for the same reason: a cloud pull clears the list
+  // box, and a series group must not go with it.
+  await SeriesGroupStore.init();
+  sl.registerSingleton<SeriesGroupStore>(
+    SeriesGroupStore(
+      remote: SeriesGroupRemote(
+        sl<SupabaseService>(),
+        vpsClient: vpsClient,
+        accessToken: cloudAccessToken,
+      ),
+      currentUserId: currentUserId,
+    ),
+  );
   await TitlePrefsStore.init();
   sl.registerSingleton<TitlePrefsStore>(TitlePrefsStore());
   await MyListStore.init();
@@ -457,6 +475,24 @@ Future<void> initDependencies({
   );
   await HomeCache.init();
   await PlaybackPrefs.init();
+  // One-time: Android phones default to the native ExoPlayer player. Absent
+  // choices (fresh installs) AND the old Built-in default (empty string —
+  // that was the default, not a stance) both move; real external apps stay.
+  // v2: the first pass stamped the flag before empty-string boxes were
+  // covered, so bump the key to run the wider rule once. TV never reads
+  // externalPlayerPackage so no TV gate is needed beyond isTv.
+  final playbackBox = Hive.box<dynamic>(PlaybackPrefs.boxName);
+  const migrationKey = 'playerEngineMigratedV2';
+  final defaultEngine = resolveDefaultPlayerPackage(
+    isAndroidPhone: Platform.isAndroid && !isTv,
+    storedPackage: playbackBox.get('externalPlayerPackage') as String?,
+    alreadyMigrated: playbackBox.containsKey(migrationKey),
+  );
+  await playbackBox.put(migrationKey, true);
+  if (defaultEngine != null) {
+    await playbackBox.put('externalPlayerPackage', defaultEngine);
+    await playbackBox.put('externalPlayerLabel', 'Android Player');
+  }
   sl.registerSingleton<PlaybackPrefs>(PlaybackPrefs());
   sl.registerLazySingleton<MpvPlayerPool>(
     MpvPlayerPool.new,
@@ -626,10 +662,27 @@ Future<void> initDependencies({
     ),
   );
 
-  // Accurate OP/ED skip times for anime (AniList → MAL id → AniSkip), with
-  // answers saved on this device so skipping also works offline.
-  await SkipService.init();
+  // Windows: sharper TMDB posters for catalogue cards, looked up in the
+  // background one at a time (phone and TV keep their pictures).
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    await TmdbPosterService.init();
+    sl.registerSingleton<TmdbPosterService>(
+      TmdbPosterService(
+        dio,
+        episodeMeta: sl<EpisodeMetadataService>(),
+        offline: BootConnectivity.instance.offline,
+      ),
+    );
+  }
+
+  // Accurate OP/ED skip times for anime (AniList → MAL id → AniSkip). On
+  // Windows the answers are also saved on this PC so skipping works offline.
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    await SkipService.init();
+  }
   sl.registerSingleton<SkipService>(SkipService(dio));
+  // Content-warnings card shown when playback starts (IMDb parents guide).
+  sl.registerSingleton<ParentalGuideService>(ParentalGuideService(dio));
 
   // AniList account sync (auto-scrobble watched episodes + list import). The
   // box holds the OAuth token; the service listens for the OAuth redirect.
@@ -987,7 +1040,7 @@ Future<void> initDependencies({
   // failure is caught and logged; it must never propagate to the caller.
   // Named so the Windows load-failure notice's Retry can run it again.
   Future<void> bootAniyomi() async {
-    if (!Platform.isAndroid && !DesktopExtensionRuntime.isAvailable) {
+    if (Platform.isWindows && !DesktopExtensionRuntime.isAvailable) {
       // src-10 (Windows): engine files missing - list the installed Aniyomi
       // extensions in the startup notice instead of dropping them silently.
       await reportMissingExtensionEngine(
@@ -1214,6 +1267,7 @@ Future<void> initDependencies({
         .where((state) => state.status != AuthStatus.unknown)
         .map((state) => state.isLoggedIn ? state.user?.id : null),
   );
+  sl.registerSingleton<StremioHomeCache>(StremioHomeCache());
   sl.registerSingleton<StremioProvider>(StremioProvider(stremioManager));
 
   sl.registerSingleton<SourceRepository>(

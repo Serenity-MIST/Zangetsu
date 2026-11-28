@@ -10,6 +10,9 @@
 #include <string>
 
 #include "desktop_shell.h"
+#ifdef ZANGETSU_DISCORD_SDK
+#include "discord_presence.h"
+#endif
 #include "drop_target.h"
 #include "media_session.h"
 #include "win32_window.h"
@@ -50,9 +53,15 @@ class FlutterWindow : public Win32Window {
   // Re-fits a fullscreen window after a monitor or DPI change.
   void RefitFullscreen();
 
-  // Small always-on-top 16:9 window in the corner of the current monitor.
+  // Picture-in-picture (called "mini player" on the channel): the window
+  // becomes a small borderless always-on-top 16:9 video at the place and
+  // size it was last left at (or the corner of the current monitor), and
+  // exit restores the exact placement from before.
   bool EnterMiniPlayer();
   void ExitMiniPlayer();
+  // Remembers the picture-in-picture frame for the next one (no-op when
+  // not in picture-in-picture or minimised).
+  void SaveMiniFrame();
   // Keeps the mini player's client area 16:9 while the user resizes it.
   void KeepMiniAspect(WPARAM edge, RECT* frame);
 
@@ -113,6 +122,12 @@ class FlutterWindow : public Win32Window {
 
   // Window channel kept alive so native code can send events to Dart.
   std::unique_ptr<Channel> channel_;
+
+#ifdef ZANGETSU_DISCORD_SDK
+  // Discord status through Discord's SDK. Must go before the engine, whose
+  // messenger it uses.
+  std::unique_ptr<DiscordPresence> discord_;
+#endif
 
   // Taskbar / tray / notification / session helpers.
   std::unique_ptr<DesktopShell> shell_;

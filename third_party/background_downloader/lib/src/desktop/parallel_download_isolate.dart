@@ -14,6 +14,7 @@ import '../utils.dart';
 import 'desktop_downloader.dart';
 import 'download_isolate.dart';
 import 'isolate.dart';
+import 'windows_part_resume.dart';
 
 /// A [ParallelDownloadTask] pings the server to get the content-length of the
 /// download, then creates a list of [Chunk]s, each representing a portion
@@ -84,6 +85,15 @@ Future<void> doParallelDownloadTask(
       }
       extractContentType(response.headers);
       chunks = createChunks(task, response.headers);
+      if (WindowsPartResume.enabled && chunks.isNotEmpty) {
+        // Chunks of an older layout (another connection count or file size)
+        // can never be carried on; this layout's own partials stay.
+        await WindowsPartResume.removeChunkLeftovers(
+          File(await chunks.first.task.filePath()).parent.path,
+          task.taskId,
+          keep: {for (final chunk in chunks) chunk.filename},
+        );
+      }
       for (var chunk in chunks) {
         // Ask main isolate to enqueue the child task. Updates related to the child
         // will be sent to this isolate (the child's metaData contains the parent taskId).
@@ -401,6 +411,19 @@ Future<TaskStatus> stitchChunks() async {
       } on FileSystemException {
         // ignore
       }
+      if (WindowsPartResume.enabled) {
+        // The validators a finished chunk kept for reuse are done with too.
+        try {
+          final checkpoint = File(
+            WindowsPartResume.checkpointPath(
+              WindowsPartResume.partPath(await chunk.task.filePath()),
+            ),
+          );
+          if (await checkpoint.exists()) await checkpoint.delete();
+        } on FileSystemException {
+          // ignore: the app removes chunk leftovers after a finished download
+        }
+      }
     }
   }
   return TaskStatus.complete;
@@ -440,7 +463,15 @@ List<Chunk> createChunks(
         Chunk(
           parentTask: task,
           url: task.urls[i % task.urls.length],
-          filename: Random().nextInt(1 << 32).toString(),
+          // Windows: a stable name, so a later attempt with the same layout
+          // carries on with each chunk's saved partial (WindowsPartResume).
+          filename: WindowsPartResume.enabled
+              ? WindowsPartResume.chunkFilename(
+                  task.taskId,
+                  i * chunkSize,
+                  min(i * chunkSize + chunkSize - 1, contentLength - 1),
+                )
+              : Random().nextInt(1 << 32).toString(),
           fromByte: i * chunkSize,
           toByte: min(i * chunkSize + chunkSize - 1, contentLength - 1),
         ),

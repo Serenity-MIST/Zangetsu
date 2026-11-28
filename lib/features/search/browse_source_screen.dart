@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -487,47 +486,49 @@ class _BrowseSourceViewState extends State<_BrowseSourceView> {
     final target = await sl<SourceRepository>().cfSolveTargetFor(
       widget.sourceId,
     );
-    if (target == null || target.isEmpty || !mounted) return;
-    // Mangayomi keeps upstream's dedicated solver (native on iOS, the shared
-    // WebView flow elsewhere incl. Windows); other ecosystems go through the
-    // platform-aware verifier so desktop CloudStream uses its own session.
-    final bool verified;
+    if (target == null || target.isEmpty) return;
     if (defaultTargetPlatform == TargetPlatform.windows) {
+      if (!mounted) return;
       // Windows: one verifier for every ecosystem (mg: included) that
       // reports a browser which failed to open instead of reloading straight
-      // back into the same Cloudflare error.
-      verified = await source_actions.verifySourceChallengeWithFeedback(
+      // back into the same Cloudflare error, so desktop CloudStream uses its
+      // own session.
+      final verified = await source_actions.verifySourceChallengeWithFeedback(
         context,
         widget.sourceId,
         target,
       );
-    } else if (widget.sourceId.startsWith('mg:')) {
-      try {
-        await MangayomiCloudflare.solve(target);
-      } on PlatformException catch (error) {
-        if (error.code == 'CANCELLED') return;
-        rethrow;
+      if (!mounted || !verified) return;
+      // Continue should retry the exact failed operation without making the
+      // user leave verification and then press a second Retry button.
+      final cubit = context.read<BrowseSourceCubit>();
+      final state = cubit.state;
+      if (_controller.text.trim().isNotEmpty) {
+        await cubit.search(_controller.text);
+      } else if (state.searchFailed && state.query.isNotEmpty) {
+        await cubit.search(state.query);
+      } else if (state.filtersJson.isNotEmpty) {
+        await cubit.applyFilters(state.filtersJson);
+      } else {
+        await cubit.load();
       }
-      verified = true;
-    } else {
-      verified = await source_actions.verifySourceChallenge(
-        widget.sourceId,
-        target,
-      );
+      return;
     }
-    if (!mounted || !verified) return;
-    // Continue should retry the exact failed operation without making the
-    // user leave verification and then press a second Retry button.
-    final cubit = context.read<BrowseSourceCubit>();
-    final state = cubit.state;
-    if (_controller.text.trim().isNotEmpty) {
-      await cubit.search(_controller.text);
-    } else if (state.searchFailed && state.query.isNotEmpty) {
-      await cubit.search(state.query);
-    } else if (state.filtersJson.isNotEmpty) {
-      await cubit.applyFilters(state.filtersJson);
+    if (widget.sourceId.startsWith('mg:')) {
+      await MangayomiCloudflare.solve(target);
     } else {
-      await cubit.load();
+      await MihonExtensionService.solveCloudflare(target);
+    }
+    if (widget.sourceId.startsWith('mg:') && mounted) {
+      final cubit = context.read<BrowseSourceCubit>();
+      final state = cubit.state;
+      if (state.searchFailed && state.query.isNotEmpty) {
+        await cubit.search(state.query);
+      } else if (state.searchFailed && state.filtersJson.isNotEmpty) {
+        await cubit.applyFilters(state.filtersJson);
+      } else {
+        await cubit.load();
+      }
     }
   }
 
@@ -1041,6 +1042,10 @@ class _BrowseSourceViewState extends State<_BrowseSourceView> {
       },
       child: CustomScrollView(
         controller: _resultsController,
+        // Rows are built before they scroll into view. (This grid is the
+        // Windows one; phones have their own.)
+        // ignore: deprecated_member_use
+        cacheExtent: 800,
         slivers: [
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),

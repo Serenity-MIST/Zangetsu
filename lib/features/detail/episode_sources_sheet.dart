@@ -15,6 +15,8 @@ import '../../core/tv/tv_focusable.dart';
 import '../../core/ui/desktop_docked_panel.dart';
 import '../../core/ui/source_switcher.dart';
 import '../../core/zmode/playback_resolver.dart';
+import '../../core/zmode/zmode_ids.dart';
+import '../../core/zmode/zmode_module.dart' show switchedOffForSweep;
 
 /// "Where can I watch this one?" — the sources that HAVE the episode, listed
 /// as they answer.
@@ -111,6 +113,13 @@ class _EpisodeSourcesBodyState extends State<_EpisodeSourcesBody> {
   /// not something to do per row.
   final _tags = <String, ({String label, String? repo})>{};
 
+  /// Windows: sources switched off for Auto Resolve. Auto Resolve and normal
+  /// playback never ask them, so without this the sheet could not offer them
+  /// either and a switched-off source had no on-demand way to be used. They
+  /// are asked after the normal list and their rows say "switched off".
+  /// Always empty on phone and TV (the switch is not honoured there).
+  List<String> _switchedOff = const [];
+
   // ── Frame-stall measurement ─────────────────────────────────────────────
   //
   // A frame that never happens does not report itself, so the signal is the
@@ -152,9 +161,20 @@ class _EpisodeSourcesBodyState extends State<_EpisodeSourcesBody> {
   void initState() {
     super.initState();
     _watchFrames();
-    _total = sl<PlaybackResolver>()
-        .candidatesForEpisode(widget.episode.url)
-        .length;
+    final normal = sl<PlaybackResolver>().candidatesForEpisode(
+      widget.episode.url,
+    );
+    final show = ZmodeIds.parseEpisode(widget.episode.url)?.show;
+    if (show != null) {
+      // Only ones not already in the normal list (a pinned or preferred
+      // source is asked there even when switched off).
+      final listed = {for (final c in normal) c.id};
+      _switchedOff = [
+        for (final id in switchedOffForSweep(show.kind))
+          if (!listed.contains(id)) id,
+      ];
+    }
+    _total = normal.length + _switchedOff.length;
     // Best-effort: a missing repo tag must never stop the list from working.
     try {
       final b = categorizedSources();
@@ -171,9 +191,17 @@ class _EpisodeSourcesBodyState extends State<_EpisodeSourcesBody> {
   void _start() {
     setState(() => _done = false);
     _sub?.cancel();
-    _sub = sl<PlaybackResolver>()
-        .probeEach(widget.episode.url, skip: _asked)
-        .listen(
+    final resolver = sl<PlaybackResolver>();
+    // Windows with switched-off sources: ask them too, after the rest.
+    // Otherwise exactly the old call (phone and TV always take this one).
+    final probes = _switchedOff.isEmpty
+        ? resolver.probeEach(widget.episode.url, skip: _asked)
+        : resolver.probeEachWithExtra(
+            widget.episode.url,
+            skip: _asked,
+            extra: _switchedOff,
+          );
+    _sub = probes.listen(
           (p) {
             if (!mounted) return;
             setState(() {
@@ -330,6 +358,7 @@ class _EpisodeSourcesBodyState extends State<_EpisodeSourcesBody> {
                     itemBuilder: (context, i) => _FoundRow(
                       probe: _found[i],
                       tag: _tags[_found[i].sourceId],
+                      switchedOff: _switchedOff.contains(_found[i].sourceId),
                       onTap: () => Navigator.pop(context, _found[i]),
                     ),
                   ),
@@ -392,8 +421,13 @@ class _FoundRow extends StatelessWidget {
     required this.probe,
     required this.onTap,
     this.tag,
+    this.switchedOff = false,
   });
   final SourceProbe probe;
+
+  /// Windows: this source is switched off for Auto Resolve; the row says so,
+  /// so the viewer knows it is only used because they picked it here.
+  final bool switchedOff;
 
   /// The picker's own label (ecosystem-prefixed) and repo, when the registries
   /// could be read. Falls back to the plain source name.
@@ -421,10 +455,14 @@ class _FoundRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (tag?.repo != null) ...[
+                if (tag?.repo != null || switchedOff) ...[
                   const SizedBox(height: 2),
                   Text(
-                    tag!.repo!,
+                    // Windows: "switched off" first, then the repo if known.
+                    [
+                      if (switchedOff) 'Switched off for Auto Resolve',
+                      if (tag?.repo != null) tag!.repo!,
+                    ].join(' · '),
                     style: AppText.caption.copyWith(
                       color: AppColors.textTertiary,
                       fontSize: 11,

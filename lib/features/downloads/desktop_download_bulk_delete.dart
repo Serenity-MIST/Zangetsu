@@ -10,14 +10,23 @@ class BulkDeletePlan {
     required this.shows,
     required this.videos,
     required this.chapters,
+    this.failedVideos = const [],
+    this.failedChapters = const [],
   });
 
   /// The shows chosen.
   final int shows;
 
-  /// Every video and chapter download inside them (saved, queued or failed).
+  /// Every video and chapter download the library shows in them (saved or
+  /// still on its way).
   final List<DownloadRecord> videos;
   final List<ChapterDownload> chapters;
+
+  /// Failed entries of those shows. The library neither shows nor counts
+  /// them, but they go with the show. Those that still own a saved file are
+  /// counted in [items], since deleting them removes something.
+  final List<DownloadRecord> failedVideos;
+  final List<ChapterDownload> failedChapters;
 
   /// Downloads that are still running and would be canceled.
   int get active =>
@@ -25,7 +34,18 @@ class BulkDeletePlan {
       chapters.where((c) => c.isActive).length;
 
   /// Total items that would be deleted.
-  int get items => videos.length + chapters.length;
+  int get items =>
+      videos.length +
+      chapters.length +
+      failedVideos.where((r) => r.ownsSavedMedia).length +
+      failedChapters
+          .where(
+            (c) =>
+                c.pagePaths.isNotEmpty ||
+                c.textPath != null ||
+                c.archivePath != null,
+          )
+          .length;
 
   /// Disk space of the finished videos, when known. Chapters do not report a
   /// size, so this is a lower bound and the dialog says "at least".
@@ -41,6 +61,8 @@ BulkDeletePlan planBulkDelete(Iterable<DesktopDownloadCollection> collections) {
     shows: list.length,
     videos: [for (final c in list) ...c.videos],
     chapters: [for (final c in list) ...c.chapters],
+    failedVideos: [for (final c in list) ...c.failedVideos],
+    failedChapters: [for (final c in list) ...c.failedChapters],
   );
 }
 
@@ -86,12 +108,13 @@ Future<int> executeBulkDelete(
   required Future<void> Function(ChapterDownload) deleteChapter,
 }) async {
   var failed = 0;
+  final videos = [...plan.videos, ...plan.failedVideos];
   try {
-    await deleteVideos(plan.videos);
+    await deleteVideos(videos);
   } catch (_) {
-    failed += plan.videos.length;
+    failed += videos.length;
   }
-  for (final chapter in plan.chapters) {
+  for (final chapter in [...plan.chapters, ...plan.failedChapters]) {
     try {
       await deleteChapter(chapter);
     } catch (_) {

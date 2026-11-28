@@ -14,6 +14,7 @@ import '../../core/tracker/tracker_sync_queue.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import '../../core/ui/settings_widgets.dart';
+import 'desktop_settings_workspace.dart' show DesktopSettingsColumn;
 
 /// Connect / disconnect any [Tracker], including MangaBaka, and toggle
 /// its auto-sync. Connecting opens the provider's OAuth consent in the browser;
@@ -160,16 +161,16 @@ class _TrackerSettingsScreenState extends State<TrackerSettingsScreen> {
     final needsSignIn = _needsSignIn;
     if (!needsSignIn && !health.failed && pending == 0) return null;
     final l10n = context.l10n;
-    final waiting = pending == 0
-        ? ''
-        : l10n.trackerUpdatesSavedSuffix(pending);
+    final waiting = pending == 0 ? '' : l10n.trackerUpdatesSavedSuffix(pending);
     final when = health.lastFailureAt == null
         ? ''
         : l10n.trackerLastTrySuffix(_ago(health.lastFailureAt!));
     return SettingsCard(
       children: [
         SettingsTile(
-          icon: needsSignIn ? Icons.lock_reset_rounded : Icons.sync_problem_rounded,
+          icon: needsSignIn
+              ? Icons.lock_reset_rounded
+              : Icons.sync_problem_rounded,
           title: needsSignIn
               ? l10n.trackerNeedsSignIn(name)
               : (health.failed
@@ -216,7 +217,12 @@ class _TrackerSettingsScreenState extends State<TrackerSettingsScreen> {
         final error = connected ? null : _connectionError();
         final health = desktop ? _syncHealthCard() : null;
         return ListView(
-          padding: EdgeInsets.only(top: desktop ? 16 : 8, bottom: 24),
+          // Desktop: a plain list from the left edge, as on the Reader page;
+          // the cards cap themselves at the shared settings width and the
+          // column is centred only when the page fills the window alone.
+          padding: desktop
+              ? DesktopSettingsScope.listPadding(context, top: 16, bottom: 28)
+              : const EdgeInsets.only(top: 8, bottom: 24),
           children: [
             if (desktop) _desktopHeader(connected) else _header(connected),
             // Windows: failed sync / needs sign-in, with Retry or Reconnect.
@@ -233,8 +239,7 @@ class _TrackerSettingsScreenState extends State<TrackerSettingsScreen> {
                     // cancel the wait instead of a dead row for 3 minutes.
                     subtitle: _busy
                         ? (desktop
-                              ? 'Approve in your browser, then choose '
-                                    '"Open Zangetsu". Click here to cancel.'
+                              ? context.l10n.desktopApproveInBrowserHint
                               : null)
                         : context.l10n.signInToLinkYourAccount,
                     subtitleMaxLines: null,
@@ -283,14 +288,10 @@ class _TrackerSettingsScreenState extends State<TrackerSettingsScreen> {
                 ],
               ),
             ],
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                desktop ? 26 : 24,
-                desktop ? 12 : 8,
-                24,
-                0,
-              ),
-              child: Text(
+            _note(
+              desktop,
+              top: desktop ? 12 : 8,
+              Text(
                 _t is MangaBakaService
                     ? 'Sync your manga and novel library, reading progress and status with MangaBaka.'
                     : 'When you start an anime it’s marked Watching, each '
@@ -306,9 +307,10 @@ class _TrackerSettingsScreenState extends State<TrackerSettingsScreen> {
             // Keep failures readable after the temporary snackbar disappears
             // or the user returns from the browser to this settings screen.
             if (error != null)
-              Padding(
-                padding: EdgeInsets.fromLTRB(desktop ? 26 : 24, 16, 24, 0),
-                child: Text(
+              _note(
+                desktop,
+                top: 16,
+                Text(
                   error,
                   style: AppText.body.copyWith(color: AppColors.accent),
                 ),
@@ -320,18 +322,20 @@ class _TrackerSettingsScreenState extends State<TrackerSettingsScreen> {
     return Scaffold(
       backgroundColor: settingsPageBackground(context),
       appBar: settingsAppBar(_t.displayName),
-      // Desktop: keep rows readable on wide panes, like Discord settings.
-      body: desktop
-          ? Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 720),
-                child: list,
-              ),
-            )
-          : list,
+      body: list,
     );
   }
+
+  /// A line of text under the cards. Desktop: in the cards' column, starting
+  /// where the section titles do; phone keeps its own inset.
+  Widget _note(bool desktop, Widget text, {required double top}) => desktop
+      ? DesktopSettingsColumn(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(2, top, 2, 0),
+            child: text,
+          ),
+        )
+      : Padding(padding: EdgeInsets.fromLTRB(24, top, 24, 0), child: text);
 
   /// Desktop account summary drawn as a graphite panel row.
   Widget _desktopHeader(bool connected) {
