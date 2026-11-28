@@ -1,0 +1,38 @@
+Upstream: background_downloader 9.5.5
+Repository: https://github.com/781flyingdutchman/background_downloader
+License: upstream LICENSE included unchanged.
+Scope: runtime Dart, Android and iOS sources copied from the pinned Pub package.
+Examples, upstream development tests and documentation are excluded.
+
+Desktop resume repair:
+Capture ParallelDownloadTask parent ResumeData before enqueue. The desktop
+worker reads/removes this data when it starts; looking it up after enqueue
+can return null and prevent child tasks from resuming.
+Android and iOS native runtime sources are unchanged.
+
+Shared retry policy repair:
+HTTP429 failures are emitted to the application instead of entering the generic
+two-second exponential retry loop. Applies to Dart base dispatcher on all
+platforms; native platform sources remain unchanged. Server cooldown handling
+is owned by application policy; no protection bypass or automatic mirror storm.
+
+Windows direct-file resume:
+On Windows only (WindowsPartResume.enabled), the desktop download worker
+writes into "<target>.dlpart" beside the final file, with the server's
+validators (total length, ETag, Last-Modified, requested range; no URL) in
+"<target>.dlpart.json". Any later attempt for the same file name sends
+"Range: bytes=<bytes on disk>-" (plus If-Range) and appends only to a 206 for
+exactly that offset with unchanged validators; a 200 whole-file answer starts
+the file at byte 0, any other mismatch drops the partial and requests again.
+Chunks of a ParallelDownloadTask get stable names per parent task id and
+byte range so they resume the same way; stale chunk layouts are removed.
+The partial is kept on cancel (the application removes it on a user cancel
+or delete). New file: lib/src/desktop/windows_part_resume.dart, exported as
+WindowsPartResume. macOS, Linux, Android and iOS keep the upstream flow.
+
+Windows finished chunks:
+A chunk that finished keeps its validator file ("<chunk>.dlpart.json"), and a
+partial already holding its whole range is promoted without a request. A later
+attempt confirms such bytes with a one-byte Range request (plus If-Range) and
+finishes the task without fetching them again; any other answer drops them.
+The parent removes the kept validators after stitching.

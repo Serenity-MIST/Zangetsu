@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -675,6 +676,167 @@ void main() {
 
     expect(failures, isEmpty);
   });
+
+  // ── Windows staged restore: quick part, then a queue of installs ──────────
+
+  AniyomiRepoEntry aniEntry(String pkg, String name) => AniyomiRepoEntry(
+    name: name,
+    pkg: pkg,
+    apk: '$pkg.apk',
+    lang: 'en',
+    version: '1.0',
+    code: 1,
+    nsfw: false,
+    sources: const [],
+    repoBaseUrl: 'https://repo.example/main',
+  );
+
+  test('mergeWithoutInstalls adds repos and JS sources but installs no '
+      'extension', () async {
+    await Hive.openBox<dynamic>(AniyomiExtensionService.installedBoxName);
+    final ani = _StubAniyomiService();
+    final registry = _StubProviderRegistry([]);
+    final backup = SourcesBackup(
+      _StubRepos([]),
+      registry,
+      null,
+      aniyomi: ani,
+      fetchAniyomiIndex: (url) async => [aniEntry('p.anikoto', 'Anikoto')],
+    );
+    final failures = await backup.mergeWithoutInstalls({
+      'aniyomiRepoUrls': ['https://repo.example/main'],
+      'aniyomiPkgs': ['p.anikoto'],
+      'providers': [
+        {'name': 'js1', 'url': 'https://cdn.example/js1.js'},
+      ],
+      'settings': {
+        'repo::js1': {'domain': 'a.example'},
+      },
+    });
+    expect(failures, isEmpty);
+    expect(registry.installedIds, ['js1']);
+    expect(ani.installedPkgs, isEmpty);
+    expect(Hive.box<String>('aniyomi_repos').values, [
+      'https://repo.example/main',
+    ]);
+    expect(Hive.box<Map>('provider_settings').get('repo::js1'), {
+      'domain': 'a.example',
+    });
+  });
+
+  test('planInstalls queues found extensions and reports missing ones',
+      () async {
+    await Hive.openBox<dynamic>(AniyomiExtensionService.installedBoxName);
+    final ani = _StubAniyomiService();
+    final backup = SourcesBackup(
+      _StubRepos([]),
+      _StubProviderRegistry([]),
+      null,
+      aniyomi: ani,
+      fetchAniyomiIndex: (url) async => [aniEntry('p.anikoto', 'Anikoto')],
+    );
+    final plan = await backup.planInstalls({
+      'aniyomiRepoUrls': ['https://repo.example/main'],
+      'aniyomiPkgs': ['p.anikoto', 'p.ghost'],
+    });
+    expect(plan.tasks.map((t) => t.name), ['Anikoto']);
+    expect(plan.tasks.single.kind, SourceInstallKind.aniyomi);
+    expect(plan.failures, ['Aniyomi extension: p.ghost']);
+    expect(ani.installedPkgs, isEmpty); // planning installs nothing
+
+    final summary = await runSourceInstalls(plan.tasks);
+    expect(summary.installed, 1);
+    expect(ani.installedPkgs, ['p.anikoto']);
+  });
+
+  test('planInstalls gives up on a repo index that does not answer', () async {
+    await Hive.openBox<dynamic>(AniyomiExtensionService.installedBoxName);
+    final backup = SourcesBackup(
+      _StubRepos([]),
+      _StubProviderRegistry([]),
+      null,
+      aniyomi: _StubAniyomiService(),
+      fetchAniyomiIndex: (url) => Completer<List<AniyomiRepoEntry>>().future,
+    );
+    final plan = await backup.planInstalls(
+      {
+        'aniyomiRepoUrls': ['https://dead.example/main'],
+        'aniyomiPkgs': ['p.anikoto'],
+      },
+      lookupTimeout: const Duration(milliseconds: 30),
+    );
+    expect(plan.tasks, isEmpty);
+    expect(plan.failures, ['Aniyomi extension: p.anikoto']);
+  });
+
+  test('mergeWithoutInstalls gives up on a repo or provider that hangs',
+      () async {
+    final backup = SourcesBackup(
+      _HangingRepos(),
+      _HangingProviderRegistry(),
+      null,
+    );
+    final failures = await backup.mergeWithoutInstalls(
+      {
+        'jsRepoUrls': ['https://dead.example/index.json'],
+        'providers': [
+          {'name': 'js1', 'url': 'https://cdn.example/js1.js'},
+        ],
+      },
+      stepTimeout: const Duration(milliseconds: 30),
+    );
+    expect(failures, [
+      'Provider repo: https://dead.example/index.json (timed out)',
+      'Provider: js1 (timed out)',
+    ]);
+  });
+
+  test('planInstalls stops looking repos up once cancelled', () async {
+    await Hive.openBox<dynamic>(AniyomiExtensionService.installedBoxName);
+    final looked = <String>[];
+    final cancel = SourceInstallCancel();
+    final backup = SourcesBackup(
+      _StubRepos([]),
+      _StubProviderRegistry([]),
+      null,
+      aniyomi: _StubAniyomiService(),
+      fetchAniyomiIndex: (url) async {
+        looked.add(url);
+        cancel.cancel(); // the user presses Cancel during the first lookup
+        return const [];
+      },
+    );
+    await backup.planInstalls({
+      'aniyomiRepoUrls': ['https://a.example/main', 'https://b.example/main'],
+      'aniyomiPkgs': ['p.anikoto'],
+    }, cancel: cancel);
+    expect(looked, ['https://a.example/main']);
+  });
+}
+
+/// Repo registry whose fetches never finish, like a dead repo host.
+class _HangingRepos extends _StubRepos {
+  _HangingRepos() : super([]);
+
+  @override
+  Future<ProviderRepo> fetchAndCache(String url, {String? customName}) =>
+      Completer<ProviderRepo>().future;
+}
+
+/// Provider registry whose installs never finish.
+class _HangingProviderRegistry extends _StubProviderRegistry {
+  _HangingProviderRegistry() : super([]);
+
+  @override
+  Future<ProviderRegistryEntry> install({
+    required String sourceId,
+    required String fileUrl,
+    String repoUrl = '',
+    String displayName = '',
+    String version = '1.0.0',
+    String logoUrl = '',
+    bool force = false,
+  }) => Completer<ProviderRegistryEntry>().future;
 }
 
 /// Stub [AniyomiExtensionService]: records installFromRepo calls and pretends

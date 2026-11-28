@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../environment.dart';
 import '../supabase/supabase_service.dart';
@@ -29,6 +30,12 @@ class KlipyGif {
     final thumbnail = _mediaUrl(files, const ['xs', 'sm', 'md', 'hd']);
     final avatar = _mediaUrl(files, const ['sm', 'md', 'xs', 'hd']);
     if (thumbnail == null || avatar == null) return null;
+    // Remember the larger rendition for Windows drawing only; what gets
+    // saved (avatarUrl) stays the same 'sm' file on every platform.
+    final large = _mediaUrl(files, const ['md', 'hd']);
+    if (large != null && large != avatar) {
+      rememberKlipyLargeAvatarUrl(avatar, large);
+    }
     final title = value['title'];
     return KlipyGif(
       slug: slug,
@@ -165,6 +172,63 @@ class KlipyGifService {
     if (data is! Map || data['data'] is! List) return const [];
     return (data['data'] as List).cast<Object?>();
   }
+}
+
+/// Stored avatar URL ('sm' file) -> larger KLIPY rendition seen in a KLIPY
+/// response this session. Only read when drawing on Windows; never saved.
+final Map<String, String> _klipyLargeAvatarUrls = {};
+
+/// Upper bound for [_klipyLargeAvatarUrls] so long search sessions stay small.
+const int _klipyLargeAvatarUrlLimit = 512;
+
+/// Records that [avatarUrl] has a larger KLIPY rendition at [largeUrl], so
+/// Windows can draw the sharper file while the saved URL stays unchanged.
+@visibleForTesting
+void rememberKlipyLargeAvatarUrl(String avatarUrl, String largeUrl) {
+  if (!isKlipyAvatarMediaUrl(avatarUrl) || !isKlipyAvatarMediaUrl(largeUrl)) {
+    return;
+  }
+  _klipyLargeAvatarUrls.remove(avatarUrl);
+  if (_klipyLargeAvatarUrls.length >= _klipyLargeAvatarUrlLimit) {
+    _klipyLargeAvatarUrls.remove(_klipyLargeAvatarUrls.keys.first);
+  }
+  _klipyLargeAvatarUrls[avatarUrl] = largeUrl;
+}
+
+/// Clears the URLs remembered by [rememberKlipyLargeAvatarUrl] (tests only).
+@visibleForTesting
+void debugClearKlipyLargeAvatarUrls() => _klipyLargeAvatarUrls.clear();
+
+/// Matches a standalone 'sm' size token in a KLIPY media path, as a folder
+/// ('/sm/') or a file-name part ('-sm.', '_sm.'), keeping its separators.
+final RegExp _klipySmallSizeToken = RegExp(r'([/_.-])sm(?=[/_.-])');
+
+/// URL to DRAW for a stored KLIPY avatar [url] on Windows.
+///
+/// Windows shows avatars larger (the Who's watching picker and the title-bar
+/// avatar on high-DPI screens), where the stored 'sm' file looks blurry. The
+/// stored URL is never changed (phone and TV keep loading the same file);
+/// only the drawing on Windows asks for the 'md' rendition: first from a
+/// KLIPY response seen this session, then by swapping the 'sm' size token in
+/// the URL when the layout carries one. Returns [url] itself on phone/TV,
+/// for non-KLIPY URLs, or when no larger rendition can be found; callers
+/// fall back to [url] if the larger file fails to load.
+String klipyAvatarDisplayUrl(String url) {
+  if (defaultTargetPlatform != TargetPlatform.windows) return url;
+  if (!isKlipyAvatarMediaUrl(url)) return url;
+  final known = _klipyLargeAvatarUrls[url];
+  if (known != null) return known;
+  final uri = Uri.parse(url);
+  final path = uri.path;
+  final matches = _klipySmallSizeToken.allMatches(path).toList();
+  if (matches.isEmpty) return url;
+  // Replace only the last token: it sits closest to the file name.
+  final last = matches.last;
+  final upgraded =
+      '${path.substring(0, last.start)}${last.group(1)}md'
+      '${path.substring(last.end)}';
+  final result = uri.replace(path: upgraded).toString();
+  return isKlipyAvatarMediaUrl(result) ? result : url;
 }
 
 String? _mediaUrl(Object? files, List<String> sizes) {

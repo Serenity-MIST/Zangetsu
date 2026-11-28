@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'library_repair.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
@@ -239,8 +240,12 @@ class CategoryStore {
   final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
   /// Same key shape as [ListStatusStore] so the two line up per title.
-  String keyOf(MediaItem m) =>
-      profileScopedKey(_profileId, hiveKey('${m.sourceId}::${m.id}'));
+  String keyOf(MediaItem m) => profileScopedKey(
+    _profileId,
+    libraryRepairEnabled
+        ? libraryStorageKey(m)
+        : hiveKey('${m.sourceId}::${m.id}'),
+  );
 
   // ── the categories themselves ────────────────────────────────────────────
 
@@ -500,7 +505,12 @@ class CategoryStore {
       if (!knownIds.contains(cat)) continue;
       byKey
           .putIfAbsent(
-            profileScopedKey(profileId, hiveKey('$src::$item')),
+            profileScopedKey(
+              profileId,
+              libraryRepairEnabled
+                  ? repairedLibraryKey(src, item)
+                  : hiveKey('$src::$item'),
+            ),
             () => <String>{},
           )
           .add(cat);
