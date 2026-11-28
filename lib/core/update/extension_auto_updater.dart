@@ -27,8 +27,8 @@ class ExtensionAutoUpdater {
   static Future<int> run() async {
     var updated = 0;
     updated += await _updateZangetsu();
-    // Windows uses the same manager contracts through its bundled engines.
-    // Registration guards below keep unsupported platforms out of these paths.
+    // CloudStream + Aniyomi are Android-only; their managers aren't registered
+    // elsewhere, so guard on registration rather than platform.
     updated += await _updateCloudStream();
     updated += await _updateAniyomi();
     return updated;
@@ -46,15 +46,15 @@ class ExtensionAutoUpdater {
       final repos = sl<ProviderReposRegistry>();
       final registry = sl<ProviderRegistry>();
       var count = 0;
-      for (final tracked in repos.getAll()) {
+      for (final tracked in repos.getAllRaw()) {
         ProviderRepo repo;
         try {
-          repo = await repos.fetchAndCache(tracked.url);
+          repo = await repos.fetchAndCache(tracked.url, claim: false);
         } catch (_) {
           continue; // repo unreachable → leave its sources as-is
         }
         final installed = <String, ProviderRegistryEntry>{
-          for (final e in registry.getAll())
+          for (final e in registry.getAllInstalled())
             ProviderRegistry.providerKey(e.originRepoUrl, e.name): e,
         };
         for (final source in repo.sources) {
@@ -71,9 +71,12 @@ class ExtensionAutoUpdater {
               displayName: source.name,
               version: source.version,
               force: true,
+              claim: false,
             );
             count++;
-          } catch (_) {/* keep the working version */}
+          } catch (_) {
+            /* keep the working version */
+          }
         }
       }
       return count;
@@ -85,8 +88,7 @@ class ExtensionAutoUpdater {
   /// CloudStream: updateRepo() re-fetches + reinstalls only changed plugins and
   /// returns how many it updated.
   static Future<int> _updateCloudStream() async {
-    if ((!Platform.isAndroid && !Platform.isWindows) ||
-        !sl.isRegistered<CloudStreamManager>()) return 0;
+    if (!Platform.isAndroid || !sl.isRegistered<CloudStreamManager>()) return 0;
     try {
       final mgr = sl<CloudStreamManager>();
       final urls = <String>{
@@ -97,7 +99,9 @@ class ExtensionAutoUpdater {
       for (final url in urls) {
         try {
           count += await mgr.updateRepo(url);
-        } catch (_) {/* skip this repo */}
+        } catch (_) {
+          /* skip this repo */
+        }
       }
       return count;
     } catch (_) {
@@ -108,8 +112,7 @@ class ExtensionAutoUpdater {
   /// Aniyomi: detect updates across its repos, then install each via the same
   /// installFromRepo() the Sources screen uses.
   static Future<int> _updateAniyomi() async {
-    if ((!Platform.isAndroid && !Platform.isWindows) ||
-        !sl.isRegistered<AniyomiManager>()) return 0;
+    if (!Platform.isAndroid || !sl.isRegistered<AniyomiManager>()) return 0;
     try {
       final repoUrls = Hive.isBoxOpen(_aniyomiReposBox)
           ? Hive.box<String>(_aniyomiReposBox).values.toList()
@@ -122,12 +125,18 @@ class ExtensionAutoUpdater {
       for (final url in repoUrls) {
         for (final update in List<AniyomiUpdate>.from(mgr.updatesFor(url))) {
           try {
-            final res = await svc.installFromRepo(update.entry, manager: mgr);
+            final res = await svc.installFromRepo(
+              update.entry,
+              manager: mgr,
+              claim: false,
+            );
             if (res.isNotEmpty) {
               mgr.clearUpdatesForPkg(update.pkg);
               count++;
             }
-          } catch (_) {/* keep the working version */}
+          } catch (_) {
+            /* keep the working version */
+          }
         }
       }
       return count;

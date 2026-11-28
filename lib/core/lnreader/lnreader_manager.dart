@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
 
+import '../profiles/profile_sources.dart';
+
 import 'lnreader_extension_service.dart';
 import 'lnreader_provider.dart';
 import 'lnreader_runtime.dart';
@@ -24,26 +26,44 @@ import 'lnreader_runtime.dart';
 /// `runtimeBuilt` flips true synchronously the moment [ensureLoaded]
 /// constructs the shared [LnReaderRuntime], before its first `await`, so the
 /// laziness invariant is observable without awaiting the load to finish.
-///
-/// It is also a [ChangeNotifier] (src-16) so the providers hub and the
-/// LNReader screen can rebuild their update badges when the latest catalog
-/// or the installed set changes.
-class LnReaderManager with ChangeNotifier {
-  LnReaderManager({required this.service, required this.fetch});
-
-  /// Hive box with the user-added repo index URLs (same name as
-  /// `kLnReaderReposBoxName` in lnreader_sources_screen.dart; repeated here
-  /// so core code does not import a feature screen).
-  static const String reposBoxName = 'lnreader_repos';
-
-  /// Newest catalog entry per plugin id from the last repo download. Empty
-  /// until a catalog was recorded, so [updateCount] stays 0 until then.
-  final Map<String, LnReaderPluginMeta> _latest = {};
-
-  /// One shared in-flight [checkForUpdates] call.
-  Future<void>? _checking;
+class LnReaderManager {
+  LnReaderManager({required this.service, required this.fetch, this.profiles});
 
   final LnReaderExtensionService service;
+
+  /// Which profile has which plugin and repo. Null = one shared list (tests).
+  /// The plugin JS is stored once; this only decides what each profile sees,
+  /// and may add or remove.
+  final ProfileSources? profiles;
+
+  bool owns(String pluginId) =>
+      profiles == null || profiles!.isVisible(ProfileSources.nsLnr, pluginId);
+
+  /// A profile on the main profile's list can look but not change it.
+  void _requireOwnList() {
+    if (profiles?.isLocked ?? false) throw const SourcesLockedException();
+  }
+
+  /// The plugins the ACTIVE profile has, with their stored metadata.
+  List<LnReaderPluginMeta> installedMetas() => [
+    for (final m in service.installed())
+      if (owns(m.id)) m,
+  ];
+
+  /// Installs [meta] for the active profile. A plugin already on the device for
+  /// another profile is just switched on here, with no download.
+  Future<void> install(LnReaderPluginMeta meta) async {
+    _requireOwnList();
+    final p = profiles;
+    final onDevice = metaFor(meta.id) != null;
+    if (p != null && onDevice && !owns(meta.id)) {
+      await p.addOwner(ProfileSources.nsLnr, meta.id, alreadyOnDevice: true);
+      return;
+    }
+    await service.install(meta);
+    await p?.addOwner(ProfileSources.nsLnr, meta.id, alreadyOnDevice: onDevice);
+  }
+
   final Future<LnReaderHttpResponse> Function(String url, Map init) fetch;
 
   LnReaderRuntime? _runtime;
@@ -68,7 +88,7 @@ class LnReaderManager with ChangeNotifier {
   /// what `SourceRepository` walks to register a provider per novel source.
   /// SYNC and never touches the runtime.
   List<({String id, String name})> get installedSources => [
-    for (final m in service.installed()) (id: 'lnr:${m.id}', name: m.name),
+    for (final m in installedMetas()) (id: 'lnr:${m.id}', name: m.name),
   ];
 
   /// Looks up a [LnReaderProvider] by its `'lnr:<pluginId>'` [sourceId].
@@ -95,104 +115,10 @@ class LnReaderManager with ChangeNotifier {
     return null;
   }
 
-  /// Number of installed plugins whose repository lists a newer version.
-  /// Same name/shape as `MihonManager.updateCount`.
-  int get updateCount => updates.length;
-
-  /// The newer catalog entry for every installed plugin that has one. The
-  /// returned metas are what [updateAll] installs.
-  List<LnReaderPluginMeta> get updates {
-    if (_latest.isEmpty) return const [];
-    return [
-      for (final m in service.installed())
-        if (_latest[m.id] case final newer?
-            when compareVersions(newer.version, m.version) > 0)
-          newer,
-    ];
-  }
-
-  /// True when [pluginId] is installed and a newer version is listed.
-  bool hasUpdate(String pluginId) => updates.any((m) => m.id == pluginId);
-
-  /// Records the repository catalog the LNReader screen (or
-  /// [checkForUpdates]) just downloaded. Replaces the previous one; when two
-  /// repos list the same plugin, the higher version wins.
-  void recordCatalog(Iterable<LnReaderPluginMeta> entries) {
-    _latest.clear();
-    for (final m in entries) {
-      final known = _latest[m.id];
-      if (known == null || compareVersions(m.version, known.version) > 0) {
-        _latest[m.id] = m;
-      }
-    }
-    notifyListeners();
-  }
-
-  /// Downloads every tracked repository index and records it, so the hub can
-  /// show the update count without the LNReader screen being opened. A repo
-  /// that fails is skipped. Concurrent calls share one run.
-  Future<void> checkForUpdates() =>
-      _checking ??= _check().whenComplete(() => _checking = null);
-
-  Future<void> _check() async {
-    if (!Hive.isBoxOpen(reposBoxName)) {
-      await openBoxSafely<String>(reposBoxName);
-    }
-    final urls = Hive.box<String>(reposBoxName).values.toList();
-    if (urls.isEmpty) return;
-    final lists = await Future.wait(
-      urls.map((url) async {
-        try {
-          return await service.fetchIndex(url);
-        } catch (_) {
-          // An unreachable repo just contributes nothing this time.
-          return const <LnReaderPluginMeta>[];
-        }
-      }),
-    );
-    recordCatalog([for (final l in lists) ...l]);
-  }
-
-  /// Installs every pending update (re-downloads the newer JS) and returns
-  /// how many succeeded. A failed one keeps its badge, like Mihon.
-  Future<int> updateAll() async {
-    var done = 0;
-    for (final meta in updates) {
-      try {
-        await update(meta);
-        done++;
-      } catch (_) {
-        // Keep going; the failed plugin still shows as outdated.
-      }
-    }
-    return done;
-  }
-
-  /// Installs [meta] over the installed copy and drops the cached provider
-  /// and loaded JS so the next call runs the new version.
-  Future<void> update(LnReaderPluginMeta meta) async {
-    await service.install(meta);
-    _providerCache.remove(meta.id);
-    _loadedPluginIds.remove(meta.id);
-    if (runtimeBuilt) await _runtime!.unloadPlugin(meta.id);
-    notifyListeners();
-  }
-
-  /// Compares dotted version strings numerically ('1.0.10' > '1.0.9').
-  /// Non-numeric parts compare as 0; missing parts count as 0.
-  @visibleForTesting
-  static int compareVersions(String a, String b) {
-    List<int> parts(String v) => [
-      for (final s in v.trim().split(RegExp(r'[.\-+]')))
-        int.tryParse(s.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0,
-    ];
-    final x = parts(a), y = parts(b);
-    for (var i = 0; i < (x.length > y.length ? x.length : y.length); i++) {
-      final d = (i < x.length ? x[i] : 0) - (i < y.length ? y[i] : 0);
-      if (d != 0) return d.sign;
-    }
-    return 0;
-  }
+  /// Placeholder — LNReader has no update-check mechanism yet. Mirrors
+  /// `MihonManager.updateCount`'s shape so a future update feature slots in
+  /// without changing this getter's name/type.
+  int get updateCount => 0;
 
   /// Builds the shared runtime (first call only) and loads [pluginId]'s JS
   /// into it (first call per plugin only) — the ONLY place besides
@@ -225,12 +151,16 @@ class LnReaderManager with ChangeNotifier {
   /// the same id would keep serving the stale cached provider (`get`) or
   /// skip reloading JS (`ensureLoaded` short-circuits on `_loadedPluginIds`).
   Future<void> uninstall(String pluginId) async {
+    _requireOwnList();
+    // Another profile may still have it: then only this profile's copy goes.
+    final p = profiles;
+    if (p != null && !await p.removeOwner(ProfileSources.nsLnr, pluginId)) {
+      return;
+    }
     await service.uninstall(pluginId);
     _providerCache.remove(pluginId);
     _loadedPluginIds.remove(pluginId);
     if (runtimeBuilt) await _runtime!.unloadPlugin(pluginId);
-    // Update badges count installed plugins only.
-    notifyListeners();
   }
 
   /// The plugin's own filter schema (`pluginInfo()['filters']`), forwarded

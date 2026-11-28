@@ -6,42 +6,12 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hive/hive.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
-    show AuthException, AuthRetryableFetchException, UserAttributes;
-import 'package:flutter/foundation.dart';
+    show AuthException, UserAttributes;
 
-import '../../core/boot_network.dart';
-import '../../core/logging/app_logger.dart';
 import '../../core/supabase/auth_user.dart';
 import '../../core/supabase/supabase_service.dart';
 
 enum AuthStatus { unknown, authenticated, unauthenticated }
-
-/// How a Windows sign-up ended ([AuthCubit.signUpDetailed]).
-enum SignUpOutcome {
-  /// The account was created and a session is live.
-  signedIn,
-
-  /// The account was created but the email must be confirmed before login.
-  confirmEmail,
-
-  /// The email already belongs to an account.
-  alreadyRegistered,
-
-  /// Anything else; [AuthState.error] holds the message.
-  failed,
-}
-
-/// Windows sign-up error when the email already has an account.
-const kSignUpAlreadyRegistered =
-    'This email already has an account - log in instead';
-
-/// Windows notice shown on the login view after a sign-up that needs the
-/// email confirmed first.
-const kSignUpConfirmEmail = 'Check your email to confirm, then log in';
-
-/// Windows login error for an account whose email is not confirmed yet.
-const kLoginEmailNotConfirmed =
-    'Confirm your email first - check your inbox, then log in';
 
 /// Auth view-state. [user] is the app-owned [AuthUser] when authenticated;
 /// [avatarUrl] is derived from the `avatar_path` stored in the profile row.
@@ -128,52 +98,20 @@ class AuthCubit extends Cubit<AuthState> {
   /// - network error → keep whatever we have ([hasLiveSession]) so being offline
   ///   doesn't nag for a password.
   Future<bool> ensureFreshSession() async {
-    _lastRefreshWasNetworkError = false;
-    if (_sb.client.auth.currentSession == null) {
+    if (_sb.client.auth.currentSession == null)
       return false; // nothing to refresh
-    }
     try {
-      // Windows: bounded. With no connection the library retries with back-off
-      // for about half a minute before it gives up, and everything waiting on
-      // this froze. Phone and TV keep the library's own wait.
-      final refresh = _sb.client.auth.refreshSession();
-      final res = await (_offlineAware
-          ? refresh.timeout(const Duration(seconds: 8))
-          : refresh);
+      final res = await _sb.client.auth.refreshSession();
       final ok = res.session != null;
-      if (ok && state.needsReconnect) {
+      if (ok && state.needsReconnect)
         emit(state.copyWith(needsReconnect: false));
-      }
       return ok;
-    } on AuthRetryableFetchException catch (_) {
-      // Phone and TV treat this like any other AuthException.
-      if (!_offlineAware) return false;
-      // Windows: the refresh never reached the server. That is no connection,
-      // NOT a dead session; it must not raise "session expired / reconnect".
-      _lastRefreshWasNetworkError = true;
-      return hasLiveSession;
-    } on TimeoutException catch (_) {
-      _lastRefreshWasNetworkError = true;
-      return hasLiveSession;
     } on AuthException catch (_) {
-      // A real answer from the server: the refresh token is dead.
       return false;
-    } catch (e) {
-      _lastRefreshWasNetworkError = _offlineAware && isNetworkFailure(e);
+    } catch (_) {
       return hasLiveSession;
     }
   }
-
-  /// Windows: tells "no connection" apart from "session expired" so being
-  /// offline never raises the reconnect prompt. Uses the target platform so
-  /// phone tests run on a Windows host keep the phone rules.
-  static bool get _offlineAware =>
-      defaultTargetPlatform == TargetPlatform.windows;
-
-  /// True when the last [ensureFreshSession] failed only because the network
-  /// was unreachable. Lets callers tell "you are offline" from "sign in again".
-  bool get lastRefreshWasNetworkError => _lastRefreshWasNetworkError;
-  bool _lastRefreshWasNetworkError = false;
 
   bool _revalidating = false;
   DateTime? _lastRevalidate;
@@ -338,10 +276,6 @@ class AuthCubit extends Cubit<AuthState> {
 
   /// Confirm the Supabase session while preserving cached access when offline.
   Future<void> _validate({required bool hadCache}) async {
-    // Windows: no connection is not a verdict on the session, so leave
-    // everything as it is. The reconnect task runs restore() again when the
-    // network is back, and that validates for real.
-    if (_offlineAware && BootConnectivity.instance.offline.value) return;
     try {
       // Auto-heal: FORCE a fresh token. The stored session can look fine
       // (currentUser set, not clock-expired) yet be unusable — only an actual
@@ -362,10 +296,6 @@ class AuthCubit extends Cubit<AuthState> {
         );
         return;
       }
-
-      // Windows: the refresh failed only because the network dropped
-      // mid-check: no verdict, so do not flag the session as dead.
-      if (_lastRefreshWasNetworkError) return;
 
       if (hadCache) {
         // Keep the user logged-in from cache, but flag that the session is dead
@@ -401,24 +331,12 @@ class AuthCubit extends Cubit<AuthState> {
         password: password,
       );
       return await _emitFromCurrentUser();
-    } on AuthException catch (e) {
-      _logAuthFailure('sign-in', _authExceptionSummary(e));
-      // Windows: an unconfirmed account gets its own message instead of
-      // "Invalid email or password", which sent testers back to sign-up.
-      final unconfirmed =
-          defaultTargetPlatform == TargetPlatform.windows &&
-          e.code == 'email_not_confirmed';
+    } on AuthException {
       emit(
-        state.copyWith(
-          busy: false,
-          error: () => unconfirmed
-              ? kLoginEmailNotConfirmed
-              : 'Invalid email or password',
-        ),
+        state.copyWith(busy: false, error: () => 'Invalid email or password'),
       );
       return false;
-    } catch (e) {
-      _logAuthFailure('sign-in', e.runtimeType.toString());
+    } catch (_) {
       emit(state.copyWith(busy: false, error: () => 'Authentication failed'));
       return false;
     }
@@ -475,63 +393,18 @@ class AuthCubit extends Cubit<AuthState> {
     return true;
   }
 
-  Future<bool> signUp(String name, String email, String password) async =>
-      await _signUp(name, email, password, detailed: false) ==
-      SignUpOutcome.signedIn;
-
-  /// Windows sign-up: like [signUp], but tells the form WHY no account
-  /// session came back instead of a bare "Sign up failed":
-  /// - [SignUpOutcome.confirmEmail]: the account was made but Supabase wants
-  ///   the email confirmed first (no session returned). No error is set.
-  /// - [SignUpOutcome.alreadyRegistered]: the email already has an account
-  ///   (Supabase hides this behind a user with no identities, or answers
-  ///   "user already exists"); [kSignUpAlreadyRegistered] is the error.
-  /// Failures are logged without the email address. Phone and TV keep
-  /// calling [signUp], whose behaviour is unchanged.
-  Future<SignUpOutcome> signUpDetailed(
-    String name,
-    String email,
-    String password,
-  ) => _signUp(name, email, password, detailed: true);
-
-  /// Shared body of [signUp] and [signUpDetailed]. [detailed] turns on the
-  /// Windows outcomes and failure logging; off, it behaves exactly as the
-  /// original [signUp] did.
-  Future<SignUpOutcome> _signUp(
-    String name,
-    String email,
-    String password, {
-    required bool detailed,
-  }) async {
+  Future<bool> signUp(String name, String email, String password) async {
     emit(state.copyWith(busy: true, error: () => null));
     try {
-      final res = await _sb.client.auth.signUp(
+      await _sb.client.auth.signUp(
         email: email,
         password: password,
         data: {'name': name},
       );
       final authUser = _sb.client.auth.currentUser;
       if (authUser == null) {
-        if (!detailed) {
-          emit(state.copyWith(busy: false, error: () => 'Sign up failed'));
-          return SignUpOutcome.failed;
-        }
-        final returned = res.user;
-        if (returned != null && (returned.identities?.isEmpty ?? false)) {
-          _logAuthFailure('sign-up', 'email already registered');
-          emit(
-            state.copyWith(busy: false, error: () => kSignUpAlreadyRegistered),
-          );
-          return SignUpOutcome.alreadyRegistered;
-        }
-        if (returned != null && res.session == null) {
-          _logAuthFailure('sign-up', 'email confirmation required');
-          emit(state.copyWith(busy: false, error: () => null));
-          return SignUpOutcome.confirmEmail;
-        }
-        _logAuthFailure('sign-up', 'no user returned');
         emit(state.copyWith(busy: false, error: () => 'Sign up failed'));
-        return SignUpOutcome.failed;
+        return false;
       }
       await _sb.client.from('profiles').upsert({
         'id': authUser.id,
@@ -547,50 +420,14 @@ class AuthCubit extends Cubit<AuthState> {
           busy: false,
         ),
       );
-      return SignUpOutcome.signedIn;
-    } on AuthException catch (e) {
-      if (detailed) {
-        _logAuthFailure('sign-up', _authExceptionSummary(e));
-        if (_isAlreadyRegistered(e)) {
-          emit(
-            state.copyWith(busy: false, error: () => kSignUpAlreadyRegistered),
-          );
-          return SignUpOutcome.alreadyRegistered;
-        }
-      }
-      emit(state.copyWith(busy: false, error: () => e.message));
-      return SignUpOutcome.failed;
-    } catch (e) {
-      if (detailed) _logAuthFailure('sign-up', e.runtimeType.toString());
-      emit(state.copyWith(busy: false, error: () => 'Something went wrong'));
-      return SignUpOutcome.failed;
-    }
-  }
-
-  /// Windows: clears a shown auth error, e.g. when the form switches between
-  /// sign-in and sign-up so one form's message does not show on the other.
-  void clearError() {
-    if (state.error != null) emit(state.copyWith(error: () => null));
-  }
-
-  /// True when Supabase rejected a sign-up because the email is taken.
-  static bool _isAlreadyRegistered(AuthException e) {
-    if (e.code == 'user_already_exists' || e.code == 'email_exists') {
       return true;
+    } on AuthException catch (e) {
+      emit(state.copyWith(busy: false, error: () => e.message));
+      return false;
+    } catch (_) {
+      emit(state.copyWith(busy: false, error: () => 'Something went wrong'));
+      return false;
     }
-    return e.message.toLowerCase().contains('already registered');
-  }
-
-  /// Error code and HTTP status of [e] for the log. Never the message text,
-  /// which some auth servers echo the email address into.
-  static String _authExceptionSummary(AuthException e) =>
-      'code=${e.code ?? '-'} status=${e.statusCode ?? '-'}';
-
-  /// Writes a Windows sign-in/sign-up failure to the app log. Only the
-  /// action and a reason are logged, never the email address or password.
-  void _logAuthFailure(String action, String reason) {
-    if (defaultTargetPlatform != TargetPlatform.windows) return;
-    AppLogger.instance.log('auth: $action failed ($reason)', level: 'W');
   }
 
   /// Send a password-recovery email via Supabase. Does NOT touch auth state —

@@ -1,8 +1,7 @@
 import 'dart:async';
 
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart'
-    show debugPrint, ValueNotifier, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart' show debugPrint, ValueNotifier;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:get_it/get_it.dart';
 
@@ -280,13 +279,8 @@ class HomeCubit extends Cubit<HomeState> {
     int? limitedSeconds;
     try {
       final homeFuture = _repo.home();
-      // Windows is bounded too: on a dead network an unbounded fetch left
-      // skeleton rows spinning for as long as the slowest request took to give
-      // up. Phone and Android TV keep the upstream unbounded wait.
       sections = isAppleTv
           ? await homeFuture.timeout(const Duration(seconds: 20))
-          : defaultTargetPlatform == TargetPlatform.windows
-          ? await homeFuture.timeout(const Duration(seconds: 25))
           : await homeFuture;
     } on TimeoutException catch (_) {
       debugPrint('[home] load timed out · source=$sourceId');
@@ -325,31 +319,8 @@ class HomeCubit extends Cubit<HomeState> {
 
     // A newer load started while we were fetching — discard this stale result.
     if (isClosed || gen != _gen) return;
-
-    // A failed refresh must never wipe rows that are already on screen. When
-    // nothing came back (no connection, a timeout, a dead source) keep the rows
-    // the page was showing, or else the last good load saved on disk, instead of
-    // replacing them with an empty "offline" screen. Not when a Cloudflare
-    // challenge needs solving: that prompt takes priority over old rows.
-    // Windows only: phone and TV keep showing the empty or offline state.
-    var keptOldRows = false;
-    if (defaultTargetPlatform == TargetPlatform.windows &&
-        sections.isEmpty &&
-        cloudflareUrl == null) {
-      final held = state.sections;
-      final keep = (held != null && held.isNotEmpty)
-          ? held
-          : HomeCache.read(sourceId, cacheKey);
-      if (keep != null && keep.isNotEmpty) {
-        debugPrint('[home] load returned nothing · keeping ${keep.length} rows');
-        sections = keep;
-        keptOldRows = true;
-      }
-    }
-
-    // Remember the good load so the next cold start paints instantly (never the
-    // old rows kept above: they are already what is saved).
-    if (sections.isNotEmpty && !keptOldRows) {
+    // Remember the good load so the next cold start paints instantly.
+    if (sections.isNotEmpty) {
       unawaited(HomeCache.write(sourceId, cacheKey, sections));
     }
     emit(
@@ -398,34 +369,6 @@ class HomeCubit extends Cubit<HomeState> {
       }
     }
     emit(state.copyWith(rows: _mergedRows(sections, kind, library, tracker)));
-  }
-
-  /// Desktop's fixed library panel uses the already-fetched tracker cache,
-  /// independently of the old optional horizontal-row arrangement. Never
-  /// substitute another tracker's account or fetch a second library here.
-  NewEpisodesHomeRow? get desktopReleaseRow {
-    final cached = _trackerCache;
-    final kind = _browseKind;
-    final preferred = layoutTrackerName(_layoutKey);
-    if (cached == null ||
-        kind == null ||
-        (preferred != null && cached.$1 != preferred)) {
-      return null;
-    }
-    for (final row in buildTrackerHomeRows(
-      trackerName: cached.$1,
-      library: cached.$2,
-      kind: kind,
-    )) {
-      if (row is NewEpisodesHomeRow) {
-        // Desktop shows only genuinely recent releases, newest first.
-        final fresh = freshReleases(row.items, kind);
-        return fresh.isEmpty
-            ? null
-            : NewEpisodesHomeRow(items: fresh, trackerName: row.trackerName);
-      }
-    }
-    return null;
   }
 
   /// The sanitized, merged arrangement of one load. Pure given its inputs;

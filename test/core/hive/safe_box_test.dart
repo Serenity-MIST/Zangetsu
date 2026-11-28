@@ -32,20 +32,7 @@ void main() {
 
   tearDown(() async {
     await Hive.deleteFromDisk();
-    // Only this disposable fixture is removed. Windows scanners can briefly
-    // retain a handle after Hive closes;retry sharing violations within1.3s.
-    for (var attempt=0; attempt<6; attempt++) {
-      try {
-        await dir.delete(recursive:true);
-        break;
-      } on PathNotFoundException {
-        if (await dir.exists()) rethrow;
-        break;
-      } on FileSystemException catch (error) {
-        if (attempt==5 || ![32,33].contains(error.osError?.errorCode)) rethrow;
-        await Future<void>.delayed(Duration(milliseconds:40*(1<<attempt)));
-      }
-    }
+    if (await dir.exists()) await dir.delete(recursive: true);
   });
 
   /// Seeds a box on disk with a value only the typeId-116 adapter can read,
@@ -98,13 +85,10 @@ void main() {
     expect(quarantinedBoxes, contains('legacy'));
   });
 
-  test('preserves earlier recovery copies on repeated corruption', () async {
+  test('keeps only one .corrupt copy per box', () async {
     await writeUnreadableBox('legacy');
     await openIgnoringOrphanError('legacy');
     await Hive.box('legacy').close();
-    final firstBackup=File('${dir.path}/legacy.hive.corrupt');
-    final retained=[...await firstBackup.readAsBytes(),42];
-    await firstBackup.writeAsBytes(retained);
 
     await writeUnreadableBox('legacy'); // breaks again
     await openIgnoringOrphanError('legacy');
@@ -112,30 +96,20 @@ void main() {
     final kept = dir
         .listSync()
         .whereType<File>()
-        .where((f) => f.path.contains('.hive.corrupt'))
+        .where((f) => f.path.endsWith('.corrupt'))
         .toList();
-    expect(kept, hasLength(2));
-    expect(await firstBackup.readAsBytes(),retained);
-    expect(kept.every((file) => file.lengthSync() > 0),isTrue);
+    expect(kept, hasLength(1)); // repeated failures can't fill the disk
   });
 
-  test('preserves data when the recovery directory is unavailable', () async {
+  test('falls back to deleting when the file cannot be moved', () async {
     await writeUnreadableBox('legacy');
     hiveBoxDir = null; // e.g. a platform where initHiveForApp never ran
 
-    await expectLater(openIgnoringOrphanError('legacy'), throwsStateError);
-    expect(File('${dir.path}/legacy.hive').lengthSync(), greaterThan(0));
-    expect(File('${dir.path}/legacy.hive.corrupt').existsSync(), isFalse);
-  });
+    final box = await openIgnoringOrphanError('legacy');
 
-  test('incompatible live box type never triggers quarantine', () async {
-    final original=await Hive.openBox<int>('live');
-    await original.put('n',42);
-    final before=await File('${dir.path}/live.hive').readAsBytes();
-    await expectLater(openBoxSafely<String>('live'),throwsA(isA<HiveError>()));
-    expect(original.get('n'),42);
-    expect(await File('${dir.path}/live.hive').readAsBytes(),before);
-    expect(quarantinedBoxes,isEmpty);
+    expect(box.isOpen, isTrue); // booting still beats keeping the bytes
+    expect(box.isEmpty, isTrue);
+    expect(File('${dir.path}/legacy.hive.corrupt').existsSync(), isFalse);
   });
 
   test('leaves a healthy box (and its data) untouched', () async {

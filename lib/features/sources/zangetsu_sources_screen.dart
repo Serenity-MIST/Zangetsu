@@ -3,8 +3,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/app_mode.dart';
 import '../../core/ui/source_icon_tile.dart';
-import '../../core/ui/desktop_settings_surface.dart';
-import '../../core/ui/settings_widgets.dart';
 import '../../core/di/injector.dart';
 import '../../core/models/provider_info.dart';
 import '../../core/playback/playback_prefs.dart';
@@ -20,6 +18,7 @@ import '../../core/tv/tv_text_field.dart';
 import '../../core/ui/source_switcher.dart';
 import '../../core/ui/states.dart';
 import 'bloc/sources_bloc.dart';
+import 'locked_sources_banner.dart';
 import 'bloc/sources_event.dart';
 import 'bloc/sources_state.dart';
 import 'source_settings_screen.dart';

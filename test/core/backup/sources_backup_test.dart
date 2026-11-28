@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,6 +10,8 @@ import 'package:watch_app/core/aniyomi/aniyomi_extension_service.dart';
 import 'package:watch_app/core/aniyomi/aniyomi_provider.dart';
 import 'package:watch_app/core/aniyomi/aniyomi_repo.dart';
 import 'package:watch_app/core/backup/sources_backup.dart';
+import 'package:watch_app/core/di/injector.dart' show sl;
+import 'package:watch_app/core/profiles/profile_sources.dart';
 import 'package:watch_app/core/lnreader/lnreader_extension_service.dart';
 import 'package:watch_app/core/mangayomi/mangayomi_manager.dart';
 import 'package:watch_app/core/mihon/mihon_extension_service.dart';
@@ -63,7 +64,14 @@ class _StubRepos implements ProviderReposRegistry {
   List<ProviderRepo> getAll() => List.unmodifiable(_repos);
 
   @override
-  Future<ProviderRepo> fetchAndCache(String url, {String? customName}) async {
+  List<ProviderRepo> getAllRaw() => List.unmodifiable(_repos);
+
+  @override
+  Future<ProviderRepo> fetchAndCache(
+    String url, {
+    String? customName,
+    bool claim = true,
+  }) async {
     fetchedUrls.add(url);
     if (_throwUrls.contains(url)) {
       throw ProviderRepoException('Simulated network error for $url');
@@ -93,6 +101,9 @@ class _StubProviderRegistry implements ProviderRegistry {
   List<ProviderRegistryEntry> getAll() => List.unmodifiable(_entries);
 
   @override
+  List<ProviderRegistryEntry> getAllInstalled() => List.unmodifiable(_entries);
+
+  @override
   ProviderRegistryEntry? entryFor(String sourceId) =>
       _entries.where((e) => e.name == sourceId).firstOrNull;
 
@@ -105,6 +116,7 @@ class _StubProviderRegistry implements ProviderRegistry {
     String version = '1.0.0',
     String logoUrl = '',
     bool force = false,
+    bool claim = true,
   }) async {
     installedIds.add(sourceId);
     if (_throwSourceIds.contains(sourceId)) {
@@ -272,6 +284,207 @@ void main() {
 
     expect(repos.fetchedUrls, [newUrl]);
     expect(failures, isEmpty);
+  });
+
+  test('merge: a profile on the main list restores nothing', () async {
+    // Restoring adds to the active profile's list; a locked profile has none of
+    // its own, so it would quietly change the main profile's.
+    await sl.reset();
+    await Hive.openBox<dynamic>(ProfileSources.boxName);
+    sl.registerSingleton<ProfileSources>(
+      ProfileSources(activeProfileId: () => 'p2'), // uses primary by default
+    );
+    addTearDown(() => sl.reset());
+
+    final repos = _StubRepos([]);
+    final backup = SourcesBackup(repos, _StubProviderRegistry([]), null);
+    final failures = await backup.merge({
+      'jsRepoUrls': ['https://new-repo.example.com/index.json'],
+      'providers': [],
+      'settings': {},
+    });
+
+    expect(repos.fetchedUrls, isEmpty);
+    expect(failures, [SourcesLockedException.message]);
+  });
+
+  group('per-profile lists', () {
+    late ProfileSources lists;
+    var active = 'default';
+
+    setUp(() async {
+      await sl.reset();
+      await Hive.openBox<dynamic>(ProfileSources.boxName);
+      active = 'default';
+      lists = ProfileSources(activeProfileId: () => active);
+      sl.registerSingleton<ProfileSources>(lists);
+    });
+    tearDown(() => sl.reset());
+
+    test(
+      'build: carries every profile\'s list, not just the active one',
+      () async {
+        await lists.setUsesPrimary('p2', false);
+        active = 'p2';
+        await lists.addOwner(
+          ProfileSources.nsJs,
+          'repo::mine',
+          alreadyOnDevice: false,
+        );
+        await lists.addOwner(
+          ProfileSources.nsAni,
+          'pkg.mine',
+          alreadyOnDevice: false,
+        );
+        await lists.setUsesPrimary('p3', true);
+
+        final backup = SourcesBackup(
+          _StubRepos([_repo('https://a.example/index.json')]),
+          _StubProviderRegistry([
+            _entry(sourceId: 'mine', fileUrl: 'u', repoUrl: 'repo'),
+          ]),
+          null,
+        );
+        final data = backup.build();
+
+        // The whole device's sources are in there, whoever is signed in...
+        expect((data['providers'] as List), hasLength(1));
+        // ...and so is who has what.
+        final out = data['profileSources'] as Map;
+        expect((out['uses'] as Map)['p2'], isFalse);
+        expect(((out['owners'] as Map)['js'] as Map)['repo::mine'], ['p2']);
+        expect(((out['owners'] as Map)['ani'] as Map)['pkg.mine'], ['p2']);
+      },
+    );
+
+    test('merge: restoring does not hand sources to whoever restores, then '
+        'applies the lists', () async {
+      // The backup was made on another device: p2 had its own list.
+      final data = {
+        'jsRepoUrls': ['https://r.example/index.json'],
+        'providers': [
+          {
+            'name': 'only-p2',
+            'url': 'u',
+            'originRepoUrl': 'https://r.example/index.json',
+          },
+        ],
+        'settings': {},
+        'profileSources': {
+          'version': 1,
+          'uses': {'p2': false},
+          'owners': {
+            'js': {
+              'https://r.example/index.json::only-p2': ['p2'],
+            },
+            'repo': {
+              'https://r.example/index.json': ['p2'],
+            },
+          },
+          'off': {},
+        },
+      };
+      final registry = _StubProviderRegistry([]);
+      final backup = SourcesBackup(_StubRepos([]), registry, null);
+
+      // Restored by the MAIN profile.
+      final failures = await backup.merge(data);
+      expect(failures, isEmpty);
+      expect(registry.installedIds, ['only-p2']);
+
+      expect(lists.usesPrimary('p2'), isFalse);
+      active = 'p2';
+      expect(
+        lists.isVisible(
+          ProfileSources.nsJs,
+          'https://r.example/index.json::only-p2',
+        ),
+        isTrue,
+      );
+      active = 'default';
+      expect(
+        lists.isVisible(
+          ProfileSources.nsJs,
+          'https://r.example/index.json::only-p2',
+        ),
+        isFalse,
+        reason: 'p2-only: restoring as the main profile must not claim it',
+      );
+      expect(
+        lists.isVisible(ProfileSources.nsRepo, 'https://r.example/index.json'),
+        isFalse,
+      );
+    });
+
+    test(
+      'merge: a restore never changes a profile that already has a choice',
+      () async {
+        await lists.setUsesPrimary('p2', true); // chose "use primary" here
+        await SourcesBackup(
+          _StubRepos([]),
+          _StubProviderRegistry([]),
+          null,
+        ).merge({
+          'settings': {},
+          'profileSources': {
+            'version': 1,
+            'uses': {'p2': false, 'default': false},
+            'owners': {},
+            'off': {},
+          },
+        });
+        expect(lists.usesPrimary('p2'), isTrue, reason: 'existing choice kept');
+      },
+    );
+
+    test('merge: junk in the lists is skipped, not trusted', () async {
+      final failures =
+          await SourcesBackup(
+            _StubRepos([]),
+            _StubProviderRegistry([]),
+            null,
+          ).merge({
+            'settings': {},
+            'profileSources': {
+              'version': 1,
+              'uses': {'p2': 'yes', 5: true},
+              'owners': {
+                'js': {
+                  'k': 'not-a-list',
+                  7: ['x'],
+                  'ok': ['p2', 3, ''],
+                },
+                'nonsense': {
+                  'k': ['p2'],
+                },
+              },
+              'off': 'garbage',
+            },
+          });
+      expect(failures, isEmpty);
+      expect(lists.owners(ProfileSources.nsJs, 'ok'), ['p2']);
+      expect(
+        lists.owners(ProfileSources.nsJs, 'k'),
+        ['default'],
+        reason: 'no usable owners, so it stays the main profile\'s',
+      );
+    });
+
+    test(
+      'merge: an OLD backup (no lists) still goes to the active profile',
+      () async {
+        await lists.setUsesPrimary('p2', false);
+        active = 'p2';
+        final registry = _StubProviderRegistry([]);
+        await SourcesBackup(_StubRepos([]), registry, null).merge({
+          'providers': [
+            {'name': 's', 'url': 'u', 'originRepoUrl': 'repo'},
+          ],
+          'settings': {},
+        });
+        expect(registry.installedIds, ['s']);
+      },
+    );
   });
 
   // ── (d) a provider install failure is recorded and does not abort ───────────
@@ -676,167 +889,6 @@ void main() {
 
     expect(failures, isEmpty);
   });
-
-  // ── Windows staged restore: quick part, then a queue of installs ──────────
-
-  AniyomiRepoEntry aniEntry(String pkg, String name) => AniyomiRepoEntry(
-    name: name,
-    pkg: pkg,
-    apk: '$pkg.apk',
-    lang: 'en',
-    version: '1.0',
-    code: 1,
-    nsfw: false,
-    sources: const [],
-    repoBaseUrl: 'https://repo.example/main',
-  );
-
-  test('mergeWithoutInstalls adds repos and JS sources but installs no '
-      'extension', () async {
-    await Hive.openBox<dynamic>(AniyomiExtensionService.installedBoxName);
-    final ani = _StubAniyomiService();
-    final registry = _StubProviderRegistry([]);
-    final backup = SourcesBackup(
-      _StubRepos([]),
-      registry,
-      null,
-      aniyomi: ani,
-      fetchAniyomiIndex: (url) async => [aniEntry('p.anikoto', 'Anikoto')],
-    );
-    final failures = await backup.mergeWithoutInstalls({
-      'aniyomiRepoUrls': ['https://repo.example/main'],
-      'aniyomiPkgs': ['p.anikoto'],
-      'providers': [
-        {'name': 'js1', 'url': 'https://cdn.example/js1.js'},
-      ],
-      'settings': {
-        'repo::js1': {'domain': 'a.example'},
-      },
-    });
-    expect(failures, isEmpty);
-    expect(registry.installedIds, ['js1']);
-    expect(ani.installedPkgs, isEmpty);
-    expect(Hive.box<String>('aniyomi_repos').values, [
-      'https://repo.example/main',
-    ]);
-    expect(Hive.box<Map>('provider_settings').get('repo::js1'), {
-      'domain': 'a.example',
-    });
-  });
-
-  test('planInstalls queues found extensions and reports missing ones',
-      () async {
-    await Hive.openBox<dynamic>(AniyomiExtensionService.installedBoxName);
-    final ani = _StubAniyomiService();
-    final backup = SourcesBackup(
-      _StubRepos([]),
-      _StubProviderRegistry([]),
-      null,
-      aniyomi: ani,
-      fetchAniyomiIndex: (url) async => [aniEntry('p.anikoto', 'Anikoto')],
-    );
-    final plan = await backup.planInstalls({
-      'aniyomiRepoUrls': ['https://repo.example/main'],
-      'aniyomiPkgs': ['p.anikoto', 'p.ghost'],
-    });
-    expect(plan.tasks.map((t) => t.name), ['Anikoto']);
-    expect(plan.tasks.single.kind, SourceInstallKind.aniyomi);
-    expect(plan.failures, ['Aniyomi extension: p.ghost']);
-    expect(ani.installedPkgs, isEmpty); // planning installs nothing
-
-    final summary = await runSourceInstalls(plan.tasks);
-    expect(summary.installed, 1);
-    expect(ani.installedPkgs, ['p.anikoto']);
-  });
-
-  test('planInstalls gives up on a repo index that does not answer', () async {
-    await Hive.openBox<dynamic>(AniyomiExtensionService.installedBoxName);
-    final backup = SourcesBackup(
-      _StubRepos([]),
-      _StubProviderRegistry([]),
-      null,
-      aniyomi: _StubAniyomiService(),
-      fetchAniyomiIndex: (url) => Completer<List<AniyomiRepoEntry>>().future,
-    );
-    final plan = await backup.planInstalls(
-      {
-        'aniyomiRepoUrls': ['https://dead.example/main'],
-        'aniyomiPkgs': ['p.anikoto'],
-      },
-      lookupTimeout: const Duration(milliseconds: 30),
-    );
-    expect(plan.tasks, isEmpty);
-    expect(plan.failures, ['Aniyomi extension: p.anikoto']);
-  });
-
-  test('mergeWithoutInstalls gives up on a repo or provider that hangs',
-      () async {
-    final backup = SourcesBackup(
-      _HangingRepos(),
-      _HangingProviderRegistry(),
-      null,
-    );
-    final failures = await backup.mergeWithoutInstalls(
-      {
-        'jsRepoUrls': ['https://dead.example/index.json'],
-        'providers': [
-          {'name': 'js1', 'url': 'https://cdn.example/js1.js'},
-        ],
-      },
-      stepTimeout: const Duration(milliseconds: 30),
-    );
-    expect(failures, [
-      'Provider repo: https://dead.example/index.json (timed out)',
-      'Provider: js1 (timed out)',
-    ]);
-  });
-
-  test('planInstalls stops looking repos up once cancelled', () async {
-    await Hive.openBox<dynamic>(AniyomiExtensionService.installedBoxName);
-    final looked = <String>[];
-    final cancel = SourceInstallCancel();
-    final backup = SourcesBackup(
-      _StubRepos([]),
-      _StubProviderRegistry([]),
-      null,
-      aniyomi: _StubAniyomiService(),
-      fetchAniyomiIndex: (url) async {
-        looked.add(url);
-        cancel.cancel(); // the user presses Cancel during the first lookup
-        return const [];
-      },
-    );
-    await backup.planInstalls({
-      'aniyomiRepoUrls': ['https://a.example/main', 'https://b.example/main'],
-      'aniyomiPkgs': ['p.anikoto'],
-    }, cancel: cancel);
-    expect(looked, ['https://a.example/main']);
-  });
-}
-
-/// Repo registry whose fetches never finish, like a dead repo host.
-class _HangingRepos extends _StubRepos {
-  _HangingRepos() : super([]);
-
-  @override
-  Future<ProviderRepo> fetchAndCache(String url, {String? customName}) =>
-      Completer<ProviderRepo>().future;
-}
-
-/// Provider registry whose installs never finish.
-class _HangingProviderRegistry extends _StubProviderRegistry {
-  _HangingProviderRegistry() : super([]);
-
-  @override
-  Future<ProviderRegistryEntry> install({
-    required String sourceId,
-    required String fileUrl,
-    String repoUrl = '',
-    String displayName = '',
-    String version = '1.0.0',
-    String logoUrl = '',
-    bool force = false,
-  }) => Completer<ProviderRegistryEntry>().future;
 }
 
 /// Stub [AniyomiExtensionService]: records installFromRepo calls and pretends
@@ -851,6 +903,7 @@ class _StubAniyomiService implements AniyomiExtensionService {
     Directory? apkDirectory,
     Future<void> Function(String url, String savePath)? downloader,
     AniyomiManager? manager,
+    bool claim = true,
   }) async {
     installedPkgs.add(entry.pkg);
     // Non-empty result = success; the codec only checks isEmpty.
@@ -883,6 +936,7 @@ class _StubMihonService implements MihonExtensionService {
     Directory? apkDirectory,
     Future<void> Function(String url, String savePath)? downloader,
     MihonManager? manager,
+    bool claim = true,
   }) async {
     installedPkgs.add(entry.pkg);
     // Non-empty result = success; the codec only checks isEmpty.

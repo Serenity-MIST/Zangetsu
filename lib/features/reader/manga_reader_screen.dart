@@ -1,6 +1,3 @@
-import '../../core/playback/list_auto_status.dart';
-import '../../core/desktop/extension_runtime.dart';
-import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -23,14 +20,6 @@ import 'package:gal/gal.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/di/injector.dart';
-// Windows reader additions: graphite context menus, image clipboard,
-// reader keys and the chapter downloader for the chapter panel.
-import '../../core/desktop/desktop_context_menu.dart';
-import '../../core/desktop/desktop_image_clipboard.dart';
-import '../../core/desktop/desktop_shortcuts.dart';
-import '../../core/download/chapter_download_store.dart';
-import '../../core/download/chapter_downloader.dart';
-import '../../core/mode/content_mode.dart';
 import '../../core/error/exceptions.dart';
 import '../../core/mangayomi/mangayomi_cloudflare.dart';
 import '../../core/models/episode.dart';
@@ -61,9 +50,6 @@ import '../../core/theme/app_text.dart';
 import '../../core/tracker/tracker.dart';
 import '../../core/tracker/tracker_hub.dart';
 import 'reader_chrome.dart';
-import 'desktop_chapter_list_panel.dart';
-import 'desktop_reader_input.dart';
-import 'desktop_page_scroller.dart';
 import 'reader_auto_scroll.dart';
 import 'reader_auto_scroll_ui.dart';
 import 'reader_comfort.dart';
@@ -165,7 +151,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   bool _loading = true;
   String? _error;
   String? _cloudflareUrl;
-  int _pageRetry = 0;
   bool _solvingCloudflare = false;
 
   /// Every page currently in the strip — which, once you read past the end of
@@ -271,14 +256,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
 
   bool get _lockPagedScroll => _pagedPinchActive || _pagedZoomed;
 
-  /// Windows: scroll views of the paged items whose fit overflows the window,
-  /// by PageView item index, so keys can scroll the page on screen.
-  final Map<int, DesktopPageScrollerState> _desktopScrollers = {};
-
-  /// Windows: the last page step went backwards, so the page arriving opens
-  /// at its bottom and reading upwards carries on where it left off.
-  bool _desktopArrivedBackward = false;
-
   // Webtoon (vertical) pinch-zoom. The strip stays a lazy ListView for
   // one-finger scrolling; a two-finger pinch drives this scale/offset which a
   // Transform applies over the whole list. See _buildVertical.
@@ -382,9 +359,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     }
     _pageIndexVN.dispose();
     _scrollTickVN.dispose();
-    // Windows zoom badge (reader-5) and its hide timer.
-    _zoomBadgeTimer?.cancel();
-    _zoomBadge.dispose();
     super.dispose();
   }
 
@@ -496,13 +470,10 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     } on CloudflareRequiredException catch (error) {
       if (!mounted) return;
       setState(() {
-        // Mangayomi gets upstream's dedicated Cloudflare panel everywhere;
-        // Windows also offers verification for every other source.
-        final mangayomi = widget.sourceId.startsWith('mg:');
-        if (mangayomi || _desktopReader) _cloudflareUrl = error.url;
-        _error = !mangayomi && _desktopReader
-            ? 'Complete source verification to load this chapter.'
-            : kChapterLoadFailedMessage;
+        _error = kChapterLoadFailedMessage;
+        if (widget.sourceId.startsWith('mg:')) {
+          _cloudflareUrl = error.url;
+        }
         _loading = false;
       });
     } catch (_) {
@@ -530,15 +501,10 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   Future<List<PageImage>> _fetchPages() async {
     for (var attempt = 1; attempt <= _loadAttempts; attempt++) {
       try {
-        final request = sl<SourceRepository>().pages(
+        final pages = await sl<SourceRepository>().pages(
           _chapter.url,
           sourceId: widget.sourceId,
         );
-        // Windows: a desktop extension that never answers fails the attempt
-        // instead of leaving the reader loading. Phone waits as before.
-        final pages = _desktopReader
-            ? await request.timeout(const Duration(seconds: 35))
-            : await request;
         if (pages.isNotEmpty || attempt == _loadAttempts) return pages;
         // An empty list from a chapter that plainly has pages is the same
         // transient failure wearing a different hat — worth one more go.
@@ -625,30 +591,8 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// it picks up an orientation/window change for free.
   int _decodeWidth(BuildContext context) {
     final mq = MediaQuery.of(context);
-    // Windows double-page spreads use the whole window (reader-8), so each
-    // page gets half of it; single pages stay capped at the paged column.
-    final desktopWidth = _desktopReader && _activeSpreads() != null
-        ? mq.size.width / 2
-        : math.min(mq.size.width, _kDesktopPagedMaxWidth);
-    return readerDecodeWidth(
-      ((Platform.isWindows ? desktopWidth : mq.size.width) *
-              mq.devicePixelRatio)
-          .round(),
-    );
+    return readerDecodeWidth((mq.size.width * mq.devicePixelRatio).round());
   }
-
-  /// Width cap of the Windows paged column (single pages).
-  static const double _kDesktopPagedMaxWidth = 1040;
-
-  /// Width cap of the Windows long strip for this series: the per-series
-  /// 'Page width' (reader-5) or the default. The strip, its decode width and
-  /// its reserved page heights all read this, so they stay in step.
-  double get _desktopStripMaxWidth => sl.isRegistered<ReaderOverrideStore>()
-      ? sl<ReaderOverrideStore>().effectivePageWidth(
-          widget.sourceId,
-          widget.showId,
-        )
-      : ReaderOverrideStore.defaultPageWidth;
 
   /// Decode width for a page in the WEBTOON strip — see [webtoonZoomHeadroom].
   ///
@@ -659,13 +603,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// gesture for the same frames.
   int _webtoonDecodeWidth(BuildContext context) {
     final mq = MediaQuery.of(context);
-    // Same cap as the strip itself (per-series page width on Windows).
-    final device =
-        ((Platform.isWindows
-                    ? math.min(mq.size.width, _desktopStripMaxWidth)
-                    : mq.size.width) *
-                mq.devicePixelRatio)
-            .round();
+    final device = (mq.size.width * mq.devicePixelRatio).round();
     return readerDecodeWidth(
       device,
       zoomHeadroom: webtoonZoomHeadroom(_wZooming ? 1.0 : _wScale),
@@ -699,14 +637,21 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     // The visible page goes in at [PagePriority.current] so it always wins;
     // the rest queue behind it in reading order. Anything still waiting that
     // the reader has since scrolled away from is dropped.
-    final keep = <String>{for (final i in window) pages[i].url};
+    final prefs = sl<ReaderPrefs>();
+    final inspect =
+        prefs.cropBorders ||
+        const {'smart', 'height', 'original'}.contains(_effectiveFit(prefs));
+    String queueKey(PageImage page) =>
+        inspect ? 'inspect:${prefs.cropBorders}:$width:${page.url}' : page.url;
+    final keep = <String>{for (final i in window) queueKey(pages[i])};
     _pageQueue.keepOnly(keep);
     for (final i in window) {
       final p = pages[i];
       // add starts the worker synchronously, so its task must already exist.
-      _queueTasks[p.url] = () => _fetchPageBytes(p, i, width);
+      final key = queueKey(p);
+      _queueTasks[key] = () => _fetchPageBytes(p, i, width);
       _pageQueue.add(
-        p.url,
+        key,
         i == index ? PagePriority.current : PagePriority.adjacent,
       );
     }
@@ -843,7 +788,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     // Trimming borders means looking at the pixels, which the header-only
     // path below deliberately never does. Opting in to the crop is opting in
     // to that decode.
-    if (_drawnLocally(p) || sl<ReaderPrefs>().cropBorders) {
+    if (_drawnLocally(p) ||
+        sl<ReaderPrefs>().cropBorders ||
+        _effectiveFit(sl<ReaderPrefs>()) == 'smart' ||
+        _effectiveFit(sl<ReaderPrefs>()) == 'height' ||
+        _effectiveFit(sl<ReaderPrefs>()) == 'original') {
       await _measureFromProvider(p, width);
       return;
     }
@@ -873,25 +822,26 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// then drawing a cropped image would just move the flat band from inside
   /// the picture to underneath it.
   Future<void> _recordShape(String url, ui.Image image, int w, int h) async {
-    var aspect = h / w;
-    if (sl<ReaderPrefs>().cropBorders) {
+    if (sl<ReaderPrefs>().cropBorders && !_cropChecked.contains(url)) {
       try {
         final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-        final bytes = data?.buffer.asUint8List();
-        if (bytes != null) {
-          final r = findContentRect(bytes, w, h);
+        if (!mounted || !sl<ReaderPrefs>().cropBorders) return;
+        if (data != null) {
+          final r = findContentRect(data.buffer.asUint8List(), w, h);
           final cw = r.right - r.left, ch = r.bottom - r.top;
           if (cw > 0 && ch > 0 && (cw != w || ch != h)) {
             _crop[url] = (x: r.left / w, y: r.top / h, w: cw / w, h: ch / h);
-            aspect = ch / cw;
           }
+          _cropChecked.add(url);
         }
       } catch (_) {
-        // Un-inspectable page: draw it whole, which is what used to happen.
+        // Keep displaying the full image if reading its pixels fails.
       }
     }
-    if (!mounted || _aspect.containsKey(url)) return;
-    _aspect[url] = aspect;
+    if (!mounted) return;
+    _decodedSize[url] = Size(w.toDouble(), h.toDouble());
+    final crop = sl<ReaderPrefs>().cropBorders ? _crop[url] : null;
+    _aspect[url] = crop == null ? h / w : (h * crop.h) / (w * crop.w);
     _flushAspects();
   }
 
@@ -903,18 +853,28 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// anyway, and why [ReaderImageBudget] raises the image cache while a chapter
   /// is open.
   Future<void> _measureFromProvider(PageImage p, int width) async {
-    if (!mounted || _aspect.containsKey(p.url)) return;
+    if (!mounted ||
+        (_decodedSize.containsKey(p.url) &&
+            (!sl<ReaderPrefs>().cropBorders || _cropChecked.contains(p.url)))) {
+      return;
+    }
     final done = Completer<void>();
     final stream = _pageProvider(p, width).resolve(ImageConfiguration.empty);
     late final ImageStreamListener listener;
     listener = ImageStreamListener(
       (info, _) {
         final w = info.image.width, h = info.image.height;
-        if (mounted && w > 0 && h > 0 && !_aspect.containsKey(p.url)) {
-          unawaited(_recordShape(p.url, info.image, w, h));
-        }
         stream.removeListener(listener);
-        if (!done.isCompleted) done.complete();
+        unawaited(() async {
+          try {
+            if (mounted && w > 0 && h > 0) {
+              await _recordShape(p.url, info.image, w, h);
+            }
+          } finally {
+            info.dispose();
+            if (!done.isCompleted) done.complete();
+          }
+        }());
       },
       onError: (_, _) {
         stream.removeListener(listener);
@@ -1028,9 +988,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
       if (!mounted) return;
       if (!_verticalController.hasClients) {
         setState(() {});
-        // Windows double-page: a page now known to be wide may regroup the
-        // spreads; keep the view on the page being read (reader-8).
-        _reanchorSpreadsIfChanged();
         return;
       }
       // Never while the finger is down or the fling is running. setState here
@@ -1657,73 +1614,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     final dir = _effectiveDirection(prefs);
     if (dir == 'vertical') return null;
     if (MediaQuery.orientationOf(context) != Orientation.landscape) return null;
-    final rtl = dir == 'rtl';
-    // Phones keep the old pairing exactly.
-    if (!_desktopReader) {
-      return pairPages(pages.length, rtl: rtl, wide: const {});
-    }
-    // Windows (reader-8): a page measured wider than tall is already a full
-    // spread, so it stands alone instead of being squeezed beside a
-    // neighbour. Shapes come from the sizes the reader already measures.
-    final wide = <int>{
-      for (var i = 0; i < pages.length; i++)
-        if ((_aspect[pages[i].url] ?? 2) < _kWideSpreadAspect) i,
-    };
-    var spreads = pairPages(pages.length, rtl: rtl, wide: wide);
-    if (_shiftSpread) {
-      // 'Shift spread by one page': the first page that would be paired
-      // stands alone instead, so every later pair moves along by one.
-      final firstPair = spreads.indexWhere((s) => s.length == 2);
-      if (firstPair >= 0) {
-        final lowest = spreads[firstPair].reduce(math.min);
-        spreads = pairPages(pages.length, rtl: rtl, wide: {...wide, lowest});
-      }
-    }
-    return spreads;
-  }
-
-  /// Height/width below which a page counts as a two-page spread scan. A
-  /// print page is about 1.4; a scanned spread is about 0.7.
-  static const double _kWideSpreadAspect = 1.0;
-
-  /// This series' 'Shift spread by one page' setting (reader-8).
-  bool get _shiftSpread => sl.isRegistered<ReaderOverrideStore>()
-      ? sl<ReaderOverrideStore>().shiftSpread(widget.sourceId, widget.showId)
-      : false;
-
-  /// Flips the series' spread shift and keeps the reader on the same page.
-  Future<void> _toggleShiftSpread() async {
-    if (!sl.isRegistered<ReaderOverrideStore>()) return;
-    final on = !_shiftSpread;
-    await sl<ReaderOverrideStore>().setShiftSpread(
-      widget.sourceId,
-      widget.showId,
-      on,
-    );
-    if (!mounted) return;
-    setState(() {});
-    _syncControllersAfterDirectionChange();
-    _flashZoomBadge(
-      on
-          ? context.l10n.spreadsShifted
-          : context.l10n.spreadsNotShifted,
-    );
-  }
-
-  /// Spread grouping the PageView was last built with (Windows), so a page
-  /// measured wide later re-anchors the view instead of jumping a spread.
-  String? _lastSpreadLayout;
-
-  /// Windows: after new page shapes arrive, if the double-page grouping
-  /// changed, keep the PageView on the spread holding the current page.
-  void _reanchorSpreadsIfChanged() {
-    if (!_desktopReader) return;
-    final spreads = _activeSpreads();
-    final layout = spreads?.map((s) => s.join(',')).join('|');
-    if (layout == _lastSpreadLayout) return;
-    _lastSpreadLayout = layout;
-    if (spreads == null) return;
-    _syncControllersAfterDirectionChange();
+    return pairPages(pages.length, rtl: dir == 'rtl', wide: const {});
   }
 
   /// The index of the spread that contains real page [page]. Falls back to 0
@@ -1757,6 +1648,8 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// True pixel size, for pages that may be tiled. [_aspect] keeps only the
   /// ratio, but a tile crop is addressed in the file's own pixels.
   final Map<String, Size> _pixelSize = {};
+  final Map<String, Size> _decodedSize = {};
+  final Set<String> _cropChecked = {};
 
   /// The on-disk file backing a page, once [PageFileCache] has one. Tiling
   /// needs a file descriptor; most pages do not start with one.
@@ -1931,21 +1824,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
       ),
       flush: flush,
     );
-    // Windows: keeps My List in step with reading (Plan to read -> Reading,
-    // the last chapter of a finished series -> Completed). No-op elsewhere.
-    if (defaultTargetPlatform == TargetPlatform.windows) {
-      unawaited(
-        ListAutoStatus.instance.onReadProgress(
-          widget.showUrl,
-          ep.number,
-          finished: sl<ReadStore>().finished(
-            widget.sourceId,
-            widget.showId,
-            ep.id,
-          ),
-        ),
-      );
-    }
     if (sl<ReadStore>().finished(widget.sourceId, widget.showId, ep.id)) {
       _maybeScrobble(ep);
     }
@@ -2003,7 +1881,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
       _chapterAspect = null;
       _measuredFirstPage = false;
       _error = null;
-      _cloudflareUrl = null;
       _looksLikeWebtoon = null;
       _warmedNext = false;
       _pageIndex = 0;
@@ -2018,9 +1895,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
       _wZooming = false;
       _pagedPinchActive = false;
       _pagedZoomed = false;
-      // Windows Ctrl zoom of Width/Smart pages starts over too (reader-5).
-      _overflowZoom = 1.0;
-      _pagedItemContexts.clear();
     });
     _load();
   }
@@ -2058,13 +1932,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     _saveProgress(flush: false);
   }
 
-  /// UI input follows Flutter's platform; native transport still follows the OS.
-  bool get _desktopReader => defaultTargetPlatform == TargetPlatform.windows;
-
-  void _toggleChrome() {
-    if (_desktopReader) return;
-    setState(() => _chromeVisible = !_chromeVisible);
-  }
+  void _toggleChrome() => setState(() => _chromeVisible = !_chromeVisible);
 
   /// The direction this chapter is actually shown with, in priority order:
   /// this series' own override (set from the settings sheet's Direction
@@ -2127,7 +1995,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// widget says nothing about where on the SCREEN the finger went. Zones are
   /// normalised, so this is the one measurement that works in every mode.
   void _dispatchTap(Offset global) {
-    if (_desktopReader) return;
     final size = MediaQuery.sizeOf(context);
     if (size.width <= 0 || size.height <= 0) return;
     final prefs = sl<ReaderPrefs>();
@@ -2242,600 +2109,54 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   Widget build(BuildContext context) {
     final prefs = sl<ReaderPrefs>();
     final pageTotal = _activeSpreads()?.length ?? _pages?.length ?? 0;
-    final direction = _effectiveDirection(prefs);
     return Scaffold(
       backgroundColor: readerBgColor(prefs.mangaBackground),
-      body: _desktopReader
-          ? DesktopReaderInput(
-              key: _desktopInputKey,
-              direction: direction,
-              // The wheel moves the strip at once; keys glide (reader-3).
-              onVerticalScroll: _desktopScroll,
-              onVerticalKeyScroll: _desktopKeyScroll,
-              onPageStep: _desktopPage,
-              // reader-4: the reader.* keys (N/P, ] / [, C, S, A, Backspace,
-              // F/F11, M, '?') come from DesktopShortcuts in the input
-              // widget; bars, back and help use its defaults.
-              // F / F11 go through ReaderComfortMixin so the window is put
-              // back the way it was when the reader closes.
-              onToggleFullscreen: toggleReaderFullscreen,
-              onNextChapter: () => _goToChapter(_nextIndex),
-              onPreviousChapter: () => _goToChapter(_prevIndex),
-              onChapterList: _openChapterSheet,
-              onSettings: () => unawaited(_openSettingsSheet()),
-              onAutoScroll: () => _setAutoScroll(!_autoScroll.running.value),
-              // reader-5: Ctrl+= / Ctrl+- / Ctrl+0.
-              onZoomBy: _desktopZoomBy,
-              onZoomReset: _desktopZoomReset,
-              // reader-7: click the page to turn it (tap-zone layout).
-              onPageClick: _desktopPageClick,
-              // A double click zooms the page, so a single click waits out
-              // the double-click interval before it turns the page.
-              deferClicks: true,
-              builder: (top, bottom) => DesktopReaderKeyScope(
-                onKey: _desktopKey,
-                child: _buildReaderStack(
-                  prefs,
-                  pageTotal: pageTotal,
-                  topVisible: top,
-                  bottomVisible: bottom,
-                ),
-              ),
-            )
-          : _buildReaderStack(prefs, pageTotal: pageTotal),
-    );
-  }
-
-  /// Lets the reader reach the Windows input widget: its bar pinning (for
-  /// the middle click zone) and its box (to place zoom focal points).
-  final GlobalKey<DesktopReaderInputState> _desktopInputKey =
-      GlobalKey<DesktopReaderInputState>();
-
-  /// Wheel scrolling of the strip: immediate, like any scroll view.
-  void _desktopScroll(double delta) {
-    if (!_verticalController.hasClients) return;
-    final position = _verticalController.position;
-    _verticalController.jumpTo(
-      (position.pixels + delta).clamp(
-        position.minScrollExtent,
-        position.maxScrollExtent,
-      ),
-    );
-  }
-
-  /// Keyboard and side-button scrolling of the strip: a short glide so the
-  /// eye can follow it (reader-3 B).
-  void _desktopKeyScroll(double delta) {
-    unawaited(desktopAnimatedScrollBy(_verticalController, delta));
-  }
-
-  /// PageController handles both individual pages and landscape spreads.
-  ///
-  /// reader-6 A: 'next' on the end-of-chapter page opens the next chapter,
-  /// so reading by keyboard (or wheel, or click) never stalls there.
-  void _desktopPage(bool forward) {
-    if (!_pageController.hasClients || _loading) return;
-    if (forward && _onChapterEndPage) {
-      _goToChapter(_nextIndex);
-      return;
-    }
-    // Read by the arriving page's DesktopPageScroller as it is built.
-    _desktopArrivedBackward = !forward;
-    final Future<void> turn;
-    if (forward) {
-      turn = _pageController.nextPage(
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
-      );
-    } else {
-      turn = _pageController.previousPage(
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
-      );
-    }
-    // Only the page this step arrives at may open at its bottom.
-    // Cleared after the frame that lays the arriving page out: a short turn
-    // can finish before that frame's layout, which would clear it too early.
-    unawaited(
-      turn.whenComplete(() {
-        WidgetsBinding.instance
-          ..addPostFrameCallback((_) => _desktopArrivedBackward = false)
-          ..scheduleFrame();
-      }),
-    );
-  }
-
-  /// True while the paged view shows the extra end-of-chapter page.
-  bool get _onChapterEndPage {
-    final pages = _pages;
-    if (pages == null || !_hasTransitionPage || !_pageController.hasClients) {
-      return false;
-    }
-    final count = _activeSpreads()?.length ?? pages.length;
-    final item = _pageController.page?.round() ?? 0;
-    return item >= count;
-  }
-
-  /// The scroll view of the paged item on screen, when its fit overflows.
-  DesktopPageScrollerState? get _currentDesktopScroller {
-    if (!_pageController.hasClients) return null;
-    final item = _pageController.page?.round();
-    return item == null ? null : _desktopScrollers[item];
-  }
-
-  /// Windows keys handled ahead of DesktopReaderInput: arrows, PageUp/PageDown,
-  /// Space and Home/End scroll inside a page taller than the window, and only
-  /// at its edge do PageUp/PageDown/Space turn the page. Keys ignored here
-  /// still reach DesktopReaderInput, so Left/Right paging is unchanged.
-  KeyEventResult _desktopKey(KeyEvent event) {
-    if (_loading || _pages == null) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    final shift = HardwareKeyboard.instance.isShiftPressed;
-    final vertical = _effectiveDirection(sl<ReaderPrefs>()) == 'vertical';
-    // reader-8: O shifts double-page spreads by one page (paged only).
-    if (!vertical && DesktopShortcuts.matches('reader.shiftSpread', event)) {
-      if (event is KeyDownEvent) unawaited(_toggleShiftSpread());
-      return KeyEventResult.handled;
-    }
-    // reader.firstPage / reader.lastPage (Home / End) when there is no tall
-    // page to scroll to its edge first.
-    final first = DesktopShortcuts.matches('reader.firstPage', event);
-    final last = DesktopShortcuts.matches('reader.lastPage', event);
-    if (vertical) {
-      if (first || last) {
-        if (event is KeyDownEvent) _desktopJumpToEdgePage(last: last);
-        return KeyEventResult.handled;
-      }
-      // The strip already scrolls on arrows/PageUp/PageDown; Space joins them.
-      if (key != LogicalKeyboardKey.space) return KeyEventResult.ignored;
-      final height = _verticalController.hasClients
-          ? _verticalController.position.viewportDimension
-          : MediaQuery.sizeOf(context).height;
-      _desktopKeyScroll((shift ? -0.85 : 0.85) * height);
-      return KeyEventResult.handled;
-    }
-    final scroller = _currentDesktopScroller;
-    if (key == LogicalKeyboardKey.arrowDown ||
-        key == LogicalKeyboardKey.arrowUp) {
-      // Arrows only scroll, so holding one never flips through pages.
-      if (scroller == null) return KeyEventResult.ignored;
-      scroller.scrollBy(
-        key == LogicalKeyboardKey.arrowDown
-            ? kDesktopArrowScrollStep
-            : -kDesktopArrowScrollStep,
-        animate: true,
-      );
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.pageDown ||
-        key == LogicalKeyboardKey.pageUp ||
-        key == LogicalKeyboardKey.space) {
-      final forward =
-          key == LogicalKeyboardKey.pageDown ||
-          (key == LogicalKeyboardKey.space && !shift);
-      final step = (scroller?.viewportHeight ?? 0) * 0.85;
-      if (scroller != null &&
-          scroller.scrollBy(forward ? step : -step, animate: true)) {
-        return KeyEventResult.handled;
-      }
-      if (key != LogicalKeyboardKey.space) return KeyEventResult.ignored;
-      _desktopPage(forward);
-      return KeyEventResult.handled;
-    }
-    if (first || last) {
-      final moved = scroller?.jumpToEdge(end: last) ?? false;
-      if (!moved && event is KeyDownEvent) _desktopJumpToEdgePage(last: last);
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
-  /// Home / End: the chapter's first or last page, saved like a slider seek.
-  void _desktopJumpToEdgePage({required bool last}) {
-    final pages = _pages;
-    if (pages == null || pages.isEmpty) return;
-    // Within the chapter being read, even when the strip holds the next one.
-    final slot = _slotAt(_pageIndex);
-    final start = _pageIndex - (slot?.pageInChapter ?? _pageIndex);
-    final count = slot?.chapterPages ?? pages.length;
-    final target = last ? start + count - 1 : start;
-    _seekToPage(target);
-    _commitSeek(target);
-  }
-
-  /// reader-7: a left click on the page, from DesktopReaderInput. Uses the
-  /// existing paged tap-zone layout (mirrored for right-to-left): the side
-  /// zones turn the page, the middle pins the bars. Only in paged reading,
-  /// and only while 'Click to turn pages' is on.
-  void _desktopPageClick(Offset local, Size size) {
-    if (!mounted || _loading || _pages == null) return;
-    if (size.width <= 0 || size.height <= 0) return;
-    final prefs = sl<ReaderPrefs>();
-    final mode = _effectiveDirection(prefs);
-    if (mode == 'vertical' || !prefs.clickToTurn) return;
-    final action = prefs
-        .tapZonesForMode(mode)
-        .actionAt(
-          Offset(
-            (local.dx / size.width).clamp(0.0, 1.0),
-            (local.dy / size.height).clamp(0.0, 1.0),
-          ),
-          rtl: mode == 'rtl',
-        );
-    switch (action) {
-      case ReaderAction.nextPage:
-        _desktopPage(true);
-      case ReaderAction.prevPage:
-        _desktopPage(false);
-      case ReaderAction.toggleMenu:
-        _desktopInputKey.currentState?.toggleBars();
-      default:
-        _runReaderAction(action);
-    }
-  }
-
-  // ---------------------------------------------------------------------
-  // Windows zoom (reader-5)
-  // ---------------------------------------------------------------------
-
-  /// Zoom step for one Ctrl+wheel notch.
-  static const double _kWheelZoomStep = 1.1;
-
-  /// Largest paged zoom.
-  static const double _kMaxPagedZoom = 5.0;
-
-  /// Paged zoom of the Width/Smart fits, which draw pages inside a
-  /// [DesktopPageScroller] instead of a zoom transform: pages are laid out
-  /// this much wider and the scroller pans them. Reset per chapter.
-  double _overflowZoom = 1.0;
-
-  /// The paged item's build context per page index, to find the box of the
-  /// page under the cursor for a zoom.
-  final Map<int, BuildContext> _pagedItemContexts = {};
-
-  /// Ctrl+= / Ctrl+- from DesktopReaderInput. [focal] is the mouse position
-  /// inside that widget; it becomes a global point for the page under it.
-  void _desktopZoomBy(double factor, Offset? focal) {
-    Offset? global;
-    final box = _desktopInputKey.currentContext?.findRenderObject();
-    if (focal != null && box is RenderBox && box.hasSize) {
-      global = box.localToGlobal(focal);
-    }
-    _zoomAt(factor, global);
-  }
-
-  /// Applies a zoom step around [global] (or the page centre): the strip's
-  /// page width in long-strip mode, the page itself in paged mode.
-  void _zoomAt(double factor, Offset? global) {
-    if (_loading || _pages == null) return;
-    if (_effectiveDirection(sl<ReaderPrefs>()) == 'vertical') {
-      _zoomStripBy(factor);
-    } else if (_desktopOverflow) {
-      _zoomOverflowBy(factor, global);
-    } else {
-      _zoomPagedBy(factor, global);
-    }
-  }
-
-  /// Ctrl+0: back to 100% (paged) or the default page width (long strip).
-  void _desktopZoomReset() {
-    if (_loading || _pages == null) return;
-    if (_effectiveDirection(sl<ReaderPrefs>()) == 'vertical') {
-      if (sl.isRegistered<ReaderOverrideStore>()) {
-        unawaited(
-          sl<ReaderOverrideStore>().setPageWidthOverride(
-            widget.sourceId,
-            widget.showId,
-            null,
-          ),
-        );
-      }
-      setState(() {});
-      _flashZoomBadge(
-        context.l10n.pageWidthPx(ReaderOverrideStore.defaultPageWidth.round()),
-      );
-      return;
-    }
-    _cancelDoubleTapZoom();
-    for (final c in _zoomControllers.values) {
-      c.value = Matrix4.identity();
-    }
-    setState(() {
-      _overflowZoom = 1.0;
-      _pagedZoomed = false;
-    });
-    _flashZoomBadge('100%');
-  }
-
-  /// Contain/Height fit: scales the page under the cursor with its own zoom
-  /// controller, keeping the point under the cursor still.
-  void _zoomPagedBy(double factor, Offset? global) {
-    if (!_pageController.hasClients) return;
-    final item = _pageController.page?.round() ?? 0;
-    final spreads = _activeSpreads();
-    final pages = _pages!;
-    final count = spreads?.length ?? pages.length;
-    if (item < 0 || item >= count) return;
-    final indices = spreads == null ? [item] : spreads[item];
-    // The page under the cursor; otherwise the first page of the spread.
-    var target = indices.first;
-    RenderBox? targetBox;
-    for (final i in indices) {
-      final ctx = _pagedItemContexts[i];
-      final box = ctx != null && ctx.mounted ? ctx.findRenderObject() : null;
-      if (box is! RenderBox || !box.hasSize) continue;
-      targetBox ??= box;
-      if (global != null && box.size.contains(box.globalToLocal(global))) {
-        target = i;
-        targetBox = box;
-        break;
-      }
-      if (i == target) targetBox = box;
-    }
-    final ctrl = _zoomControllers[target];
-    if (ctrl == null || targetBox == null) return;
-    var local = global == null
-        ? targetBox.size.center(Offset.zero)
-        : targetBox.globalToLocal(global);
-    if (!targetBox.size.contains(local)) {
-      local = targetBox.size.center(Offset.zero);
-    }
-    _applyPagedZoom(ctrl, targetBox.size, factor, local);
-  }
-
-  /// Scales [ctrl] by [factor] around [focal] (local to a page of size
-  /// [viewport]), clamped to 100%..500% and to the page's edges.
-  void _applyPagedZoom(
-    TransformationController ctrl,
-    Size viewport,
-    double factor,
-    Offset focal,
-  ) {
-    _cancelDoubleTapZoom(ctrl);
-    final scale = ctrl.value.getMaxScaleOnAxis();
-    final next = (scale * factor).clamp(1.0, _kMaxPagedZoom).toDouble();
-    if ((next - scale).abs() > 0.0001) {
-      final storage = ctrl.value.storage;
-      final translation = Offset(storage[12], storage[13]);
-      // The page point under the cursor stays under the cursor.
-      final scenePoint = (focal - translation) / scale;
-      final moved = _clampPagedTranslation(
-        focal - scenePoint * next,
-        viewport,
-        next,
-      );
-      ctrl.value = Matrix4.identity()
-        ..translateByDouble(moved.dx, moved.dy, 0, 1.0)
-        ..scaleByDouble(next, next, next, 1.0);
-      final zoomed = next > 1.01;
-      if (zoomed != _pagedZoomed) setState(() => _pagedZoomed = zoomed);
-    }
-    _flashZoomBadge('${(next * 100).round()}%');
-  }
-
-  /// Width/Smart fit: lays the page out wider and keeps the point under the
-  /// cursor in place by moving the page scroller with it.
-  void _zoomOverflowBy(double factor, Offset? global) {
-    if (_effectiveFit(sl<ReaderPrefs>()) == 'original') {
-      // Original draws pages at their own pixel size; nothing to scale.
-      _flashZoomBadge('100%');
-      return;
-    }
-    final next = (_overflowZoom * factor).clamp(1.0, 4.0).toDouble();
-    if ((next - _overflowZoom).abs() < 0.0001) {
-      _flashZoomBadge('${(next * 100).round()}%');
-      return;
-    }
-    final ratio = next / _overflowZoom;
-    final scroller = _currentDesktopScroller;
-    Offset? focal;
-    double? top;
-    double? left;
-    if (scroller != null && scroller.mounted) {
-      final box = scroller.context.findRenderObject();
-      if (box is RenderBox && box.hasSize) {
-        final local = global == null ? null : box.globalToLocal(global);
-        focal = local != null && box.size.contains(local)
-            ? local
-            : box.size.center(Offset.zero);
-        top = scroller.vertical.hasClients ? scroller.vertical.offset : 0;
-        left = scroller.sideways.hasClients ? scroller.sideways.offset : 0;
-      }
-    }
-    setState(() => _overflowZoom = next);
-    _flashZoomBadge('${(next * 100).round()}%');
-    if (scroller == null || focal == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!scroller.mounted) return;
-      void keep(ScrollController c, double old, double f) {
-        if (!c.hasClients) return;
-        final p = c.position;
-        c.jumpTo(
-          ((old + f) * ratio - f).clamp(p.minScrollExtent, p.maxScrollExtent),
-        );
-      }
-
-      keep(scroller.vertical, top!, focal!.dy);
-      keep(scroller.sideways, left!, focal.dx);
-    });
-  }
-
-  /// Long strip: Ctrl zoom changes this series' page width (the same value
-  /// as the 'Page width' slider), never past the window.
-  void _zoomStripBy(double factor) {
-    if (!sl.isRegistered<ReaderOverrideStore>()) return;
-    final window = MediaQuery.sizeOf(context).width;
-    final shown = math.min(_desktopStripMaxWidth, window);
-    var next = (shown * factor).clamp(
-      ReaderOverrideStore.minPageWidth,
-      ReaderOverrideStore.maxPageWidth,
-    );
-    if (factor > 1) next = math.max(shown, math.min(next, window));
-    unawaited(
-      sl<ReaderOverrideStore>().setPageWidthOverride(
-        widget.sourceId,
-        widget.showId,
-        next.toDouble(),
-      ),
-    );
-    setState(() {});
-    _flashZoomBadge(context.l10n.pageWidthPx(next.round()));
-  }
-
-  /// Ctrl+wheel over a page or the strip zooms (reader-5). Claims the wheel
-  /// event so nothing below or above also scrolls or turns the page.
-  /// Returns true when it took the event.
-  bool _ctrlWheelZoom(PointerSignalEvent event, void Function(double) zoom) {
-    if (!_desktopReader || event is! PointerScrollEvent) return false;
-    if (!HardwareKeyboard.instance.isControlPressed) return false;
-    final dy = event.scrollDelta.dy;
-    if (dy == 0) return false;
-    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      zoom(dy < 0 ? _kWheelZoomStep : 1 / _kWheelZoomStep);
-    });
-    return true;
-  }
-
-  /// Keeps mobile chrome unchanged while desktop reveals each bar independently.
-  Widget _buildReaderStack(
-    ReaderPrefs prefs, {
-    required int pageTotal,
-    bool? topVisible,
-    bool? bottomVisible,
-  }) => Stack(
-    children: [
-      Positioned.fill(
-        child: NotificationListener<ScrollNotification>(
-          // ScrollUpdate covers drags, flings and programmatic moves
-          // in both modes. Bubbles up from the deep PageView/ListView
-          // — returning false so nothing else is affected.
-          onNotification: (n) {
-            if (n is ScrollUpdateNotification) _scrollTickVN.value++;
-            return false;
-          },
-          child: _desktopReader
-              // Catch-all for Ctrl+wheel (reader-5) outside the pages, e.g.
-              // the margins beside a capped strip or column. Pages register
-              // their own Ctrl+wheel first, so this only runs when none did.
-              ? Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerSignal: (e) =>
-                      _ctrlWheelZoom(e, (f) => _zoomAt(f, e.position)),
-                  child: Align(
-                    alignment: Alignment.topCenter,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: _desktopBodyMaxWidth(prefs),
-                      ),
-                      child: _buildBody(prefs),
-                    ),
-                  ),
-                )
-              : _buildBody(prefs),
-        ),
-      ),
-      // Both bars stay in the tree at all times now (an AnimatedOpacity
-      // fade instead of the old conditional if (_chromeVisible) build) so
-      // the fade can actually animate — see the IgnorePointer below for
-      // why that doesn't let a hidden bar eat page taps.
-      _buildTopBar(visible: topVisible),
-      _buildBottomBar(visible: bottomVisible),
-      // Windows zoom level ('150%'), shown briefly after each zoom step.
-      if (_desktopReader)
-        Positioned.fill(
-          child: IgnorePointer(
-            child: Center(
-              child: ValueListenableBuilder<String?>(
-                valueListenable: _zoomBadge,
-                builder: (context, text, _) => AnimatedOpacity(
-                  duration: const Duration(milliseconds: 160),
-                  opacity: text == null ? 0 : 1,
-                  child: text == null
-                      ? const SizedBox.shrink()
-                      : ReaderPillSurface(
-                          key: const ValueKey('reader-zoom-badge'),
-                          radius: 14,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 9,
-                          ),
-                          child: Text(
-                            text,
-                            style: AppText.body.copyWith(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                ),
-              ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: NotificationListener<ScrollNotification>(
+              // ScrollUpdate covers drags, flings and programmatic moves
+              // in both modes. Bubbles up from the deep PageView/ListView
+              // — returning false so nothing else is affected.
+              onNotification: (n) {
+                if (n is ScrollUpdateNotification) _scrollTickVN.value++;
+                return false;
+              },
+              child: _buildBody(prefs),
             ),
           ),
-        ),
-      // Mihon-style page pill ("08/26"): pops up on every page turn in
-      // both modes and fades 1.5s after the last one. Hidden while the
-      // chrome (which carries its own counter) is up.
-      if (prefs.showPageNumber)
-        _ScrollPagePill(
-          key: const ValueKey('reader-scroll-page-number'),
-          pageIndex: _pageIndexVN,
-          activity: _scrollTickVN,
-          total: pageTotal,
-          // Desktop: the hovered bottom bar sits where the pill does, and the
-          // top bar already shows the page, so the pill steps aside for it.
-          visible: !_chromeVisible && !(bottomVisible ?? false),
-          // Desktop counts within the chapter, like the title pill, so a
-          // double-page spread or an appended next chapter reads correctly.
-          labelFor: _desktopReader ? _desktopPillLabel : null,
-          persistent: _desktopReader,
-        ),
-      if (!_desktopReader &&
-          _showFloatingMangaTranslation &&
-          _pages != null &&
-          _pages!.isNotEmpty)
-        _buildFloatingMangaTranslationControl(),
-      if (!_desktopReader && prefs.autoScrollButton)
-        ReaderAutoScrollButton(
-          autoScroll: _autoScroll,
-          onTap: _openAutoScrollSheet,
-          initialX: prefs.autoScrollButtonX,
-          initialY: prefs.autoScrollButtonY,
-          onMoved: prefs.setAutoScrollButtonPos,
-        ),
-    ],
-  );
-
-  /// Width cap of the Windows reader body: the long strip uses the series'
-  /// page width (reader-5), double-page spreads use the whole window
-  /// (reader-8), and single pages keep the paged column.
-  double _desktopBodyMaxWidth(ReaderPrefs prefs) {
-    if (_effectiveDirection(prefs) == 'vertical') return _desktopStripMaxWidth;
-    if (_activeSpreads() != null) return double.infinity;
-    return _kDesktopPagedMaxWidth;
-  }
-
-  /// Text of the Windows zoom badge, or null while it is hidden.
-  final ValueNotifier<String?> _zoomBadge = ValueNotifier<String?>(null);
-  Timer? _zoomBadgeTimer;
-
-  /// Shows [text] in the zoom badge for a moment (reader-5).
-  void _flashZoomBadge(String text) {
-    _zoomBadge.value = text;
-    _zoomBadgeTimer?.cancel();
-    _zoomBadgeTimer = Timer(const Duration(milliseconds: 900), () {
-      _zoomBadge.value = null;
-    });
-  }
-
-  /// Desktop page pill text: page within its chapter over that chapter's
-  /// page count, zero-padded the same way as the default pill.
-  String _desktopPillLabel(int index) {
-    final slot = _slotAt(index);
-    final count = slot?.chapterPages ?? (_pages?.length ?? 0);
-    final current = (slot?.pageInChapter ?? index) + 1;
-    final width = math.max(2, count.toString().length);
-    return '${current.toString().padLeft(width, '0')}'
-        '/${count.toString().padLeft(width, '0')}';
+          // Both bars stay in the tree at all times now (an AnimatedOpacity
+          // fade instead of the old conditional if (_chromeVisible) build) so
+          // the fade can actually animate — see the IgnorePointer below for
+          // why that doesn't let a hidden bar eat page taps.
+          _buildTopBar(),
+          _buildBottomBar(),
+          // Mihon-style page pill ("08/26"): pops up on every page turn in
+          // both modes and fades 1.5s after the last one. Hidden while the
+          // chrome (which carries its own counter) is up.
+          if (prefs.showPageNumber)
+            _ScrollPagePill(
+              key: const ValueKey('reader-scroll-page-number'),
+              pageIndex: _pageIndexVN,
+              activity: _scrollTickVN,
+              total: pageTotal,
+              visible: !_chromeVisible,
+            ),
+          if (_showFloatingMangaTranslation &&
+              _pages != null &&
+              _pages!.isNotEmpty)
+            _buildFloatingMangaTranslationControl(),
+          if (prefs.autoScrollButton)
+            ReaderAutoScrollButton(
+              autoScroll: _autoScroll,
+              onTap: _openAutoScrollSheet,
+              initialX: prefs.autoScrollButtonX,
+              initialY: prefs.autoScrollButtonY,
+              onMoved: prefs.setAutoScrollButtonPos,
+            ),
+        ],
+      ),
+    );
   }
 
   /// Volume-key paging, driven by the native `dispatchKeyEvent` hook (see
@@ -2876,7 +2197,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// Re-applies the volume-key pref — called on init and whenever the settings
   /// sheet changes it, so toggling it takes effect without leaving the reader.
   void _syncVolumeKeys() {
-    if (!_desktopReader && sl<ReaderPrefs>().volumeKeyPaging) {
+    if (sl<ReaderPrefs>().volumeKeyPaging) {
       VolumeKeys.enable(_onVolumeKey);
     } else {
       VolumeKeys.disable();
@@ -2889,23 +2210,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     if (i == null || i < 0 || i >= _chapters.length) return null;
     final t = _chapters[i].title.trim();
     return t.isNotEmpty ? t : 'Chapter ${chapterNumberLabel(_chapters, i)}';
-  }
-
-  /// Windows skip-button tooltip (reader-12): 'Chapter 42 - Title', or just
-  /// 'Chapter 42' when the source gives no title (or the title only repeats
-  /// the number). At either end it says there is no chapter that way.
-  String _skipTooltip(int? i, {required bool previous}) {
-    if (i == null || i < 0 || i >= _chapters.length) {
-      return previous
-          ? context.l10n.noPreviousChapter
-          : context.l10n.noNextChapter;
-    }
-    final number = context.l10n.chapterNumberTitle(chapterNumberLabel(_chapters, i));
-    final title = _chapters[i].title.trim();
-    if (title.isEmpty || title.toLowerCase() == number.toLowerCase()) {
-      return number;
-    }
-    return '$number - $title';
   }
 
   Widget _buildBody(ReaderPrefs prefs) {
@@ -2958,7 +2262,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
       onPointerUp: (_) => _autoScroll.resumeAfterTouch(),
       onPointerCancel: (_) => _autoScroll.resumeAfterTouch(),
       child: ReaderPullChapter(
-        enabled: !_desktopReader && prefs.overscrollChapter,
+        enabled: prefs.overscrollChapter,
         // Past the END OF THE STRIP, not past the chapter being read. The
         // strip can already hold the next chapter or two, so pulling at its
         // bottom means "the one after everything loaded" — offering the one
@@ -3033,8 +2337,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
           onPageChanged: _onPageChanged,
           itemBuilder: (context, index) => index >= pages.length
               ? _chapterEndPage()
-              : _desktopOverflow
-              ? _desktopPagedSlot(index, [index], pages)
               : _pagedItem(pages[index], index),
         ),
       );
@@ -3051,137 +2353,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
         onPageChanged: _onPageChanged,
         itemBuilder: (context, index) => index >= spreads.length
             ? _chapterEndPage()
-            : _desktopOverflow
-            ? _desktopPagedSlot(index, spreads[index], pages)
             : _spreadItem(spreads[index], pages),
-      ),
-    );
-  }
-
-  /// Windows with Width, Smart or Original fit: pages are laid out at their
-  /// real size inside a scroll view instead of being squeezed into the window.
-  bool get _desktopOverflow =>
-      _desktopReader && desktopFitOverflows(_effectiveFit(sl<ReaderPrefs>()));
-
-  /// One PageView item on Windows when the fit overflows the window: the page
-  /// (or a double-page spread, side by side) inside a [DesktopPageScroller],
-  /// centred while it is smaller than the window.
-  Widget _desktopPagedSlot(
-    int item,
-    List<int> pageIndices,
-    List<PageImage> pages,
-  ) {
-    final original = _effectiveFit(sl<ReaderPrefs>()) == 'original';
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final viewport = constraints.biggest;
-        // Width/Smart split the window between the spread's pages; Original
-        // draws every page at its own size.
-        final slotWidth = viewport.width / pageIndices.length;
-        // Ctrl zoom (reader-5) lays Width/Smart pages out wider; the
-        // scroller then pans them both ways.
-        final share = original ? null : slotWidth * _overflowZoom;
-        return DesktopPageScroller(
-          key: ValueKey('desktop-page-scroller-$item'),
-          horizontal: original || _overflowZoom > 1.001,
-          startAtEnd: _desktopArrivedBackward,
-          onAttach: (s) => _desktopScrollers[item] = s,
-          onDetach: (s) {
-            if (identical(_desktopScrollers[item], s)) {
-              _desktopScrollers.remove(item);
-            }
-          },
-          // Inside the scroll view, so Ctrl+wheel reaches this before the
-          // scroller or the reader can scroll or turn the page.
-          child: Listener(
-            // Opaque so Ctrl+wheel over the margin beside a narrow page
-            // zooms too, instead of falling through to the scroller.
-            behavior: HitTestBehavior.opaque,
-            onPointerSignal: (e) =>
-                _ctrlWheelZoom(e, (f) => _zoomOverflowBy(f, e.position)),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minWidth: viewport.width,
-                minHeight: viewport.height,
-              ),
-              child: Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final i in pageIndices)
-                      _desktopOverflowPage(
-                        pages[i],
-                        i,
-                        share,
-                        viewport,
-                        slotWidth,
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  /// A page at fit-to-[width] (Width/Smart) or, when [width] is null, at its
-  /// own pixel size (Original). Loading and failed pages hold one window of
-  /// height so the scroll view has a real extent before the image arrives.
-  Widget _desktopOverflowPage(
-    PageImage page,
-    int index,
-    double? width,
-    Size viewport,
-    double slotWidth,
-  ) {
-    // Original asks for the source's full width (never upscaled by
-    // ResizeImage); the fitted modes decode for the window as usual.
-    final decode = width == null ? 4096 : _decodeWidth(context);
-    final crop = sl<ReaderPrefs>().cropBorders ? _crop[page.url] : null;
-    // A trimmed page is drawn wider so it is exactly [width] once cropped.
-    final drawWidth = width == null ? null : width / (crop?.w ?? 1.0);
-    final slot = Size(slotWidth, viewport.height);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onSecondaryTapUp: (d) => _showPageActions(page, at: d.globalPosition),
-      child: _cropIfEnabled(
-        ReaderPageImage(
-          key: ValueKey('page-$index-$_pageRetry'),
-          pageUrl: page.url,
-          image: _pageProvider(page, decode),
-          width: drawWidth,
-          fit: width == null ? BoxFit.none : BoxFit.fitWidth,
-          onLoaded: () => _loaded.add(index),
-          placeholderBuilder: (context, progress) => SizedBox.fromSize(
-            key: ValueKey('desktop-page-placeholder-$index'),
-            size: slot,
-            child: _drawnLocally(page)
-                ? Center(
-                    child: _shimmerSlot(
-                      context,
-                      label: '${index + 1}',
-                      progress: progress,
-                    ),
-                  )
-                : ColoredBox(color: AppColors.surface2),
-          ),
-          errorBuilder: (_, error, _) => SizedBox.fromSize(
-            size: slot,
-            child: _drawnLocally(page)
-                ? _failedPage(page, index, decode, error)
-                : const Center(
-                    child: Icon(
-                      Icons.broken_image_outlined,
-                      color: Colors.white38,
-                      size: 48,
-                    ),
-                  ),
-          ),
-        ),
-        page.url,
       ),
     );
   }
@@ -3209,7 +2381,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     Size viewport,
     PointerDownEvent event,
   ) {
-    if (!_tracksPagedDown(event)) return;
+    if (event.kind != PointerDeviceKind.touch) return;
     _cancelDoubleTapZoom(controller);
 
     final viewportObject = _pagedViewportKey.currentContext?.findRenderObject();
@@ -3233,52 +2405,8 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     _tryBeginPagedPan();
   }
 
-  /// Touch drives paged pinch and pan. On Windows a mouse also pans a
-  /// double-click-zoomed page (one pointer, so it never pinches).
-  bool _tracksPagedPointer(PointerEvent event) =>
-      event.kind == PointerDeviceKind.touch ||
-      (_desktopReader && event.kind == PointerDeviceKind.mouse);
-
-  /// [_tracksPagedPointer] for a press: a mouse must use its primary button,
-  /// so a right-click for page actions never starts a pan.
-  bool _tracksPagedDown(PointerDownEvent event) =>
-      _tracksPagedPointer(event) &&
-      (event.kind != PointerDeviceKind.mouse ||
-          (event.buttons & kPrimaryMouseButton) != 0);
-
-  /// Windows wheel over a zoomed page: pans it (Shift pans sideways) and
-  /// claims the event, so the page only turns once the zoom reaches its edge.
-  void _desktopZoomWheel(
-    TransformationController ctrl,
-    Size viewport,
-    PointerSignalEvent event,
-  ) {
-    if (event is! PointerScrollEvent) return;
-    // Ctrl+wheel zooms around the cursor instead (reader-5).
-    if (_ctrlWheelZoom(
-      event,
-      (f) => _applyPagedZoom(ctrl, viewport, f, event.localPosition),
-    )) {
-      return;
-    }
-    final scale = ctrl.value.getMaxScaleOnAxis();
-    if (scale <= 1.01) return;
-    final storage = ctrl.value.storage;
-    final current = Offset(storage[12], storage[13]);
-    final delta = HardwareKeyboard.instance.isShiftPressed
-        ? Offset(event.scrollDelta.dy, 0)
-        : event.scrollDelta;
-    final next = _clampPagedTranslation(current - delta, viewport, scale);
-    if ((next - current).distance < 0.5) return;
-    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      ctrl.value = Matrix4.identity()
-        ..translateByDouble(next.dx, next.dy, 0, 1.0)
-        ..scaleByDouble(scale, scale, scale, 1.0);
-    });
-  }
-
   void _onPagedPointerDown(PointerDownEvent event) {
-    if (!_tracksPagedDown(event)) return;
+    if (event.kind != PointerDeviceKind.touch) return;
     if (_pagedPointerPositions.isEmpty) _capturePagedGestureStart();
     _pagedPointerPositions[event.pointer] = event.localPosition;
     _tryBeginPagedPinch();
@@ -3286,7 +2414,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   }
 
   void _onPagedPointerMove(PointerMoveEvent event) {
-    if (!_tracksPagedPointer(event) ||
+    if (event.kind != PointerDeviceKind.touch ||
         !_pagedPointerPositions.containsKey(event.pointer)) {
       return;
     }
@@ -3301,7 +2429,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   }
 
   void _onPagedPointerEnd(PointerEvent event) {
-    if (!_tracksPagedPointer(event) ||
+    if (event.kind != PointerDeviceKind.touch ||
         !_pagedPointerPositions.containsKey(event.pointer)) {
       return;
     }
@@ -3457,31 +2585,29 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     );
   }
 
-  /// Conservative border crop for the `cropBorders` pref. Overflow-scales the
-  /// page a few percent and clips back to its box, shaving the outer margin a
-  /// typical scan leaves without pixel analysis.
-  // ponytail: content-aware crop deferred (needs pixel analysis) — this is a
-  // fixed ~3%-per-edge inset, tuned to trim margins without eating art.
-  /// Trims a page's flat margins, when the reader is set to.
-  ///
-  /// This used to be `Transform.scale(1.06)` inside a `ClipRect` — a blind 3%
-  /// shave off every side, which took artwork off a page that had no margin
-  /// and left almost all of a wide one. The rect now comes from looking at the
-  /// page (see [findContentRect]), so a page with nothing to trim is left
-  /// exactly as it was.
-  Widget _cropIfEnabled(Widget image, String url) {
-    if (!sl<ReaderPrefs>().cropBorders) return image;
-    final r = _crop[url];
-    if (r == null) return image;
-    return ClipRect(
-      child: Align(
-        alignment: Alignment(
-          r.w >= 1 ? 0 : (r.x / (1 - r.w)) * 2 - 1,
-          r.h >= 1 ? 0 : (r.y / (1 - r.h)) * 2 - 1,
+  Widget _fitCroppedPage(Widget image, String url, BoxFit fit) {
+    final crop = sl<ReaderPrefs>().cropBorders ? _crop[url] : null;
+    final size = _decodedSize[url];
+    if (crop == null || size == null) return image;
+    return FittedBox(
+      fit: fit,
+      clipBehavior: Clip.hardEdge,
+      child: SizedBox(
+        width: size.width * crop.w,
+        height: size.height * crop.h,
+        child: ClipRect(
+          child: Stack(
+            children: [
+              Positioned(
+                left: -size.width * crop.x,
+                top: -size.height * crop.y,
+                width: size.width,
+                height: size.height,
+                child: image,
+              ),
+            ],
+          ),
         ),
-        widthFactor: r.w,
-        heightFactor: r.h,
-        child: image,
       ),
     );
   }
@@ -3569,22 +2695,14 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                 // arrangement in which a gap cannot happen.
                 SliverList.builder(
                   itemCount: _anchorIndex,
-                  itemBuilder: (context, i) => _verticalStripItem(
-                    context,
-                    pages,
-                    _anchorIndex - 1 - i,
-                    viewport.width,
-                  ),
+                  itemBuilder: (context, i) =>
+                      _verticalStripItem(context, pages, _anchorIndex - 1 - i),
                 ),
                 SliverList.builder(
                   key: _centerKey,
                   itemCount: pages.length - _anchorIndex,
-                  itemBuilder: (context, i) => _verticalStripItem(
-                    context,
-                    pages,
-                    _anchorIndex + i,
-                    viewport.width,
-                  ),
+                  itemBuilder: (context, i) =>
+                      _verticalStripItem(context, pages, _anchorIndex + i),
                 ),
               ],
             ),
@@ -3605,14 +2723,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     BuildContext context,
     List<PageImage> pages,
     int index,
-    // The strip's real laid-out width (reader-2): on Windows it is capped by
-    // the page width, so reserved heights must use it, not the window width.
-    double stripWidth,
   ) {
     // The transition card rides with the LAST page of each chapter — which,
     // in a strip that holds several chapters, happens more than once. Its
     // height is declared in [_extentOf] so nothing is clipped.
-    final page = _verticalItem(context, pages[index], index, stripWidth);
+    final page = _verticalItem(context, pages[index], index);
     final slot = _slotAt(index);
     final body = (slot?.isChapterEnd ?? false)
         ? Column(
@@ -3760,7 +2875,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
       index,
       () => TransformationController(),
     );
-    final fit = _pageBoxFit(_effectiveFit(sl<ReaderPrefs>()));
     _evictFarZoomControllers(_pageIndex);
     // RepaintBoundary: a page's own raster is expensive (a decoded bitmap up
     // to readerDecodeWidth), and without this it can get swept into the same
@@ -3771,67 +2885,65 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     return RepaintBoundary(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // Lets Ctrl zoom find this page's box (reader-5).
-          if (_desktopReader) _pagedItemContexts[index] = context;
           final width = _decodeWidth(context);
           final viewport = constraints.biggest;
-          final image = Center(
-            child: _cropIfEnabled(
-              _withPageTranslation(
-                ReaderPageImage(
-                  // _pageRetry re-keys the page so "Retry page" re-resolves it.
-                  key: ValueKey('page-$index-$_pageRetry'),
-                  pageUrl: page.url,
-                  image: _pageProvider(page, width),
-                  fit: fit,
-                  onLoaded: () => _loaded.add(index),
-                  placeholderBuilder: (context, progress) => _drawnLocally(page)
-                      ? Center(
-                          child: _shimmerSlot(
-                            context,
-                            label: '${index + 1}',
-                            progress: progress,
-                          ),
-                        )
-                      : SizedBox.expand(
-                          child: ColoredBox(color: AppColors.surface2),
-                        ),
-                  // Windows: local/native pages (incl. extension pages) keep
-                  // our retry/verify affordance; phone and network pages keep
-                  // the icon.
-                  errorBuilder: (_, error, _) =>
-                      _desktopReader && _drawnLocally(page)
-                      ? _failedPage(page, index, width, error)
-                      : const Icon(
-                          Icons.broken_image_outlined,
-                          color: Colors.white38,
-                          size: 48,
-                        ),
-                ),
-                page: page,
-                index: index,
-                fit: fit,
-              ),
-              page.url,
-            ),
+          final size = _decodedSize[page.url] ?? _pixelSize[page.url];
+          final crop = sl<ReaderPrefs>().cropBorders ? _crop[page.url] : null;
+          final fit = _pageBoxFit(
+            _effectiveFit(sl<ReaderPrefs>()),
+            pageAspect: size == null
+                ? null
+                : size.aspectRatio * (crop == null ? 1 : crop.w / crop.h),
+            screenAspect: viewport.aspectRatio,
           );
+          final innerFit = crop == null ? fit : BoxFit.fill;
+          final fittedPage = _fitCroppedPage(
+            _withPageTranslation(
+              ReaderPageImage(
+                pageUrl: page.url,
+                image: _pageProvider(page, width),
+                fit: innerFit,
+                onLoaded: () => _loaded.add(index),
+                placeholderBuilder: (context, progress) => _drawnLocally(page)
+                    ? Center(
+                        child: _shimmerSlot(
+                          context,
+                          label: '${index + 1}',
+                          progress: progress,
+                        ),
+                      )
+                    : SizedBox.expand(
+                        child: ColoredBox(color: AppColors.surface2),
+                      ),
+                errorBuilder: (_, _, _) => const Icon(
+                  Icons.broken_image_outlined,
+                  color: Colors.white38,
+                  size: 48,
+                ),
+              ),
+              page: page,
+              index: index,
+              fit: innerFit,
+            ),
+            page.url,
+            fit,
+          );
+          // A loose Center lets the image shrink to its intrinsic aspect
+          // before BoxFit runs. Explicit width/height modes need the viewport
+          // as their fitting box, including when the page was cropped.
+          final image = fit == BoxFit.fitWidth || fit == BoxFit.fitHeight
+              ? SizedBox.expand(child: fittedPage)
+              : Center(child: fittedPage);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (d) => _dispatchTap(d.globalPosition),
             onDoubleTapDown: (d) => _lastDoubleTapPos = d.localPosition,
             onDoubleTap: () => _toggleZoom(ctrl),
-            onLongPress: _desktopReader ? null : () => _showPageActions(page),
-            onSecondaryTapUp: _desktopReader
-                ? (d) => _showPageActions(page, at: d.globalPosition)
-                : null,
+            onLongPress: () => _showPageActions(page),
             child: Listener(
               behavior: HitTestBehavior.opaque,
               onPointerDown: (event) =>
                   _onPagedItemPointerDown(ctrl, viewport, event),
-              // Windows: the wheel pans a double-click-zoomed page first.
-              onPointerSignal: _desktopReader
-                  ? (event) => _desktopZoomWheel(ctrl, viewport, event)
-                  : null,
               child: AnimatedBuilder(
                 animation: ctrl,
                 builder: (context, child) => ClipRect(
@@ -3865,53 +2977,67 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// were reading slid away under you, and `maxScrollExtent` moved so much
   /// that anything derived from it was noise. Reserving the real shape is what
   /// makes the list stop moving.
-  double _reservedHeight(int index, double stripWidth) {
+  double _reservedHeight(BuildContext context, int index) {
     final pages = _pages;
     final url = (pages != null && index >= 0 && index < pages.length)
         ? pages[index].url
         : null;
     return reservedPageHeight(
-      // The width the strip is actually laid out at (passed down from
-      // _buildVertical's LayoutBuilder), so a capped Windows strip reserves
-      // the height its pages will really take (reader-2).
-      stripWidth,
+      MediaQuery.sizeOf(context).width,
       measured: url == null ? null : _aspect[url],
       chapter: _chapterAspect,
     );
   }
 
-  Widget _verticalItem(
-    BuildContext context,
-    PageImage page,
-    int index,
-    double stripWidth,
-  ) {
-    final fit = _verticalBoxFit(_effectiveFit(sl<ReaderPrefs>()));
-    // See the comment on _pagedItem's RepaintBoundary — same reasoning here.
+  Widget _verticalItem(BuildContext context, PageImage page, int index) {
+    final fitMode = _effectiveFit(sl<ReaderPrefs>());
+    final fit = _verticalBoxFit(fitMode);
+    final cropped =
+        sl<ReaderPrefs>().cropBorders && _crop.containsKey(page.url);
+    final viewportFit = fitMode == 'height' || fitMode == 'original';
+    final image = _withPageTranslation(
+      cropped || viewportFit
+          ? _plainPageImage(
+              context,
+              page,
+              index,
+              fit: cropped ? BoxFit.fill : fit,
+            )
+          : _verticalPageImage(context, page, index),
+      page: page,
+      index: index,
+      fit: cropped ? BoxFit.fill : fit,
+    );
+    final fitted = _fitCroppedPage(image, page.url, fit);
+    final crop = cropped ? _crop[page.url] : null;
+    final size = _decodedSize[page.url] ?? _pixelSize[page.url];
+    final pageBody = size == null || (!viewportFit && crop == null)
+        ? fitted
+        : LayoutBuilder(
+            builder: (context, constraints) {
+              final pixels = Size(
+                size.width * (crop?.w ?? 1),
+                size.height * (crop?.h ?? 1),
+              );
+              final height = viewportFit
+                  ? applyBoxFit(
+                      fit,
+                      pixels,
+                      Size(
+                        constraints.maxWidth,
+                        MediaQuery.sizeOf(context).height,
+                      ),
+                    ).destination.height
+                  : constraints.maxWidth / pixels.aspectRatio;
+              return SizedBox(height: height, child: fitted);
+            },
+          );
     return RepaintBoundary(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapUp: (d) => _dispatchTap(d.globalPosition),
-        onLongPress: _desktopReader ? null : () => _showPageActions(page),
-        onSecondaryTapUp: _desktopReader
-            ? (d) => _showPageActions(page, at: d.globalPosition)
-            : null,
-        // Windows: Ctrl+wheel over the strip changes its page width
-        // (reader-5); a plain wheel still scrolls.
-        child: Listener(
-          onPointerSignal: _desktopReader
-              ? (e) => _ctrlWheelZoom(e, _zoomStripBy)
-              : null,
-          child: _cropIfEnabled(
-            _withPageTranslation(
-              _verticalPageImage(context, page, index, stripWidth),
-              page: page,
-              index: index,
-              fit: fit,
-            ),
-            page.url,
-          ),
-        ),
+        onLongPress: () => _showPageActions(page),
+        child: pageBody,
       ),
     );
   }
@@ -3963,15 +3089,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// otherwise draws it whole, exactly as before. Every null check below is
   /// load-bearing — a page with no recorded file or no true pixel size takes
   /// the plain path, not a guessed one.
-  Widget _verticalPageImage(
-    BuildContext context,
-    PageImage page,
-    int index,
-    double stripWidth,
-  ) {
+  Widget _verticalPageImage(BuildContext context, PageImage page, int index) {
     final pixels = _pixelSize[page.url];
     final file = _pageFile[page.url];
     final canTile =
+        !sl<ReaderPrefs>().cropBorders &&
         pixels != null &&
         file != null &&
         // Below about two screens there is nothing to win and the plain path
@@ -3985,11 +3107,10 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
         imageWidth: pixels.width.round(),
         imageHeight: pixels.height.round(),
         decoder: _tileDecoder,
-        fallbackBuilder: () =>
-            _plainPageImage(context, page, index, stripWidth),
+        fallbackBuilder: () => _plainPageImage(context, page, index),
       );
     }
-    return _plainPageImage(context, page, index, stripWidth);
+    return _plainPageImage(context, page, index);
   }
 
   /// The old, untiled page draw — used directly when tiling is off or not
@@ -3997,32 +3118,26 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   Widget _plainPageImage(
     BuildContext context,
     PageImage page,
-    int index,
-    double stripWidth,
-  ) {
+    int index, {
+    BoxFit? fit,
+  }) {
     final width = _webtoonDecodeWidth(context);
     return ReaderPageImage(
-      // _pageRetry re-keys the page so "Retry page" re-resolves it.
-      key: ValueKey('strip-$index-$_pageRetry'),
       pageUrl: page.url,
       image: _pageProvider(page, width),
       width: double.infinity,
-      fit: _verticalBoxFit(_effectiveFit(sl<ReaderPrefs>())),
+      fit: fit ?? _verticalBoxFit(_effectiveFit(sl<ReaderPrefs>())),
       onLoaded: () => _loaded.add(index),
       placeholderBuilder: (context, progress) =>
-          _pagePlaceholder(context, index, stripWidth, progress),
-      // Windows: local/native pages (incl. extension pages) keep our retry
-      // and verification affordance; phone and network pages keep the icon.
-      errorBuilder: (_, error, _) => _desktopReader && _drawnLocally(page)
-          ? _failedPage(page, index, width, error)
-          : const SizedBox(
-              height: 200,
-              child: Icon(
-                Icons.broken_image_outlined,
-                color: Colors.white38,
-                size: 48,
-              ),
-            ),
+          _pagePlaceholder(context, index, progress),
+      errorBuilder: (_, _, _) => const SizedBox(
+        height: 200,
+        child: Icon(
+          Icons.broken_image_outlined,
+          color: Colors.white38,
+          size: 48,
+        ),
+      ),
     );
   }
 
@@ -4109,14 +3224,9 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// A sweeping gradient rather than a pulsing block — a pulse dims the whole
   /// screen at once when several placeholders are visible, which is precisely
   /// the "broken app" look it was meant to avoid.
-  Widget _pagePlaceholder(
-    BuildContext context,
-    int index,
-    double stripWidth, [
-    double? progress,
-  ]) {
+  Widget _pagePlaceholder(BuildContext context, int index, [double? progress]) {
     return SizedBox(
-      height: _reservedHeight(index, stripWidth),
+      height: _reservedHeight(context, index),
       width: double.infinity,
       child: _shimmerSlot(
         context,
@@ -4337,50 +3447,9 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     );
   }
 
-  /// Keeps a failed image recoverable with page retry and source verification
-  /// instead of leaving the reader on an unbounded loading indicator.
-  Widget _failedPage(PageImage page, int index, int width, Object error) =>
-      SizedBox(
-        height: 180,
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Page ${index + 1} could not load'),
-              if (_desktopReader &&
-                  error is PlatformException &&
-                  error.code == 'CLOUDFLARE')
-                TextButton(
-                  onPressed: () async {
-                    await DesktopExtensionRuntime.instance.invoke(
-                      'mihon',
-                      'solveCloudflare',
-                      {'url': error.details},
-                    );
-                    await _pageProvider(page, width).evict();
-                    if (mounted) setState(() => _pageRetry++);
-                  },
-                  child: const Text('Verify source'),
-                ),
-              TextButton(
-                onPressed: () async {
-                  await _pageProvider(page, width).evict();
-                  if (mounted) setState(() => _pageRetry++);
-                },
-                child: const Text('Retry page'),
-              ),
-            ],
-          ),
-        ),
-      );
-
   Widget _buildError() {
     final url = _cloudflareUrl;
-    // Only Mangayomi uses this panel; other (Windows) sources fall through to
-    // the shared message, which carries the desktop "Verify source" button.
-    if (url == null || !widget.sourceId.startsWith('mg:')) {
-      return _buildMessage(_error!);
-    }
+    if (url == null) return _buildMessage(_error!);
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -4448,19 +3517,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
-            if (_cloudflareUrl != null && _desktopReader)
-              TextButton.icon(
-                icon: const Icon(Icons.verified_user_outlined),
-                label: const Text('Verify source'),
-                onPressed: () async {
-                  await DesktopExtensionRuntime.instance.invoke(
-                    'mihon',
-                    'solveCloudflare',
-                    {'url': _cloudflareUrl},
-                  );
-                  if (mounted) await _load();
-                },
-              ),
             // Retry alone was a dead end: when a chapter won't render, the
             // thing you actually want is the page on the source's own site.
             Row(
@@ -4507,8 +3563,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     );
   }
 
-  Widget _buildTopBar({bool? visible}) {
-    final show = visible ?? _chromeVisible;
+  Widget _buildTopBar() {
     final pages = _pages;
     // IgnorePointer, not the old `if (_chromeVisible) build it at all` — the
     // bar is always in the tree so AnimatedOpacity has something to fade,
@@ -4518,17 +3573,13 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     // working exactly as before.
     return Positioned(
       top: 0,
-      left: _desktopReader
-          ? math.max(12.0, (MediaQuery.sizeOf(context).width - 760) / 2)
-          : 0,
-      right: _desktopReader
-          ? math.max(12.0, (MediaQuery.sizeOf(context).width - 760) / 2)
-          : 0,
+      left: 0,
+      right: 0,
       child: IgnorePointer(
-        ignoring: !show,
+        ignoring: !_chromeVisible,
         child: AnimatedOpacity(
           duration: const Duration(milliseconds: 200),
-          opacity: show ? 1 : 0,
+          opacity: _chromeVisible ? 1 : 0,
           // Floating pills, no scrim: back · title (tap for chapters) ·
           // settings. The settings button moved up here from the bottom row,
           // which the bottom pill needed the width for.
@@ -4579,26 +3630,21 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     );
   }
 
-  Widget _buildBottomBar({bool? visible}) {
-    final show = visible ?? _chromeVisible;
+  Widget _buildBottomBar() {
     final pages = _pages;
     final pageCount = pages?.length ?? 0;
     final hasPrev = _prevIndex != null;
     final hasNext = _nextIndex != null;
     // Same IgnorePointer-while-hidden reasoning as _buildTopBar.
     return Positioned(
-      left: _desktopReader
-          ? math.max(12.0, (MediaQuery.sizeOf(context).width - 600) / 2)
-          : 0,
-      right: _desktopReader
-          ? math.max(12.0, (MediaQuery.sizeOf(context).width - 600) / 2)
-          : 0,
+      left: 0,
+      right: 0,
       bottom: 0,
       child: IgnorePointer(
-        ignoring: !show,
+        ignoring: !_chromeVisible,
         child: AnimatedOpacity(
           duration: const Duration(milliseconds: 200),
-          opacity: show ? 1 : 0,
+          opacity: _chromeVisible ? 1 : 0,
           // One floating pill: prev chapter · page slider · next chapter.
           // The page counter that used to flank the slider now lives in the
           // title pill's subtitle, so the numbers aren't lost.
@@ -4612,10 +3658,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                     Icons.skip_previous_rounded,
                     () => _goToChapter(_prevIndex),
                     enabled: hasPrev,
-                    // Windows (reader-12): names the chapter it opens.
-                    tooltip: _desktopReader
-                        ? _skipTooltip(_prevIndex, previous: true)
-                        : null,
                   ),
                   Expanded(
                     // A chapter with one page has nothing to scrub, so the
@@ -4644,21 +3686,10 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                                 max: (count - 1).toDouble(),
                                 divisions: count - 1,
                                 onChangeStart: (_) => _seeking = true,
-                                onChanged: (v) {
-                                  _seekToPage(start + v.round());
-                                  // A change outside a drag (a keyboard step)
-                                  // gets no onChangeEnd, so it commits here:
-                                  // preload and progress save (reader-9).
-                                  // Windows only, so phones keep their exact
-                                  // drag-then-commit behaviour.
-                                  if (_desktopReader && !_seeking) {
-                                    _commitSeek(start + v.round());
-                                  }
-                                },
+                                onChanged: (v) =>
+                                    _seekToPage(start + v.round()),
                                 onChangeEnd: (v) =>
                                     _commitSeek(start + v.round()),
-                                // Windows 'Page 12 / 30' label (reader-12).
-                                labelFor: (v) => context.l10n.pageNOfCount(v.round() + 1, count),
                               );
                             },
                           )
@@ -4668,9 +3699,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                     Icons.skip_next_rounded,
                     () => _goToChapter(_nextIndex),
                     enabled: hasNext,
-                    tooltip: _desktopReader
-                        ? _skipTooltip(_nextIndex, previous: false)
-                        : null,
                   ),
                 ],
               ),
@@ -4765,11 +3793,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
 
   void _openAutoScrollSheet() {
     final prefs = sl<ReaderPrefs>();
-    // Side panel on Windows, bottom sheet on phones.
-    showReaderPanel<void>(
+    showModalBottomSheet<void>(
       context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
       builder: (_) => ReaderAutoScrollSheet(
-        desktop: _desktopReader,
         running: _autoScroll.running.value,
         speed: prefs.autoScrollSpeed,
         showButton: prefs.autoScrollButton,
@@ -4803,16 +3831,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
       );
       return;
     }
-    // Windows (reader-10): searchable, keyboard-driven list with read and
-    // downloaded markers and a right-click menu, in the reader side panel.
-    if (_desktopReader) {
-      _openDesktopChapterList();
-      return;
-    }
     const rowHeight = 52.0;
-    // Side panel on Windows, bottom sheet on phones.
-    showReaderPanel<void>(
+    showModalBottomSheet<void>(
       context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
       // Not readerSheetBody: that wraps its children in a SingleChildScrollView,
       // and a lazy ListView inside one has no bounded height — it would try to
       // build all 100+ rows at once. Same grabber and title, own scrolling.
@@ -4823,19 +3846,17 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (_desktopReader) const SizedBox(height: 12),
-              if (!_desktopReader)
-                Center(
-                  child: Container(
-                    margin: const EdgeInsets.fromLTRB(0, 8, 0, 4),
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: AppColors.textTertiary.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
+              Center(
+                child: Container(
+                  margin: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.textTertiary.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
+              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 2),
                 child: Text(context.l10n.chapters, style: AppText.headline),
@@ -4858,72 +3879,69 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                   constraints: BoxConstraints(
                     maxHeight: MediaQuery.sizeOf(context).height * 0.5,
                   ),
-                  // The controller is owned (and disposed) by the sheet
-                  // rather than created inline and leaked (reader-10).
-                  child: ReaderOwnedScrollController(
-                    // Centre-ish rather than pinned to the top edge, so the
-                    // chapters either side are visible too.
-                    initialScrollOffset: ((_index - 2) * rowHeight).clamp(
-                      0,
-                      double.infinity,
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    controller: ScrollController(
+                      // Centre-ish rather than pinned to the top edge, so the
+                      // chapters either side are visible too.
+                      initialScrollOffset: ((_index - 2) * rowHeight).clamp(
+                        0,
+                        double.infinity,
+                      ),
                     ),
-                    builder: (context, controller) => ListView.builder(
-                      shrinkWrap: true,
-                      controller: controller,
-                      itemCount: _chapters.length,
-                      itemExtent: rowHeight,
-                      itemBuilder: (context, i) {
-                        final current = i == _index;
-                        return InkWell(
-                          onTap: () {
-                            Navigator.of(ctx).pop();
-                            if (i != _index) _goToChapter(i);
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 46,
-                                  child: Text(
-                                    chapterNumberLabel(_chapters, i),
-                                    style: AppText.caption.copyWith(
-                                      color: current
-                                          ? AppColors.accent
-                                          : AppColors.textSecondary,
-                                    ),
+                    itemCount: _chapters.length,
+                    itemExtent: rowHeight,
+                    itemBuilder: (context, i) {
+                      final current = i == _index;
+                      return InkWell(
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          if (i != _index) _goToChapter(i);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 46,
+                                child: Text(
+                                  chapterNumberLabel(_chapters, i),
+                                  style: AppText.caption.copyWith(
+                                    color: current
+                                        ? AppColors.accent
+                                        : AppColors.textSecondary,
                                   ),
                                 ),
-                                Expanded(
-                                  child: Text(
-                                    _chapters[i].title.trim().isNotEmpty
-                                        ? _chapters[i].title
-                                        : 'Chapter '
-                                              '${chapterNumberLabel(_chapters, i)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppText.body.copyWith(
-                                      color: current
-                                          ? AppColors.accent
-                                          : Colors.white,
-                                      fontWeight: current
-                                          ? FontWeight.w700
-                                          : FontWeight.w400,
-                                    ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  _chapters[i].title.trim().isNotEmpty
+                                      ? _chapters[i].title
+                                      : 'Chapter '
+                                            '${chapterNumberLabel(_chapters, i)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppText.body.copyWith(
+                                    color: current
+                                        ? AppColors.accent
+                                        : Colors.white,
+                                    fontWeight: current
+                                        ? FontWeight.w700
+                                        : FontWeight.w400,
                                   ),
                                 ),
-                                if (current)
-                                  Icon(
-                                    Icons.play_arrow_rounded,
-                                    size: 18,
-                                    color: AppColors.accent,
-                                  ),
-                              ],
-                            ),
+                              ),
+                              if (current)
+                                Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 18,
+                                  color: AppColors.accent,
+                                ),
+                            ],
                           ),
-                        );
-                      },
-                    ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -4931,72 +3949,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  /// Windows chapter panel (reader-10): opens [DesktopChapterListPanel] in
-  /// the reader side panel, wired to the same chapter jump, read store and
-  /// chapter downloader the rest of the app uses.
-  void _openDesktopChapterList() {
-    final readStore = sl.isRegistered<ReadStore>() ? sl<ReadStore>() : null;
-    final downloads = sl.isRegistered<ChapterDownloadStore>()
-        ? sl<ChapterDownloadStore>()
-        : null;
-    final downloader = sl.isRegistered<ChapterDownloader>()
-        ? sl<ChapterDownloader>()
-        : null;
-    showReaderPanel<void>(
-      context: context,
-      builder: (ctx) => DesktopChapterListPanel(
-        title: context.l10n.chapters,
-        subtitle: context.l10n.chapterXOfY(chapterNumberLabel(_chapters, _index), chapterCountLabel(_chapters)),
-        chapters: _chapters,
-        currentIndex: _index,
-        isRead: (i) =>
-            readStore?.finished(
-              widget.sourceId,
-              widget.showId,
-              _chapters[i].id,
-            ) ??
-            false,
-        isDownloaded: (i) =>
-            downloads?.isDownloaded(widget.sourceId, _chapters[i].url) ?? false,
-        // Refreshes the downloaded markers as a queued chapter finishes.
-        changes: downloads?.listenable(),
-        onOpen: (i) {
-          if (i != _index) _goToChapter(i);
-        },
-        onMarkReadUpTo: readStore == null
-            ? null
-            : (i) async {
-                // Chapters are ascending, so 'up to here' is 0..i.
-                for (var c = 0; c <= i; c++) {
-                  await readStore.setRead(
-                    widget.sourceId,
-                    widget.showId,
-                    _chapters[c].id,
-                    read: true,
-                  );
-                }
-                if (mounted) {
-                  setState(() {});
-                  _toast(context.l10n.markedReadUpToHere);
-                }
-              },
-        onDownload: downloader == null
-            ? null
-            : (i) async {
-                await downloader.enqueue(
-                  chapter: _chapters[i],
-                  sourceId: widget.sourceId,
-                  showId: widget.showId,
-                  showTitle: widget.showTitle,
-                  cover: widget.cover,
-                  mode: ContentMode.manga,
-                );
-                if (mounted) _toast(context.l10n.addedToDownloads);
-              },
       ),
     );
   }
@@ -5049,12 +4001,8 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   Future<void> _openReaderMenu() async {
     final chapter = _chapter;
     final pages = _pages;
-    // Page OCR has no Windows engine, so the entry would only end in an error.
     final canTranslatePage =
-        !_desktopReader &&
-        pages != null &&
-        pages.isNotEmpty &&
-        _pageIndex < pages.length;
+        pages != null && pages.isNotEmpty && _pageIndex < pages.length;
     final canBrowse = source_actions.canOpenInBrowser(
       widget.sourceId,
       chapter.url,
@@ -5178,9 +4126,10 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
 
   Future<void> _openSettingsSheet() async {
     var openTranslationSettings = false;
-    // Bottom sheet on phones; a side panel on Windows (see showReaderPanel).
-    await showReaderPanel<void>(
+    await showModalBottomSheet<void>(
       context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
           final prefs = sl<ReaderPrefs>();
@@ -5246,49 +4195,46 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // A drag handle means nothing on a desktop panel.
-                        if (!_desktopReader)
-                          Center(
-                            child: Container(
-                              margin: const EdgeInsets.only(bottom: 4),
-                              width: 36,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: AppColors.textTertiary.withValues(
-                                  alpha: 0.5,
-                                ),
-                                borderRadius: BorderRadius.circular(2),
+                        Center(
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 4),
+                            width: 36,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: AppColors.textTertiary.withValues(
+                                alpha: 0.5,
                               ),
+                              borderRadius: BorderRadius.circular(2),
                             ),
                           ),
-                        _readerPanelTitle(ctx, context.l10n.readerSettings),
-                        // Page OCR has no Windows engine; hidden there rather
-                        // than shown as a row that can only fail.
-                        if (!_desktopReader) ...[
-                          readerSheetSection(
-                            context.l10n.mangaTranslationSection,
-                          ),
-                          readerSheetGroup([
-                            KeyedSubtree(
-                              key: const ValueKey(
-                                'reader-settings-manga-translation',
-                              ),
-                              child: readerSheetRow(
-                                icon: Icons.translate_rounded,
-                                label: context.l10n.mangaTranslationSettings,
-                                trailing: const Icon(
-                                  Icons.chevron_right_rounded,
-                                  color: AppColors.textSecondary,
-                                  size: 20,
-                                ),
-                                onTap: () {
-                                  openTranslationSettings = true;
-                                  Navigator.of(ctx).pop();
-                                },
-                              ),
+                        ),
+                        Text(
+                          context.l10n.readerSettings,
+                          style: AppText.headline,
+                        ),
+                        readerSheetSection(
+                          context.l10n.mangaTranslationSection,
+                        ),
+                        readerSheetGroup([
+                          KeyedSubtree(
+                            key: const ValueKey(
+                              'reader-settings-manga-translation',
                             ),
-                          ]),
-                        ],
+                            child: readerSheetRow(
+                              icon: Icons.translate_rounded,
+                              label: context.l10n.mangaTranslationSettings,
+                              trailing: const Icon(
+                                Icons.chevron_right_rounded,
+                                color: AppColors.textSecondary,
+                                size: 20,
+                              ),
+                              onTap: () {
+                                openTranslationSettings = true;
+                                Navigator.of(ctx).pop();
+                              },
+                            ),
+                          ),
+                        ]),
                         readerSheetSection(context.l10n.statusReading),
                         readerSheetGroup([
                           readerSheetRow(
@@ -5346,13 +4292,17 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                             child: ReaderSegmentedControl(
                               options: fitOptions,
                               selected: fitOverride ?? 'default',
-                              onSelect: (v) => apply(
-                                () => overrides?.setFitOverride(
+                              onSelect: (v) => apply(() {
+                                overrides?.setFitOverride(
                                   widget.sourceId,
                                   widget.showId,
                                   v == 'default' ? null : v,
-                                ),
-                              ),
+                                );
+                                final pages = _pages;
+                                if (pages != null) {
+                                  _preload(_pageIndex, pages);
+                                }
+                              }),
                             ),
                           ),
                           readerSheetRow(
@@ -5381,9 +4331,8 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                             trailing: Switch(
                               value: prefs.customColorFilter,
                               activeThumbColor: AppColors.accent,
-                              onChanged: (v) => apply(
-                                () => prefs.setCustomColorFilter(v),
-                              ),
+                              onChanged: (v) =>
+                                  apply(() => prefs.setCustomColorFilter(v)),
                             ),
                           ),
                           if (prefs.customColorFilter) ...[
@@ -5392,10 +4341,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                                 icon: Icons.circle,
                                 label: _channelLabel(ch),
                                 trailing: _channelPill(
-                                  _channelValue(
-                                    prefs.customFilterColor,
-                                    ch,
-                                  ),
+                                  _channelValue(prefs.customFilterColor, ch),
                                 ),
                                 child: Slider(
                                   value: _channelValue(
@@ -5430,9 +4376,8 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                                   (value: 'lighten', label: 'Lighten'),
                                 ],
                                 selected: prefs.customFilterBlend,
-                                onSelect: (v) => apply(
-                                  () => prefs.setCustomFilterBlend(v),
-                                ),
+                                onSelect: (v) =>
+                                    apply(() => prefs.setCustomFilterBlend(v)),
                               ),
                             ),
                           ],
@@ -5451,102 +4396,32 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                               }),
                             ),
                           ),
-                          // Windows (reader-8): fixes spreads that pair the
-                          // wrong pages, per series; O does the same.
-                          if (_desktopReader &&
-                              overrides != null &&
-                              prefs.doublePageLandscape)
-                            readerSheetRow(
-                              icon: Icons.swap_horiz_rounded,
-                              label: context.l10n.shiftSpreadByOnePage,
-                              trailing: Switch(
-                                value: _shiftSpread,
-                                activeThumbColor: AppColors.accent,
-                                onChanged: (_) => apply(
-                                  () => unawaited(_toggleShiftSpread()),
-                                ),
-                              ),
-                            ),
-                          // Windows (reader-5): long-strip width for this
-                          // series, live while dragging.
-                          if (_desktopReader && overrides != null)
-                            readerSheetRow(
-                              icon: Icons.width_normal_rounded,
-                              label: context.l10n.pageWidthLongStrip,
-                              trailing:
-                                  overrides.pageWidthOverride(
-                                        widget.sourceId,
-                                        widget.showId,
-                                      ) ==
-                                      null
-                                  ? Text(
-                                      '${_desktopStripMaxWidth.round()} px',
-                                      style: AppText.caption.copyWith(
-                                        color: AppColors.textSecondary,
-                                      ),
-                                    )
-                                  : GestureDetector(
-                                      // Tapping the tag goes back to default.
-                                      onTap: () => apply(
-                                        () => unawaited(
-                                          overrides.setPageWidthOverride(
-                                            widget.sourceId,
-                                            widget.showId,
-                                            null,
-                                          ),
-                                        ),
-                                      ),
-                                      child: Tooltip(
-                                        message: context.l10n.resetToDefault,
-                                        child: readerOverrideTag(context),
-                                      ),
-                                    ),
-                              child: Slider(
-                                key: const ValueKey('reader-page-width-slider'),
-                                value: _desktopStripMaxWidth.clamp(
-                                  ReaderOverrideStore.minPageWidth,
-                                  ReaderOverrideStore.maxPageWidth,
-                                ),
-                                min: ReaderOverrideStore.minPageWidth,
-                                max: ReaderOverrideStore.maxPageWidth,
-                                divisions: 50,
-                                label: '${_desktopStripMaxWidth.round()} px',
-                                activeColor: AppColors.accent,
-                                onChanged: (v) => apply(
-                                  () => unawaited(
-                                    overrides.setPageWidthOverride(
-                                      widget.sourceId,
-                                      widget.showId,
-                                      v,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
                           readerSheetRow(
                             icon: Icons.crop_outlined,
                             label: context.l10n.cropBorders,
                             trailing: Switch(
                               value: prefs.cropBorders,
                               activeThumbColor: AppColors.accent,
-                              onChanged: (v) =>
-                                  apply(() => prefs.setCropBorders(v)),
+                              onChanged: (v) => apply(() {
+                                unawaited(prefs.setCropBorders(v));
+                                final pages = _pages;
+                                if (pages != null) _preload(_pageIndex, pages);
+                              }),
                             ),
                           ),
                         ]),
                         readerSheetSection('Navigation'),
                         readerSheetGroup([
-                          if (!_desktopReader)
-                            readerSheetRow(
-                              icon: Icons.swipe_vertical_rounded,
-                              label: context.l10n.pullToChangeChapter,
-                              trailing: Switch(
-                                value: prefs.overscrollChapter,
-                                activeThumbColor: AppColors.accent,
-                                onChanged: (v) =>
-                                    apply(() => prefs.setOverscrollChapter(v)),
-                              ),
+                          readerSheetRow(
+                            icon: Icons.swipe_vertical_rounded,
+                            label: context.l10n.pullToChangeChapter,
+                            trailing: Switch(
+                              value: prefs.overscrollChapter,
+                              activeThumbColor: AppColors.accent,
+                              onChanged: (v) =>
+                                  apply(() => prefs.setOverscrollChapter(v)),
                             ),
+                          ),
                           readerSheetRow(
                             icon: Icons.play_circle_outline_rounded,
                             label: context.l10n.autoScroll,
@@ -5560,26 +4435,22 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                               _openAutoScrollSheet();
                             },
                           ),
-                          // Hidden on Windows only: PC readers use the
-                          // keyboard page bindings. Phone and TV keep the
-                          // upstream row.
-                          if (!_desktopReader)
-                            readerSheetRow(
-                              icon: Icons.volume_up_rounded,
-                              label: context.l10n.volumeKeysTurnPages,
-                              trailing: Switch(
-                                value: prefs.volumeKeyPaging,
-                                activeThumbColor: AppColors.accent,
-                                onChanged: (v) => apply(() {
-                                  prefs.setVolumeKeyPaging(v);
-                                  _syncVolumeKeys();
-                                }),
-                              ),
+                          readerSheetRow(
+                            icon: Icons.volume_up_rounded,
+                            label: context.l10n.volumeKeysTurnPages,
+                            trailing: Switch(
+                              value: prefs.volumeKeyPaging,
+                              activeThumbColor: AppColors.accent,
+                              onChanged: (v) => apply(() {
+                                prefs.setVolumeKeyPaging(v);
+                                _syncVolumeKeys();
+                              }),
                             ),
+                          ),
                           // Only worth showing once the keys actually do
                           // something — a lone "invert" switch above a feature
                           // that's off reads as broken.
-                          if (!_desktopReader && prefs.volumeKeyPaging)
+                          if (prefs.volumeKeyPaging)
                             readerSheetRow(
                               icon: Icons.swap_vert_rounded,
                               label: context.l10n.invertVolumeKeys,
@@ -5617,28 +4488,27 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
                               }),
                             ),
                           ),
-                          if (!_desktopReader)
-                            readerSheetRow(
-                              icon: Icons.brightness_6_rounded,
-                              label: context.l10n.brightness,
-                              trailing: _systemBrightnessTag(
-                                prefs.brightness < 0,
-                                () => apply(() {
-                                  prefs.setBrightness(-1.0);
-                                  applyReaderComfort();
-                                }),
-                              ),
-                              child: Slider(
-                                value: prefs.brightness.clamp(-1.0, 1.0),
-                                min: -1.0,
-                                max: 1.0,
-                                activeColor: AppColors.accent,
-                                onChanged: (v) => apply(() {
-                                  prefs.setBrightness(v);
-                                  applyReaderComfort();
-                                }),
-                              ),
+                          readerSheetRow(
+                            icon: Icons.brightness_6_rounded,
+                            label: context.l10n.brightness,
+                            trailing: _systemBrightnessTag(
+                              prefs.brightness < 0,
+                              () => apply(() {
+                                prefs.setBrightness(-1.0);
+                                applyReaderComfort();
+                              }),
                             ),
+                            child: Slider(
+                              value: prefs.brightness.clamp(-1.0, 1.0),
+                              min: -1.0,
+                              max: 1.0,
+                              activeColor: AppColors.accent,
+                              onChanged: (v) => apply(() {
+                                prefs.setBrightness(v);
+                                applyReaderComfort();
+                              }),
+                            ),
+                          ),
                         ]),
                       ],
                     ),
@@ -5653,25 +4523,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     if (openTranslationSettings && mounted) {
       await _openMangaTranslationSheet();
     }
-  }
-
-  /// Sheet title. Phones keep the plain headline; the Windows side panel adds
-  /// a close button, since there is no sheet to swipe away.
-  Widget _readerPanelTitle(BuildContext sheetContext, String title) {
-    final text = Text(title, style: AppText.headline);
-    if (!_desktopReader) return text;
-    return Row(
-      children: [
-        Expanded(child: text),
-        IconButton(
-          key: const ValueKey('reader-panel-close'),
-          tooltip: MaterialLocalizations.of(sheetContext).closeButtonTooltip,
-          icon: const Icon(Icons.close_rounded, size: 20),
-          color: AppColors.textSecondary,
-          onPressed: () => Navigator.of(sheetContext).pop(),
-        ),
-      ],
-    );
   }
 
   String _directionLabel(String d) => switch (d) {
@@ -5770,36 +4621,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// already populated (`DefaultCacheManager().getSingleFile`, with the
   /// page's own CF headers so a protected source resolves the same way the
   /// reader itself does) rather than issuing a second download.
-  Future<void> _showPageActions(PageImage page, {Offset? at}) async {
-    // Windows right-click: the app's graphite context menu at the pointer,
-    // not a bottom sheet. Copy image is Windows only (reader-1).
-    if (_desktopReader && at != null) {
-      final picked = await showDesktopContextMenu<_PageAction>(
-        context,
-        position: at,
-        items: [
-          DesktopMenuItem(
-            label: context.l10n.copyImage,
-            icon: Icons.copy_rounded,
-            value: _PageAction.copy,
-          ),
-          DesktopMenuItem(
-            label: context.l10n.saveToPictures,
-            icon: Icons.download_rounded,
-            value: _PageAction.save,
-          ),
-          DesktopMenuItem(
-            label: context.l10n.share,
-            icon: Icons.ios_share_rounded,
-            value: _PageAction.share,
-          ),
-        ],
-      );
-      if (picked == _PageAction.copy) await _copyPage(page);
-      if (picked == _PageAction.save) await _savePage(page);
-      if (picked == _PageAction.share) await _sharePage(page);
-      return;
-    }
+  Future<void> _showPageActions(PageImage page) async {
     final action = await showModalBottomSheet<_PageAction>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -5842,9 +4664,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
         await _savePage(page);
       case _PageAction.share:
         await _sharePage(page);
-      // Only offered by the Windows menu above.
-      case _PageAction.copy:
-        await _copyPage(page);
     }
   }
 
@@ -5871,7 +4690,10 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// permission on the older-Android/iOS path where it throws.
   Future<void> _savePage(PageImage page) async {
     try {
-      final file = await _pageFileFor(page);
+      final file = await DefaultCacheManager().getSingleFile(
+        page.url,
+        headers: page.headers ?? const {},
+      );
       final bytes = await file.readAsBytes();
       final name = 'Zangetsu_${DateTime.now().millisecondsSinceEpoch}';
       try {
@@ -5880,8 +4702,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
         await Gal.requestAccess();
         await Gal.putImageBytes(bytes, name: name);
       }
-      // gal saves into the Pictures library on Windows.
-      _toast(_desktopReader ? 'Saved to Pictures' : 'Saved to gallery');
+      _toast('Saved to gallery');
     } catch (_) {
       _toast('Save failed');
     }
@@ -5889,43 +4710,13 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
 
   Future<void> _sharePage(PageImage page) async {
     try {
-      final file = await _pageFileFor(page);
+      final file = await DefaultCacheManager().getSingleFile(
+        page.url,
+        headers: page.headers ?? const {},
+      );
       await SharePlus.instance.share(ShareParams(files: [XFile(file.path)]));
     } catch (_) {
       _toast('Share failed');
-    }
-  }
-
-  /// The page's real bytes on disk, for Save / Share / Copy (reader-1).
-  ///
-  /// Goes through [PageFileCache], the resolver the tiled renderer already
-  /// uses, so a downloaded page, a page inside a CBZ and a scrambled
-  /// (native-provider) page all give the image the reader shows. Only a plain
-  /// network page that is not in the disk cache yet falls back to fetching
-  /// it through the cache manager, as before. Throws when there is no file.
-  Future<File> _pageFileFor(PageImage page) async {
-    final file = await _pageFiles.fileFor(page.url, page.headers);
-    if (file != null) return file;
-    final plainNetwork =
-        page.url.startsWith('http') &&
-        CbzImage.tryParse(page.url) == null &&
-        nativePageProvider(page.url, page.headers) == null;
-    if (!plainNetwork) throw StateError('Page file unavailable');
-    return DefaultCacheManager().getSingleFile(
-      page.url,
-      headers: page.headers ?? const {},
-    );
-  }
-
-  /// Windows 'Copy image': puts the page on the clipboard as a bitmap.
-  Future<void> _copyPage(PageImage page) async {
-    try {
-      final bytes = await (await _pageFileFor(page)).readAsBytes();
-      final ok = await copyImageToClipboard(bytes);
-      if (!mounted) return;
-      _toast(ok ? context.l10n.imageCopied : context.l10n.copyFailed);
-    } catch (_) {
-      if (mounted) _toast(context.l10n.copyFailed);
     }
   }
 
@@ -5960,27 +4751,22 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
 }
 
 /// Save-or-share choice from [_MangaReaderScreenState._showPageActions].
-/// [copy] is the Windows-only 'Copy image' (reader-1).
-enum _PageAction { save, share, copy }
+enum _PageAction { save, share }
 
-/// Resolves `ReaderPrefs.fitMode` into the `BoxFit` used to render a paged
-/// page. `smart` needs a page's own decoded aspect ratio to pick between
-/// fit-width/fit-height (see `fitToBoxFit`'s smart branch, unit-tested on its
-/// own), which means waiting on that page's `ImageStream` — heavier than
-/// this phase needs, since a tall page (the common case smart-fit is for)
-/// already wants fit-width.
-// ponytail: smart-fit skips real aspect-ratio resolution here and renders as
-// fitWidth (the common tall-page outcome). Upgrade path: resolve each page's
-// decoded ImageInfo size via an ImageStream listener and call
-// fitToBoxFit(FitMode.smart, pageAspect: ..., screenAspect: ...) with the
-// real values.
-BoxFit _pageBoxFit(String fitModeKey) {
-  if (fitModeKey == 'smart') return BoxFit.fitWidth;
+BoxFit _pageBoxFit(
+  String fitModeKey, {
+  double? pageAspect,
+  double screenAspect = 1,
+}) {
   final mode = FitMode.values.firstWhere(
     (m) => m.name == fitModeKey,
     orElse: () => FitMode.contain,
   );
-  return fitToBoxFit(mode, pageAspect: 1, screenAspect: 1);
+  return fitToBoxFit(
+    mode,
+    pageAspect: pageAspect ?? 0,
+    screenAspect: screenAspect,
+  );
 }
 
 /// Same as [_pageBoxFit], but for the webtoon (vertical) strip: it's always
@@ -6282,16 +5068,7 @@ class _ScrollPagePill extends StatefulWidget {
     required this.activity,
     required this.total,
     required this.visible,
-    this.labelFor,
-    this.persistent = false,
   });
-
-  /// Optional text for a page index; null keeps the default "index/total".
-  final String Function(int index)? labelFor;
-
-  /// Desktop: stays up instead of fading 1.5s after a turn. There is no tap
-  /// to summon the chrome there, so "Show page number" means always shown.
-  final bool persistent;
 
   final ValueListenable<int> pageIndex;
 
@@ -6357,7 +5134,7 @@ class _ScrollPagePillState extends State<_ScrollPagePill> {
   @override
   Widget build(BuildContext context) {
     final total = widget.total;
-    final show = (_show || widget.persistent) && widget.visible && total > 0;
+    final show = _show && widget.visible && total > 0;
     return Positioned(
       left: 0,
       right: 0,
@@ -6383,7 +5160,7 @@ class _ScrollPagePillState extends State<_ScrollPagePill> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    widget.labelFor?.call(index) ?? '$cur/$tot',
+                    '$cur/$tot',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 12,

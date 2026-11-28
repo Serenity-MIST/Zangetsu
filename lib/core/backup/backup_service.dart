@@ -3,24 +3,14 @@ import 'package:flutter/foundation.dart';
 import '../stremio/stremio_backup.dart';
 
 import 'backup_payload.dart';
-import 'device_settings.dart';
 import 'sources_backup.dart';
 import 'library_backup.dart';
 import 'settings_backup.dart';
 
 class RestoreReport {
-  const RestoreReport({
-    required this.restored,
-    required this.failures,
-    this.deferredSources,
-  });
+  const RestoreReport({required this.restored, required this.failures});
   final Set<BackupBundle> restored;
   final List<String> failures;
-
-  /// Windows staged restore only: the sources bundle whose extension
-  /// installs still have to run (see [BackupService.planSourceInstalls]).
-  /// Null when nothing was deferred.
-  final Map<String, dynamic>? deferredSources;
   bool get hasFailures => failures.isNotEmpty;
 }
 
@@ -66,15 +56,7 @@ class BackupService {
     if (bundles.contains(BackupBundle.settings)) {
       out[BackupBundle.settings] = _settings.build();
     }
-    return wrapPayload(
-      out,
-      createdAtIso: _now().toUtc().toIso8601String(),
-      // Windows records the device type so a restore can tell a PC backup
-      // from a phone one; phone and TV backups keep their upstream shape.
-      device: defaultTargetPlatform == TargetPlatform.windows
-          ? kBackupDeviceWindows
-          : null,
-    );
+    return wrapPayload(out, createdAtIso: _now().toUtc().toIso8601String());
   }
 
   Future<Map<String, dynamic>> buildProtected(
@@ -154,100 +136,4 @@ class BackupService {
     );
     return RestoreReport(restored: restored, failures: failures);
   }
-
-  /// Windows restore in two steps. Library, settings, JS sources, repos and
-  /// Stremio addons are restored here; the slow CloudStream / extension
-  /// installs are NOT run but handed back in [RestoreReport.deferredSources]
-  /// for [planSourceInstalls], so the caller can run them with progress, time
-  /// limits and Cancel.
-  ///
-  /// Settings never take phone-only values (Android player options and the
-  /// like), and appearance settings (theme, font, poster style, home rows,
-  /// tabs, active source, preferred source) only when [includeAppearance].
-  Future<RestoreReport> restoreStaged(
-    Map<String, dynamic> payload,
-    Set<BackupBundle> bundles, {
-    String? password,
-    required bool includeAppearance,
-  }) async {
-    await authorize();
-    _authorized = false;
-    final data = unwrapPayload(payload);
-    Map<String, dynamic>? addonConfiguration;
-    Future<void> Function(Map<String, dynamic>)? restoreAddons;
-    final envelope = data[BackupBundle.sources]?['stremio'];
-    if (bundles.contains(BackupBundle.sources) && envelope != null) {
-      if (_stremio == null || envelope is! Map) {
-        throw const BackupFormatException(
-          'This build cannot restore the addon backup.',
-        );
-      }
-      restoreAddons = _stremio().guardedRestore();
-      addonConfiguration = await _stremio().decode(
-        Map<String, dynamic>.from(envelope),
-        password: password,
-      );
-      await _stremio().validate(addonConfiguration);
-    }
-    final failures = <String>[];
-    final restored = <BackupBundle>{};
-    Map<String, dynamic>? deferred;
-    // Fixed order, not the order of [bundles]: library and settings first,
-    // so a slow repo or CloudStream runtime in the sources step can never
-    // hold them up.
-    for (final b in kStagedRestoreOrder) {
-      if (!bundles.contains(b)) continue;
-      final d = data[b];
-      if (d == null) continue;
-      switch (b) {
-        case BackupBundle.sources:
-          failures.addAll(await _sources.mergeWithoutInstalls(d));
-          if (addonConfiguration != null) {
-            try {
-              await restoreAddons!(addonConfiguration);
-            } catch (_) {
-              failures.add(
-                'Stremio addons could not be restored. Current addons were kept.',
-              );
-            }
-          }
-          deferred = d;
-          restored.add(b);
-        case BackupBundle.library:
-          await _library.merge(d);
-          restored.add(b);
-        case BackupBundle.settings:
-          await _settings.merge(
-            settingsForWindowsRestore(d, includeAppearance: includeAppearance),
-          );
-          restored.add(b);
-      }
-    }
-    debugPrint(
-      '[backup] staged restore · ${restored.map((b) => b.name).join(", ")} '
-      '· appearance ${includeAppearance ? "on" : "off"} '
-      '· ${failures.length} failed',
-    );
-    return RestoreReport(
-      restored: restored,
-      failures: failures,
-      deferredSources: deferred,
-    );
-  }
-
-  /// Windows: the extension installs left by [restoreStaged], looked up in
-  /// their repos and ready for `runSourceInstalls`. [cancel] stops the
-  /// lookups between repos.
-  Future<SourceInstallPlan> planSourceInstalls(
-    Map<String, dynamic> sources, {
-    SourceInstallCancel? cancel,
-  }) => _sources.planInstalls(sources, cancel: cancel);
 }
-
-/// The order [BackupService.restoreStaged] restores bundles in: library and
-/// settings before sources, whose repo steps reach the network.
-const List<BackupBundle> kStagedRestoreOrder = [
-  BackupBundle.library,
-  BackupBundle.settings,
-  BackupBundle.sources,
-];

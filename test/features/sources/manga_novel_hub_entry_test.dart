@@ -1,5 +1,3 @@
-import 'package:watch_app/core/ui/nav_prefs.dart';
-import 'package:watch_app/core/desktop/extension_runtime.dart';
 // Task E3 originally gave manga/novel sources their own "Zangetsu Manga" hub
 // row and a "Manga & Novel" Settings entry. BOTH were later removed —
 // (and the Sozo Read recommended-repo suggestion, tested elsewhere) was
@@ -166,20 +164,13 @@ void main() {
     });
 
     testWidgets(
-      'CloudStream and Aniyomi rows are visible on supported platforms',
+      'CloudStream and Aniyomi rows are unaffected — still Android-gated, '
+      'absent on this (non-Android) test host, same as before',
       (tester) async {
         await pump(tester);
 
-        final expected = Platform.isAndroid || Platform.isWindows
-            ? findsOneWidget
-            : findsNothing;
-        expect(find.text('CloudStream'), expected);
-        expect(
-          find.text('Aniyomi'),
-          Platform.isAndroid || DesktopExtensionRuntime.isAvailable
-              ? findsOneWidget
-              : findsNothing,
-        );
+        expect(find.text('CloudStream'), findsNothing);
+        expect(find.text('Aniyomi'), findsNothing);
       },
     );
 
@@ -284,8 +275,6 @@ void main() {
       await Hive.openBox(ThemeController.boxName);
       await Hive.openBox(PlaybackPrefs.boxName);
       await ViewerProfileStore.init();
-      await NavPrefs.init();
-      sl.registerSingleton<NavPrefs>(NavPrefs());
       sl
         ..registerSingleton<AppMode>(const AppMode(isTv: false))
         ..registerSingleton<SearchPrefs>(_StubSearchPrefs())
