@@ -845,13 +845,20 @@ class _MetaBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        border: Border.all(color: AppColors.textSecondary),
+        // Windows keeps its muted badge; phone and TV use the brighter one.
+        border: Border.all(
+          color: _windowsDesktopUi
+              ? AppColors.textTertiary
+              : AppColors.textSecondary,
+        ),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         text,
         style: AppText.caption.copyWith(
-          color: AppColors.textPrimary,
+          color: _windowsDesktopUi
+              ? AppColors.textTertiary
+              : AppColors.textPrimary,
           fontSize: 11,
           fontWeight: FontWeight.w700,
         ),

@@ -45,13 +45,13 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../l10n/l10n.dart';
 import '../home/search_screen.dart';
-import 'desktop_add_repo_dialog.dart'
-    show DesktopEngineMissingNotice, showDesktopAddRepoDialog;
+import 'desktop_add_repo_dialog.dart' show DesktopEngineMissingNotice;
 import 'desktop_source_detail_pane.dart';
 import 'desktop_sources_actions.dart';
 import 'desktop_sources_list_pane.dart';
 import 'desktop_sources_model.dart';
 import 'sources_desktop_kit.dart' show DesktopProviderScope;
+import 'sources_screen.dart';
 
 /// Whether the Windows manager should replace the phone/TV sources pages
 /// at an entry point: Windows, and not the TV layout.
@@ -381,23 +381,13 @@ class _DesktopSourcesManagerState extends State<DesktopSourcesManager> {
     if (removed && mounted) setState(() => _picked = null);
   }
 
-  /// Opens the 'All ecosystems' hub (every ecosystem's repositories and
-  /// catalogues, in the desktop look). Settings > Providers itself opens
-  /// this manager on Windows, so this is where repositories are browsed
-  /// and sources installed from them.
-  Future<void> _openAllEcosystems() async {
-    await DesktopSourceActions.openAllEcosystems(context);
+  /// Opens Settings > Sources: the same screen Settings pushes (on Windows
+  /// the Providers hub, where repositories are added and removed).
+  Future<void> _manageInSettings() async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const SourcesScreen()));
     // Repos or sources may have changed there; redraw on return.
-    if (mounted) setState(() {});
-  }
-
-  /// Opens the graphite add-repository dialog straight from the empty
-  /// state, so a first run does not have to go through the hub first.
-  Future<void> _addRepository() async {
-    final added = await showDesktopAddRepoDialog(context);
-    if (!added) return;
-    // Pick up the new repository's boxes, then redraw.
-    await DesktopSourceActions.openRepoBoxes();
     if (mounted) setState(() {});
   }
 
@@ -547,8 +537,7 @@ class _DesktopSourcesManagerState extends State<DesktopSourcesManager> {
     // banner (Details / Retry) reachable instead.
     if (snap.sources.isEmpty && failures == 0) {
       return _EmptyState(
-        onAddRepository: () => unawaited(_addRepository()),
-        onAllEcosystems: () => unawaited(_openAllEcosystems()),
+        onManageInSettings: () => unawaited(_manageInSettings()),
         engineMissing: engineMissing,
       );
     }
@@ -582,7 +571,7 @@ class _DesktopSourcesManagerState extends State<DesktopSourcesManager> {
               onBrowseSource: (s) =>
                   unawaited(DesktopSourceActions.browse(context, s)),
               sourceMenu: _sourceMenu,
-              onAllEcosystems: () => unawaited(_openAllEcosystems()),
+              onManageInSettings: () => unawaited(_manageInSettings()),
               onContentSearch: _contentSearch,
               onMove: _move,
               onSubmit: _submit,
@@ -638,22 +627,16 @@ class _DesktopSourcesManagerState extends State<DesktopSourcesManager> {
   }
 }
 
-/// Nothing installed yet. Offers Add repository (the graphite dialog) and
-/// 'All ecosystems…', where sources are installed from added repositories.
+/// Nothing installed yet. Points to Settings > Sources, where repositories
+/// are added (this page no longer offers Add repository itself).
 class _EmptyState extends StatelessWidget {
   const _EmptyState({
-    required this.onAddRepository,
-    required this.onAllEcosystems,
+    required this.onManageInSettings,
     required this.engineMissing,
   });
 
-  /// Opens the add-repository dialog.
-  final VoidCallback onAddRepository;
-
-  /// Opens the 'All ecosystems' hub.
-  final VoidCallback onAllEcosystems;
-
-  /// True when the bundled extension engine is missing (shows the notice).
+  /// Opens Settings > Sources.
+  final VoidCallback onManageInSettings;
   final bool engineMissing;
 
   @override
@@ -684,32 +667,19 @@ class _EmptyState extends StatelessWidget {
             style: AppText.headline,
           ),
           const SizedBox(height: 8),
-          // Translated hint and button labels (English fallback in
+          // Translated hint and button label (English fallback in
           // app_en.arb).
           Text(
-            context.l10n.onboardingAddRepository,
+            context.l10n.desktopSourcesManagedInSettings,
             textAlign: TextAlign.center,
             style: AppText.caption,
           ),
           const SizedBox(height: 18),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              FilledButton.icon(
-                key: const ValueKey('desktop-sources-empty-add'),
-                onPressed: onAddRepository,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(context.l10n.addRepository),
-              ),
-              OutlinedButton.icon(
-                key: const ValueKey('desktop-sources-all-ecosystems'),
-                onPressed: onAllEcosystems,
-                icon: const Icon(Icons.tune_rounded, size: 18),
-                label: Text(context.l10n.desktopAllEcosystemsMenu),
-              ),
-            ],
+          FilledButton.icon(
+            key: const ValueKey('desktop-sources-manage-settings'),
+            onPressed: onManageInSettings,
+            icon: const Icon(Icons.settings_outlined, size: 18),
+            label: Text(context.l10n.desktopManageSourcesInSettings),
           ),
           if (engineMissing) ...[
             const SizedBox(height: 18),

@@ -42,7 +42,7 @@ class DesktopSourcesListPane extends StatelessWidget {
     required this.onSelectSource,
     required this.onBrowseSource,
     required this.sourceMenu,
-    required this.onAllEcosystems,
+    required this.onManageInSettings,
     required this.onContentSearch,
     required this.onMove,
     required this.onSubmit,
@@ -75,8 +75,8 @@ class DesktopSourcesListPane extends StatelessWidget {
   /// Right-click items for a source row.
   final List<DesktopMenuItem<Object?>> Function(DesktopSourceEntry) sourceMenu;
 
-  /// Opens the 'All ecosystems' hub (offered when this kind has no sources).
-  final VoidCallback onAllEcosystems;
+  /// Opens Settings > Sources (offered when this kind has no sources).
+  final VoidCallback onManageInSettings;
 
   /// Opens the content search across sources (the old app-bar search).
   final VoidCallback onContentSearch;
@@ -255,16 +255,16 @@ class DesktopSourcesListPane extends StatelessWidget {
                     ),
                   ),
                 // Nothing of this kind installed (not just a search miss):
-                // point to the 'All ecosystems' hub, where repositories are
-                // browsed and sources installed.
+                // point to Settings > Sources, where repositories are managed,
+                // instead of offering an Add repository button here.
                 if (sources.isEmpty && searchController.text.trim().isEmpty)
                   Center(
                     child: FilledButton.tonalIcon(
-                      key: const ValueKey('desktop-sources-all-ecosystems'),
-                      onPressed: onAllEcosystems,
-                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      key: const ValueKey('desktop-sources-manage-settings'),
+                      onPressed: onManageInSettings,
+                      icon: const Icon(Icons.settings_outlined, size: 18),
                       // Translated label (English fallback in app_en.arb).
-                      label: Text(context.l10n.desktopAllEcosystemsMenu),
+                      label: Text(context.l10n.desktopManageSourcesInSettings),
                     ),
                   ),
                 for (final s in sources)

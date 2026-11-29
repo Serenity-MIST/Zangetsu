@@ -19,8 +19,21 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/anilist/anilist_service.dart';
 import '../../core/app_config.dart';
 import '../../core/app_mode.dart';
+import '../../core/tracker/mal_service.dart';
+import '../../core/tracker/mangabaka_service.dart';
+import '../../core/tracker/simkl_service.dart';
+import '../../core/tracker/tracker.dart';
+import '../../core/playback/my_list.dart';
+import '../../core/playback/watch_history.dart';
+import '../../core/reading/read_history.dart';
+import 'library_cloud_sync.dart';
+import '../auth/reconnect.dart';
+import '../backup/backup_screen.dart';
+import 'discord_settings_screen.dart';
+import 'tracker_settings_screen.dart';
 import '../../core/metadata/streaming_providers.dart';
 import '../../core/tracker/tracker_hub.dart';
 import '../../core/ui/streaming_prefs.dart';
@@ -116,6 +129,7 @@ import '../../core/tv/tv_focusable.dart';
 part 'settings_playback.dart';
 part 'settings_storage.dart';
 part 'settings_about.dart';
+part 'settings_connections.dart';
 part 'settings_privacy.dart';
 part 'settings_tv_pickers.dart';
 
@@ -126,6 +140,19 @@ String windowsLogFileName(DateTime now) {
   String two(int v) => v.toString().padLeft(2, '0');
   return 'zangetsu-logs-${now.year}${two(now.month)}${two(now.day)}-'
       '${two(now.hour)}${two(now.minute)}.txt';
+}
+
+/// "Sync library" result when some uploads failed: says what did sync, how
+/// many did not, and what to do, with correct singular/plural wording.
+@visibleForTesting
+String syncPartialFailureMessage({required int pushed, required int failed}) {
+  String items(int n) => n == 1 ? '1 item' : '$n items';
+  final notSent = "${items(failed)} couldn't be uploaded";
+  return pushed == 0
+      ? "Couldn't sync your library: $notSent. "
+            'Check your connection and try again.'
+      : 'Synced ${items(pushed)}, but $notSent. '
+            'Run Sync library again to retry.';
 }
 
 /// Windows desktop UI gate for this library and its parts. Read through
@@ -1349,6 +1376,118 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ),
   );
 
+  /// Counts every account type, including the reading-only MangaBaka tracker.
+  /// Windows workspace only; phone and TV use
+  /// [ConnectedServicesScreen.connectedTrackerCount].
+  int get _connectedTrackerCount => <Tracker>[
+    if (sl.isRegistered<AniListService>()) sl<AniListService>(),
+    if (sl.isRegistered<MalService>()) sl<MalService>(),
+    if (sl.isRegistered<SimklService>()) sl<SimklService>(),
+    if (sl.isRegistered<MangaBakaService>()) sl<MangaBakaService>(),
+  ].where((tracker) => tracker.isConnected).length;
+
+  /// The Windows Account section rows: Connections, Discord, Sync library to
+  /// cloud and Backup & Restore, each its own row as on the Windows build
+  /// before the upstream merge. Phone and TV use the single Connected
+  /// services entry instead.
+  List<_SettingsEntry> _desktopAccountEntries({
+    required AppLocalizations l10n,
+    required int connectedCount,
+  }) => [
+    _SettingsEntry(
+      section: SettingsSection.account,
+      icon: Icons.sync_alt_rounded,
+      title: l10n.connections,
+      subtitle: connectedCount > 0
+          ? l10n.connectedCount(connectedCount)
+          : l10n.connectionsTvSubtitle,
+      keywords: l10n.connectionsTvSubtitle.toLowerCase(),
+      onTap: () async {
+        await _push(const ConnectionsScreen());
+        if (mounted) setState(() {});
+      },
+    ),
+    _SettingsEntry(
+      section: SettingsSection.account,
+      icon: Icons.gamepad_outlined,
+      title: l10n.discord,
+      subtitle: l10n.discordSubtitle,
+      keywords: 'discord rich presence',
+      onTap: () async {
+        await _push(const DiscordSettingsScreen());
+        if (mounted) setState(() {});
+      },
+    ),
+    _SettingsEntry(
+      section: SettingsSection.account,
+      icon: Icons.cloud_upload_outlined,
+      title: l10n.syncLibraryToCloud,
+      subtitle: l10n.syncLibraryToCloudSubtitle,
+      keywords:
+          'sync cloud upload library history continue watching list device '
+          'cross-device re-sync fix restore',
+      onTap: () async {
+        if (sl<AuthCubit>().state.user == null) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.signInFirst)));
+          return;
+        }
+        // The session may have lapsed (logged-in from cache only). Get a live
+        // one first — otherwise every upsert silently no-ops ("Synced 0").
+        final live = await ensureLiveSession(context);
+        if (!mounted) return;
+        if (!live) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.reconnectToSyncLibrary)));
+          return;
+        }
+        final messenger = ScaffoldMessenger.of(context);
+        messenger
+          ..clearSnackBars()
+          ..showSnackBar(SnackBar(content: Text(l10n.syncingLibraryToCloud)));
+        // Reading progress is part of the same library as watch progress.
+        // Preserve partial failures instead of treating a failed upload as an
+        // empty, already-synced library, and continue with the other stores.
+        final history = await uploadLibraryStores([
+          sl<WatchHistory>().pushAllLocalToCloud,
+          if (sl.isRegistered<ReadHistory>())
+            sl<ReadHistory>().pushAllLocalToCloud,
+        ]);
+        final list = await uploadLibraryStores([
+          sl<MyListStore>().pushAllLocalToCloud,
+        ]);
+        final failed = history.failed + list.failed;
+        if (!mounted) return;
+        messenger
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                failed > 0
+                    ? syncPartialFailureMessage(
+                        pushed: history.pushed + list.pushed,
+                        failed: failed,
+                      )
+                    : history.pushed == 0 && list.pushed == 0
+                    ? l10n.syncLibraryAlreadySynced
+                    : l10n.syncLibraryPushed(history.pushed, list.pushed),
+              ),
+            ),
+          );
+      },
+    ),
+    _SettingsEntry(
+      section: SettingsSection.account,
+      icon: Icons.cloud_sync_outlined,
+      title: l10n.backupAndRestore,
+      subtitle: l10n.backupAndRestoreSubtitle,
+      keywords: 'backup restore export import save cloud',
+      onTap: () => _push(const BackupScreen()),
+    ),
+  ];
+
   /// Shared entry list for phone and TV. Visibility gates use [_isTv],
   /// [Platform.isAndroid], and [isAppleTv] so one catalog drives both hubs.
   List<_SettingsEntry> _buildSettingsEntries({
@@ -1356,6 +1495,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required int enabledCount,
     required int connectedCount,
   }) => [
+    // Windows workspace: the Account section keeps its own rows.
+    if (_desktopWorkspace)
+      ..._desktopAccountEntries(l10n: l10n, connectedCount: connectedCount)
+    else
     _SettingsEntry(
       section: SettingsSection.account,
       icon: Icons.link_rounded,
@@ -1887,7 +2030,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final enabledCount = _registry.getAll().where((e) => e.enabled).length;
     final l10n = context.l10n;
-    final connectedCount = ConnectedServicesScreen.connectedTrackerCount;
+    final connectedCount = _desktopWorkspace
+        ? _connectedTrackerCount
+        : ConnectedServicesScreen.connectedTrackerCount;
 
     // Single source of truth for both the grouped list and the search filter.
     final entries = _buildSettingsEntries(
@@ -2015,8 +2160,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   if (entries.any((entry) => entry.section == section))
                     DesktopSettingsDestination(
                       id: section,
-                      title: settingsSectionTitle(context.l10n, section),
-                      icon: settingsSectionIcon(section),
+                      title: settingsSectionTitle(
+                        context.l10n,
+                        section,
+                        windows: true,
+                      ),
+                      icon: settingsSectionIcon(section, windows: true),
                       onOpen: () => _openDesktopSection(section),
                     ),
               ],
@@ -2222,14 +2371,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     return _desktopPageBody(
       key: ValueKey('desktop-section-$section'),
-      title: settingsSectionTitle(context.l10n, section),
-      summary: settingsSectionSummary(context.l10n, section),
+      title: settingsSectionTitle(context.l10n, section, windows: true),
+      summary: settingsSectionSummary(context.l10n, section, windows: true),
       children: [
         if (section == SettingsSection.account) ...[
           _accountCard(context, entries),
           _desktopProfilesPanel(),
-          _desktopAccountPanel(),
-          const SizedBox(height: 16),
         ],
         for (final (index, group) in groups.entries.indexed) ...[
           // The same section title, and the same gaps around it, as on the
@@ -2281,22 +2428,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ],
     );
   }
-
-  /// Windows Account section: the Zangetsu account row (sign-in, library sync
-  /// and backup live on [AccountScreen]), shown above the section's entries.
-  Widget _desktopAccountPanel() => BlocBuilder<AuthCubit, AuthState>(
-    builder: (context, auth) {
-      final tile = _accountTile(auth);
-      return _desktopPanel([
-        DesktopSettingsAction(
-          title: tile.title,
-          subtitle: tile.subtitle,
-          icon: tile.icon,
-          onTap: tile.onTap,
-        ),
-      ]);
-    },
-  );
 
   /// Panel boundaries group related actions without individual mobile cards.
   Widget _desktopPanel(List<Widget> children) =>
@@ -2415,26 +2546,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       for (final entry in entries)
         if (entry.id != null) entry.id!: entry,
     };
-    // Sign-in, library sync and backup live on AccountScreen rather than in
-    // an entry, so match its labels the way the phone hub search does.
-    final accountText = [
-      AccountScreen.title,
-      l10n.syncLibraryToCloud,
-      l10n.backupAndRestore,
-      l10n.signIn,
-      l10n.logOut,
-      'cloud sync library upload backup restore account',
-    ].join(' ');
     return [
-      if (settingsQueryMatches(accountText, query, allWords: true))
-        _DesktopResult(
-          title: AccountScreen.title,
-          subtitle: sl<AuthCubit>().state.isLoggedIn
-              ? AccountScreen.statusLabel(context, sl<AuthCubit>().state)
-              : 'Sign in to sync',
-          icon: Icons.manage_accounts_outlined,
-          open: () => _push(const AccountScreen()),
-        ),
       for (final entry in entries)
         if (entry.matches(query, allWords: true))
           _DesktopResult(

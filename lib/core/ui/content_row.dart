@@ -192,7 +192,7 @@ class _ContentRowState extends State<ContentRow> {
 }
 
 /// Gives a content row an owned controller and, on Windows, the desktop row
-/// controls (arrows, Shift+wheel, click-friendly mouse drag).
+/// mouse drag (drag only, no arrows or Shift+wheel, as before the merge).
 class _DesktopHorizontalScroll extends StatefulWidget {
   /// Builds the row's scroll view around the owned controller.
   const _DesktopHorizontalScroll({required this.builder});
@@ -205,9 +205,9 @@ class _DesktopHorizontalScroll extends StatefulWidget {
       _DesktopHorizontalScrollState();
 }
 
-/// Owns the row controller. Windows wraps the row in [DesktopRowScroller],
-/// so the mouse only drags after a few pixels and a slightly moving click
-/// still opens the card; the outer page keeps its own wheel scroll.
+/// Owns the row controller. Windows keeps the drag-only row it always had,
+/// now with an 8 px mouse slop ([DesktopRowMouseDrag]) so a slightly moving
+/// click still opens the card; no hover arrows or Shift+wheel paging.
 class _DesktopHorizontalScrollState extends State<_DesktopHorizontalScroll> {
   final _controller = ScrollController();
   @override
@@ -220,7 +220,13 @@ class _DesktopHorizontalScrollState extends State<_DesktopHorizontalScroll> {
   Widget build(BuildContext context) {
     final child = widget.builder(_controller);
     if (!Platform.isWindows) return child;
-    return DesktopRowScroller(controller: _controller, child: child);
+    return DesktopRowMouseDrag(
+      controller: _controller,
+      child: ScrollConfiguration(
+        behavior: const DesktopDragScrollBehavior(),
+        child: child,
+      ),
+    );
   }
 }
 

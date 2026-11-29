@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart';
 import 'package:watch_app/core/mangayomi/mangayomi_source_id.dart';
 import 'package:watch_app/core/mode/content_mode.dart';
 import 'package:zangetsu_source_bridge/zangetsu_source_bridge.dart';
@@ -52,5 +53,18 @@ void main() {
     expect(sourceIdMatchesContentMode('mihon:17', ContentMode.manga), isTrue);
     expect(sourceIdMatchesContentMode('lnr:17', ContentMode.novel), isTrue);
     expect(sourceIdMatchesContentMode('legacy-js', ContentMode.anime), isTrue);
+  });
+  test('malformed Mangayomi keys never fall back to legacy streaming on '
+      'Windows', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      for (final key in ['mg:repo:9:0:17', 'mg:repo:0', 'mg::0:0:1']) {
+        for (final mode in ContentMode.values) {
+          expect(sourceIdMatchesContentMode(key, mode), isFalse);
+        }
+      }
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

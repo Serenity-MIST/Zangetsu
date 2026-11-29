@@ -87,8 +87,12 @@ abstract final class SettingsSection {
   ];
 }
 
-String settingsSectionTitle(AppLocalizations l10n, String section) =>
+/// Title of a settings [section]. The Windows settings workspace passes
+/// [windows], where the account section keeps its 'Account' name.
+String settingsSectionTitle(AppLocalizations l10n, String section,
+        {bool windows = false}) =>
     switch (section) {
+      SettingsSection.account when windows => l10n.settingsSectionAccount,
       SettingsSection.account => 'Connected services',
       SettingsSection.watchParty => l10n.watchParty,
       SettingsSection.sources => l10n.settingsSectionSources,
@@ -103,8 +107,13 @@ String settingsSectionTitle(AppLocalizations l10n, String section) =>
       _ => section,
     };
 
-String settingsSectionSummary(AppLocalizations l10n, String section) =>
+/// One-line summary of a settings [section]. The Windows settings workspace
+/// passes [windows], where the account section keeps its own summary.
+String settingsSectionSummary(AppLocalizations l10n, String section,
+        {bool windows = false}) =>
     switch (section) {
+      SettingsSection.account when windows =>
+        l10n.settingsSectionAccountSummary,
       SettingsSection.account => l10n.connectionsTvSubtitle,
       SettingsSection.watchParty => l10n.watchPartySubtitle,
       SettingsSection.sources => l10n.settingsSectionSourcesSummary,
@@ -119,7 +128,11 @@ String settingsSectionSummary(AppLocalizations l10n, String section) =>
       _ => '',
     };
 
-IconData settingsSectionIcon(String section) => switch (section) {
+/// Icon of a settings [section]. The Windows settings workspace passes
+/// [windows], where the account section keeps its person icon.
+IconData settingsSectionIcon(String section, {bool windows = false}) =>
+    switch (section) {
+      SettingsSection.account when windows => Icons.person_outline_rounded,
       SettingsSection.account => Icons.sync_alt_rounded,
       SettingsSection.watchParty => Icons.groups_2_outlined,
       SettingsSection.sources => Icons.dns_rounded,

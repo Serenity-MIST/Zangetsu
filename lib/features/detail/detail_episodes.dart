@@ -1887,10 +1887,13 @@ class _RangeChips extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final bool episodeRanges;
 
+  /// Pill shape only off Windows; Windows keeps its 42px, 9px-corner chips.
+  bool get _pill => episodeRanges && !_windowsDesktopUi;
+
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: episodeRanges ? 40 : 42,
+      height: _pill ? 40 : 42,
       // Windows: the desktop row controls (arrows, Shift+wheel and a mouse
       // drag that only starts after a few pixels, so a chip clicked with a
       // slightly moving mouse still selects). Elsewhere the upstream list.
@@ -1917,13 +1920,13 @@ class _RangeChips extends StatelessWidget {
       final sel = i == selected;
       return Material(
         color: sel ? AppColors.accent : AppColors.surface2,
-        borderRadius: BorderRadius.circular(episodeRanges ? 999 : 9),
+        borderRadius: BorderRadius.circular(_pill ? 999 : 9),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => onSelect(i),
           child: Padding(
             padding: EdgeInsets.symmetric(
-              horizontal: episodeRanges ? 12 : 14,
+              horizontal: _pill ? 12 : 14,
             ),
             child: Center(
               child: Text(
