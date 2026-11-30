@@ -6,166 +6,13 @@ part of 'zangetsu_sources_screen.dart';
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Windows building blocks (only used inside DesktopSettingsScope)
+// Windows (inside DesktopSettingsScope): both tabs, the toolbar and the
+// search are built like the Windows CloudStream page
+// (cloudstream_sources_screen_phone.dart): the same DesktopSourcesToolbar
+// with the search inside it, the same uppercase installed groups, the same
+// repository cards with a 3-dot menu and the same Install pill /
+// DesktopInstalledActions rows. Phone and TV never reach these branches.
 // ---------------------------------------------------------------------------
-//
-// The Zangetsu page on Windows uses the same flat grouped list as the
-// CloudStream and Aniyomi pages: a small uppercase header per repository
-// ('BUILT-IN 3'), one rounded surface holding that group's rows, and small
-// icon actions on the right of each row. Phone and TV never reach these.
-
-/// The small header above one Windows group: a chevron, the group name in
-/// uppercase, its row count and optional trailing icon actions (the
-/// Repositories tab puts check-for-updates / update-all / remove there).
-/// Tapping the name collapses or expands the group.
-class _ZDesktopGroupHeader extends StatelessWidget {
-  const _ZDesktopGroupHeader({
-    this.toggleKey,
-    required this.title,
-    required this.count,
-    required this.expanded,
-    required this.onToggle,
-    this.subtitle,
-    this.subtitleAccent = false,
-    this.actions = const [],
-  });
-
-  /// Key of the tappable name area (tests find the group by it).
-  final Key? toggleKey;
-
-  /// Repository (or 'Built-in') name; shown in uppercase.
-  final String title;
-
-  /// Rows in the group, shown after the name.
-  final int count;
-
-  /// Turns the chevron.
-  final bool expanded;
-
-  /// Collapses / expands the group.
-  final VoidCallback onToggle;
-
-  /// Optional short note after the count (e.g. '2 updates').
-  final String? subtitle;
-
-  /// Paints [subtitle] in the accent colour (an update is waiting).
-  final bool subtitleAccent;
-
-  /// Small icon buttons on the right.
-  final List<Widget> actions;
-
-  @override
-  Widget build(BuildContext context) {
-    final style = AppText.overline.copyWith(color: AppColors.textTertiary);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: InkWell(
-              key: toggleKey,
-              borderRadius: BorderRadius.circular(8),
-              onTap: onToggle,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: [
-                    AnimatedRotation(
-                      turns: expanded ? 0 : -0.25,
-                      duration: const Duration(milliseconds: 200),
-                      child: const Icon(
-                        Icons.expand_more,
-                        color: AppColors.textTertiary,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        title.toUpperCase(),
-                        style: style,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text('$count', style: style),
-                    if (subtitle != null) ...[
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          subtitle!,
-                          style: style.copyWith(
-                            color: subtitleAccent ? AppColors.accent : null,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-          ...actions,
-        ],
-      ),
-    );
-  }
-}
-
-/// One Windows group's rows on a single rounded surface, split by
-/// hairlines: the same card the CloudStream and Aniyomi pages use.
-class _ZDesktopGroupBody extends StatelessWidget {
-  const _ZDesktopGroupBody({required this.children});
-
-  /// The rows; a hairline goes between each pair.
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    clipBehavior: Clip.antiAlias,
-    decoration: BoxDecoration(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < children.length; i++) ...[
-          if (i > 0)
-            const Divider(
-              height: 0.5,
-              thickness: 0.5,
-              color: AppColors.hairline,
-            ),
-          children[i],
-        ],
-      ],
-    ),
-  );
-}
-
-/// A small 36x36 icon action for a Windows row or group header (settings,
-/// delete, install, check for updates...), so a row's actions stay compact
-/// instead of the big labelled buttons the page used before.
-Widget _zDesktopIconAction({
-  Key? key,
-  required IconData icon,
-  required String tooltip,
-  required VoidCallback? onPressed,
-  Color? color,
-}) => IconButton(
-  key: key,
-  tooltip: tooltip,
-  icon: Icon(icon, size: 20),
-  color: color ?? AppColors.textSecondary,
-  onPressed: onPressed,
-  visualDensity: VisualDensity.compact,
-  padding: EdgeInsets.zero,
-  constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-);
 
 /// Logo for the source [id] from any repository manifest in [state], for
 /// rows whose own manifest entry (or install-time snapshot) has none, so a
@@ -214,8 +61,8 @@ class _ZPhoneViewState extends State<_ZPhoneView> {
 
   /// Desktop toolbar keeps navigation and repository creation in normal flow.
   /// The shared provider toolbar (graphite segmented switch, square icon
-  /// buttons, secondary Add button), so Zangetsu looks like every other
-  /// ecosystem; the screen lays its own search field out below it.
+  /// buttons, secondary Add button) with the search field inside it, built
+  /// exactly as the Windows CloudStream page builds it.
   Widget _desktopToolbar(BuildContext context) => DesktopSourcesToolbar(
     tabs: [context.l10n.installed, context.l10n.repositories],
     actions: [
@@ -231,6 +78,10 @@ class _ZPhoneViewState extends State<_ZPhoneView> {
     addLabel: context.l10n.addZangetsuRepo,
     addKey: const ValueKey('desktop-add-zangetsu-repo'),
     onAdd: () => _showAddRepoDialog(context),
+    search: SourcesSearchField(
+      controller: _searchCtrl,
+      onChanged: (q) => setState(() => _query = q),
+    ),
   );
 
   /// F5 on Windows (src-13 A): re-fetch every repository.
@@ -314,16 +165,16 @@ class _ZPhoneViewState extends State<_ZPhoneView> {
                 ),
           body: Column(
             children: [
-              if (desktop) _desktopToolbar(context),
-              Padding(
-                padding: desktop
-                    ? const EdgeInsets.fromLTRB(22, 12, 22, 0)
-                    : const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: SourcesSearchField(
-                  controller: _searchCtrl,
-                  onChanged: (q) => setState(() => _query = q),
+              if (desktop)
+                _desktopToolbar(context)
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: SourcesSearchField(
+                    controller: _searchCtrl,
+                    onChanged: (q) => setState(() => _query = q),
+                  ),
                 ),
-              ),
               // Scoped-entry affordance (Task E3 fix round 1): only shown
               // when opened from the Manga & Novel row. Guarantees the user
               // can always reach every installed source, scoped or not.
@@ -356,7 +207,7 @@ class _ZPhoneViewState extends State<_ZPhoneView> {
                   children: [
                     ListView(
                       padding: desktop
-                          ? const EdgeInsets.fromLTRB(22, 12, 22, 24)
+                          ? kDesktopSourcesListPadding
                           : const EdgeInsets.fromLTRB(16, 12, 16, 96),
                       children: [
                         _ZInstalledSection(
@@ -367,7 +218,7 @@ class _ZPhoneViewState extends State<_ZPhoneView> {
                     ),
                     ListView(
                       padding: desktop
-                          ? const EdgeInsets.fromLTRB(22, 12, 22, 24)
+                          ? kDesktopSourcesListPadding
                           : const EdgeInsets.fromLTRB(16, 12, 16, 96),
                       children: [_ZReposSection(query: _query)],
                     ),
@@ -570,35 +421,17 @@ class _ZInstalledGroupState extends State<_ZInstalledGroup> {
   @override
   Widget build(BuildContext context) {
     final entries = widget.entries;
-    if (DesktopSettingsScope.contains(context)) {
-      // Windows: the flat grouped list of the CloudStream / Aniyomi pages.
-      final open = _expanded || widget.searching;
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _ZDesktopGroupHeader(
-              toggleKey: ValueKey('desktop-source-group-${widget.repoUrl}'),
-              title: widget.title,
-              count: entries.length,
-              expanded: open,
-              onToggle: () => setState(() => _expanded = !_expanded),
-            ),
-            if (open)
-              _ZDesktopGroupBody(
-                children: [
-                  for (final entry in entries) _ZInstalledRow(entry: entry),
-                ],
-              ),
-          ],
-        ),
-      );
-    }
+    // Windows shows this same group as the Windows CloudStream page's
+    // Installed tab does (uppercase header + one card); it only gains a key
+    // so the group can be found by repository.
+    final desktop = DesktopSettingsScope.contains(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         GestureDetector(
+          key: desktop
+              ? ValueKey('desktop-source-group-${widget.repoUrl}')
+              : null,
           behavior: HitTestBehavior.opaque,
           onTap: () => setState(() => _expanded = !_expanded),
           child: Padding(
@@ -702,10 +535,12 @@ class _ZInstalledRow extends StatelessWidget {
         ),
       );
 
-  /// Windows row, laid out like a CloudStream / Aniyomi installed row: the
-  /// source icon, name and 'repo • v1.2' line, then small icon actions on
-  /// the right (update when one waits, source settings, the enable switch
-  /// and remove). Long names wrap rather than push the actions away.
+  /// Windows row, built exactly like the Windows CloudStream page's
+  /// installed row: `Padding(16,8,6,8)` over the source icon, a one-line
+  /// name (dimmed when disabled) and the 'repo • v1.2' line, then the
+  /// enable switch, the source-settings tune icon and the compact remove
+  /// icon. A waiting update adds the accent download icon before the
+  /// switch, as on the phone row.
   Widget _desktopRow(
     BuildContext context,
     String name,
@@ -731,6 +566,8 @@ class _ZInstalledRow extends StatelessWidget {
                   fontSize: 15,
                   color: entry.enabled ? null : AppColors.textSecondary,
                 ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
               const SizedBox(height: 2),
               Text(
@@ -742,42 +579,40 @@ class _ZInstalledRow extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(width: 8),
         if (hasUpdate)
-          _zDesktopIconAction(
+          IconButton(
             key: ValueKey('desktop-source-update-$_key'),
-            icon: Icons.download_rounded,
             tooltip: 'Update to v$newVersion',
+            icon: const Icon(Icons.download_rounded, size: 20),
             color: AppColors.accent,
             onPressed: () =>
                 context.read<SourcesBloc>().add(SourceUpdated(_key)),
           ),
-        _zDesktopIconAction(
-          key: ValueKey('desktop-source-settings-$_key'),
-          icon: Icons.tune_rounded,
-          tooltip: context.l10n.sourceSettings,
-          onPressed: () => _openSettings(context, name),
-        ),
         Semantics(
           label: '$name enabled',
-          child: Tooltip(
-            message: entry.enabled ? context.l10n.disable : context.l10n.enable,
-            child: Switch(
-              key: ValueKey('desktop-source-enabled-$_key'),
-              value: entry.enabled,
-              activeThumbColor: AppColors.accent,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              onChanged: (value) => context.read<SourcesBloc>().add(
-                SourceEnabledToggled(_key, enabled: value),
-              ),
+          child: Switch.adaptive(
+            key: ValueKey('desktop-source-enabled-$_key'),
+            value: entry.enabled,
+            activeThumbColor: AppColors.accent,
+            onChanged: (value) => context.read<SourcesBloc>().add(
+              SourceEnabledToggled(_key, enabled: value),
             ),
           ),
         ),
+        IconButton(
+          key: ValueKey('desktop-source-settings-$_key'),
+          tooltip: context.l10n.sourceSettings,
+          icon: const Icon(Icons.tune_rounded, size: 20),
+          color: AppColors.textSecondary,
+          onPressed: () => _openSettings(context, name),
+        ),
         if (!entry.isBundled)
-          _zDesktopIconAction(
+          IconButton(
             key: ValueKey('desktop-source-remove-$_key'),
-            icon: Icons.delete_outline_rounded,
             tooltip: context.l10n.navTabsRemove,
+            icon: const Icon(Icons.delete_outline_rounded, size: 20),
+            color: AppColors.textSecondary,
+            visualDensity: VisualDensity.compact,
             onPressed: () => _confirmRemove(context),
           ),
       ],
@@ -960,13 +795,17 @@ class _ZRepoSectionState extends State<_ZRepoSection> {
     bloc.add(RepoRemoved(repo.url, displayName: repo.displayName));
   }
 
-  /// Windows repository group, laid out like the CloudStream / Aniyomi
-  /// pages: a small 'REPO NAME 12' header with icon actions on its right
-  /// (check for updates, update all when updates wait, remove repo), then
-  /// the repository's sources on one rounded surface, each with a small
-  /// Install action or the 'Installed' status and its '...' menu.
+  /// Windows repository card, built exactly like the Windows CloudStream
+  /// page's repository card: a header with the chevron, the repository name
+  /// in bold and an 'N of M installed • url' line, an accent 'N updates'
+  /// pill when updates wait (tap = update all) and the 3-dot menu (Check for
+  /// updates, Update all, Remove repo); below it the repository's sources
+  /// split by hairlines, each with an Install pill or the 'Installed' status
+  /// and its '...' menu. NSFW sources stay hidden unless the Privacy toggle
+  /// is on, and a live search keeps the card open.
   Widget _desktopRepository(BuildContext context) {
-    final open = _expanded || widget.query.trim().isNotEmpty;
+    final searching = widget.query.trim().isNotEmpty;
+    final open = _expanded || searching;
     final sources = [
       for (final source in repo.sources)
         if ((!source.nsfw || sl<PlaybackPrefs>().nsfwSources) &&
@@ -974,99 +813,206 @@ class _ZRepoSectionState extends State<_ZRepoSection> {
           source,
     ];
     // A search that matches nothing in this repository hides the whole
-    // group, like the CloudStream / Aniyomi pages, instead of leaving a
-    // bare header with no rows under it.
-    if (widget.query.trim().isNotEmpty &&
-        sources.isEmpty &&
-        repo.sources.isNotEmpty) {
+    // card, like the CloudStream page drops repositories without matches.
+    if (searching && sources.isEmpty && repo.sources.isNotEmpty) {
       return const SizedBox.shrink();
     }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
+    final installedCount = sources
+        .where(
+          (s) => installedKeys.contains(
+            ProviderRegistry.providerKey(repo.url, s.id),
+          ),
+        )
+        .length;
+    final updates = _updateCount;
+    final subtitle = sources.isEmpty
+        ? repo.url
+        : '${context.l10n.zSrcInstalledOfTotal(installedCount, sources.length)}'
+              ' • ${repo.url}';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _ZDesktopGroupHeader(
-            toggleKey: ValueKey('desktop-repository-${repo.url}'),
-            title: repo.displayName,
-            // The rows actually shown (NSFW hidden, search applied).
-            count: sources.length,
-            expanded: open,
-            subtitle: _updateCount > 0
-                ? context.l10n.nUpdatesAvailable(_updateCount)
-                : null,
-            subtitleAccent: _updateCount > 0,
-            onToggle: () => setState(() => _expanded = !_expanded),
-            actions: [
-              _zDesktopIconAction(
-                key: ValueKey('desktop-repository-refresh-${repo.url}'),
-                icon: Icons.refresh_rounded,
-                tooltip: context.l10n.checkForUpdates,
-                onPressed: () =>
-                    context.read<SourcesBloc>().add(RepoRefreshed(repo.url)),
-              ),
-              if (_updateCount > 0)
-                _zDesktopIconAction(
-                  key: ValueKey('desktop-repository-update-all-${repo.url}'),
-                  icon: Icons.download_rounded,
-                  tooltip: context.l10n.updateAllCount(_updateCount),
-                  color: AppColors.accent,
-                  onPressed: () =>
-                      context.read<SourcesBloc>().add(RepoUpdated(repo.url)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    key: ValueKey('desktop-repository-${repo.url}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _expanded = !_expanded),
+                    child: Row(
+                      children: [
+                        AnimatedRotation(
+                          turns: _expanded ? 0 : -0.25,
+                          duration: const Duration(milliseconds: 200),
+                          child: const Icon(
+                            Icons.expand_more,
+                            color: AppColors.textSecondary,
+                            size: 22,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                repo.displayName,
+                                style: AppText.headline,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                subtitle,
+                                style: AppText.caption.copyWith(
+                                  color: AppColors.textTertiary,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              _zDesktopIconAction(
-                key: ValueKey('desktop-repository-remove-${repo.url}'),
-                icon: Icons.delete_outline_rounded,
-                tooltip: context.l10n.removeRepo2,
-                onPressed: () => _remove(context),
-              ),
-            ],
+                // "N updates" pill when installed sources from this
+                // repository have a newer version (tap → update all).
+                if (updates > 0)
+                  GestureDetector(
+                    key: ValueKey('desktop-repository-update-all-${repo.url}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () =>
+                        context.read<SourcesBloc>().add(RepoUpdated(repo.url)),
+                    child: Container(
+                      margin: const EdgeInsetsDirectional.only(end: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        updates == 1
+                            ? context.l10n.oneUpdate
+                            : context.l10n.nUpdates(updates),
+                        style: AppText.caption.copyWith(
+                          color: AppColors.accent,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                PopupMenuButton<String>(
+                  key: ValueKey('desktop-repository-menu-${repo.url}'),
+                  icon: const Icon(
+                    Icons.more_vert,
+                    color: AppColors.textSecondary,
+                  ),
+                  color: AppColors.surface2,
+                  onSelected: (v) {
+                    final bloc = context.read<SourcesBloc>();
+                    if (v == 'refresh') bloc.add(RepoRefreshed(repo.url));
+                    if (v == 'update') bloc.add(RepoUpdated(repo.url));
+                    if (v == 'remove') _remove(context);
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'refresh',
+                      child: Text(
+                        context.l10n.checkForUpdates,
+                        style: AppText.body.copyWith(
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    if (updates > 0)
+                      PopupMenuItem(
+                        value: 'update',
+                        child: Text(
+                          context.l10n.updateAllCount(updates),
+                          style: AppText.body.copyWith(color: AppColors.accent),
+                        ),
+                      ),
+                    PopupMenuItem(
+                      value: 'remove',
+                      child: Text(
+                        context.l10n.removeRepo2,
+                        style: AppText.body.copyWith(
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          if (open)
-            if (repo.sources.isEmpty)
-              _ZDesktopGroupBody(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Text(
-                      context.l10n.noSourcesInThisRepoYet,
-                      textAlign: TextAlign.center,
-                      style: AppText.caption,
-                    ),
+          // Collapsible source list (install one by one).
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+            alignment: Alignment.topCenter,
+            child: !open
+                ? const SizedBox(width: double.infinity)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (repo.sources.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Text(
+                            context.l10n.noSourcesInThisRepoYet,
+                            textAlign: TextAlign.center,
+                            style: AppText.caption,
+                          ),
+                        )
+                      else if (sources.isEmpty)
+                        // Every source here is 18+ and NSFW sources are off.
+                        Padding(
+                          key: ValueKey(
+                            'desktop-repository-hidden-${repo.url}',
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Text(
+                            context.l10n.sourcesMarked18Hidden,
+                            textAlign: TextAlign.center,
+                            style: AppText.caption,
+                          ),
+                        )
+                      else
+                        for (final source in sources) ...[
+                          const Divider(
+                            height: 0.5,
+                            thickness: 0.5,
+                            color: AppColors.hairline,
+                          ),
+                          _ZRepoSourceRow(
+                            repo: repo,
+                            source: source,
+                            installed: installedKeys.contains(
+                              ProviderRegistry.providerKey(repo.url, source.id),
+                            ),
+                            hasUpdate: updatableKeys.contains(
+                              ProviderRegistry.providerKey(repo.url, source.id),
+                            ),
+                          ),
+                        ],
+                    ],
                   ),
-                ],
-              )
-            else if (sources.isEmpty)
-              // Every source here is 18+ and NSFW sources are switched off.
-              _ZDesktopGroupBody(
-                children: [
-                  Padding(
-                    key: ValueKey('desktop-repository-hidden-${repo.url}'),
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Text(
-                      context.l10n.sourcesMarked18Hidden,
-                      textAlign: TextAlign.center,
-                      style: AppText.caption,
-                    ),
-                  ),
-                ],
-              )
-            else
-              _ZDesktopGroupBody(
-                children: [
-                  for (final source in sources)
-                    _ZRepoSourceRow(
-                      repo: repo,
-                      source: source,
-                      installed: installedKeys.contains(
-                        ProviderRegistry.providerKey(repo.url, source.id),
-                      ),
-                      hasUpdate: updatableKeys.contains(
-                        ProviderRegistry.providerKey(repo.url, source.id),
-                      ),
-                    ),
-                ],
-              ),
+          ),
         ],
       ),
     );
@@ -1330,21 +1276,28 @@ class _ZRepoSourceRow extends StatelessWidget {
         onUninstall: installed ? () => _uninstall(context) : null,
       );
 
-  /// Windows catalogue row, laid out like a CloudStream repository row: the
-  /// source icon, name and 'en • v1.0' line, then a small accent Install
-  /// icon, or the 'Installed' status with its '...' menu (Update / Source
-  /// settings / Uninstall, the same list as right-click; src-6 B). The
-  /// handlers and confirm dialogs are the phone row's.
+  /// Windows catalogue row, built exactly like the Windows CloudStream
+  /// page's repository row: `Padding(16,8,12,8)` over the source icon, a
+  /// one-line name (with the 18+ chip when flagged) and the
+  /// 'lang • type • version' line, then the accent 'Install' pill, or the
+  /// 'Installed' status with its '...' menu (Update / Source settings /
+  /// Uninstall, the same list as right-click). The handlers and confirm
+  /// dialogs are the phone row's.
   Widget _desktopSource(BuildContext context) {
     final state = context.read<SourcesBloc>().state;
     final logo =
         ProviderReposRegistry.resolveLogoUrl(repo, source) ??
         _zLogoById(state, source.id);
+    final meta = [
+      if (source.lang.isNotEmpty) source.lang,
+      if (source.type.isNotEmpty) source.type,
+      'v${source.version}',
+    ].join(' • ');
     return DesktopSourceRow(
-      tooltip: '${source.name} · ${source.lang} · v${source.version}',
       items: () => _menuItems(context),
+      tooltip: '${source.name} · $meta',
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
         child: Row(
           children: [
             Padding(
@@ -1355,39 +1308,49 @@ class _ZRepoSourceRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  Row(
                     children: [
-                      Text(
-                        source.name,
-                        style: AppText.headline.copyWith(fontSize: 15),
+                      Flexible(
+                        child: Text(
+                          source.name,
+                          style: AppText.headline.copyWith(fontSize: 15),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                      if (source.nsfw) const _ZNsfwBadge(),
+                      if (source.nsfw) ...[
+                        const SizedBox(width: 8),
+                        const _ZNsfwBadge(),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    '${source.lang} • v${source.version}',
-                    style: AppText.caption,
-                  ),
+                  Text(meta, style: AppText.caption),
                 ],
               ),
             ),
             const SizedBox(width: 8),
-            if (!installed)
-              _zDesktopIconAction(
-                key: ValueKey('desktop-repo-install-$_key'),
-                icon: Icons.download_rounded,
-                tooltip: context.l10n.install,
-                color: AppColors.accent,
-                onPressed: () => _install(context),
-              )
-            else
+            if (installed)
+              // A status, not a button: Update / Uninstall live in the '...'
+              // menu, with a dot when an update waits.
               DesktopInstalledActions(
                 items: () => _menuItems(context),
                 updateAvailable: hasUpdate,
+              )
+            else
+              FilledButton(
+                key: ValueKey('desktop-repo-install-$_key'),
+                onPressed: () => _install(context),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.accent,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  minimumSize: const Size(96, 36),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                child: Text(context.l10n.install),
               ),
           ],
         ),

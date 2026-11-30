@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/ui/desktop_hover.dart';
 import '../../core/ui/desktop_settings_row_target.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import '../../l10n/l10n.dart';
@@ -103,15 +104,28 @@ class _DesktopSettingsSliderState extends State<DesktopSettingsSlider> {
     // Keyboard vs mouse decides the focus tint and ring, so repaint when the
     // user switches between them while the slider keeps its focus.
     FocusManager.instance.addHighlightModeListener(_onHighlightMode);
+    // Windows: a mouse move or click hides focus marks and a key press
+    // brings them back (desktop_hover.dart), so repaint on that too.
+    if (desktopHoverInstant) {
+      DesktopFocusVisibility.listenable.addListener(_onFocusVisibility);
+    }
   }
 
   @override
   void dispose() {
     FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
+    if (desktopHoverInstant) {
+      DesktopFocusVisibility.listenable.removeListener(_onFocusVisibility);
+    }
     super.dispose();
   }
 
   void _onHighlightMode(FocusHighlightMode _) {
+    if (_focused && mounted) setState(() {});
+  }
+
+  /// Windows focus marks were shown or hidden: repaint a focused row.
+  void _onFocusVisibility() {
     if (_focused && mounted) setState(() {});
   }
 
@@ -146,16 +160,25 @@ class _DesktopSettingsSliderState extends State<DesktopSettingsSlider> {
 
   /// Keyboard focus shows the preview too, but a mouse click that happens
   /// to focus the slider should not leave it open after the release.
+  /// On Windows the mouse hides it too (see DesktopFocusVisibility): Flutter
+  /// keeps the traditional mode for a mouse, so a row focused by Tab or a
+  /// search reveal otherwise stayed lit next to the row being hovered.
   bool get _keyboardFocused =>
       _focused &&
-      FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+      FocusManager.instance.highlightMode == FocusHighlightMode.traditional &&
+      DesktopFocusVisibility.visible;
 
   @override
   Widget build(BuildContext context) {
     final reduced = MediaQuery.disableAnimationsOf(context);
-    final duration = reduced
-        ? Duration.zero
-        : const Duration(milliseconds: 160);
+    // Windows: hover switches at once with no lift, like
+    // GraphiteSettingsControl rows (no trail on the row the mouse left, and
+    // no lighter edge from the lift reaching the panel border).
+    final instant = desktopHoverInstant;
+    final duration = desktopHoverDuration(
+      context,
+      const Duration(milliseconds: 160),
+    );
     final showPreview =
         widget.preview != null && (_dragging || _keyboardFocused);
     // Search results can reveal this row by its title, like other rows.
@@ -167,7 +190,10 @@ class _DesktopSettingsSliderState extends State<DesktopSettingsSlider> {
         // The same slight lift as GraphiteSettingsControl rows, so slider
         // and switch rows react alike to hover and keyboard focus.
         child: AnimatedScale(
-          scale: (_hovered || _dragging || _keyboardFocused) && !reduced
+          scale:
+              (_hovered || _dragging || _keyboardFocused) &&
+                  !reduced &&
+                  !instant
               ? 1.008
               : 1,
           duration: duration,

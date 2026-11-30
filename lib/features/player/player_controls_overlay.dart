@@ -338,18 +338,22 @@ class _ControlsOverlay extends StatelessWidget {
                                       onSwitchPlayer();
                                     },
                                   ),
-                                _MoreRow(
-                                  icon: ambientActive
-                                      ? Icons.gradient_rounded
-                                      : Icons.gradient_outlined,
-                                  label: ambientActive
-                                      ? ctx.l10n.ambientPlayer
-                                      : '${ctx.l10n.ambientPlayer} · ${ctx.l10n.off}',
-                                  onTap: () {
-                                    Navigator.pop(ctx);
-                                    onAmbientToggle();
-                                  },
-                                ),
+                                // Windows always samples the glow, so it has
+                                // no ambient switch here.
+                                if (defaultTargetPlatform !=
+                                    TargetPlatform.windows)
+                                  _MoreRow(
+                                    icon: ambientActive
+                                        ? Icons.gradient_rounded
+                                        : Icons.gradient_outlined,
+                                    label: ambientActive
+                                        ? ctx.l10n.ambientPlayer
+                                        : '${ctx.l10n.ambientPlayer} · ${ctx.l10n.off}',
+                                    onTap: () {
+                                      Navigator.pop(ctx);
+                                      onAmbientToggle();
+                                    },
+                                  ),
                               ],
                             ),
                           ),
@@ -709,60 +713,61 @@ class _ControlsOverlay extends StatelessWidget {
                             ),
                           )
                         : IgnorePointer(
-                      child: _ShowAfterFirstFrame(
-                        // Show / episode names stay hidden behind the startup
-                        // loader, then fade in.
-                        controller: c,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    primaryTitle,
-                                    style: AppText.headline.copyWith(
-                                      color: Colors.white,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                // Refresh when Tenrai metadata arrives.
-                                ValueListenableBuilder<Set<int>>(
-                                  valueListenable: c.fillerEpisodes,
-                                  builder: (context, _, _) =>
-                                      c.isFillerAt(state.currentIndex)
-                                      ? const Padding(
-                                          padding: EdgeInsetsDirectional.only(
-                                            start: 8,
+                            child: _ShowAfterFirstFrame(
+                              // Show / episode names stay hidden behind the startup
+                              // loader, then fade in.
+                              controller: c,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          primaryTitle,
+                                          style: AppText.headline.copyWith(
+                                            color: Colors.white,
                                           ),
-                                          // No colour passed: TagBadge falls back
-                                          // to the app accent, so the badge
-                                          // follows the user's theme colour.
-                                          child: TagBadge(text: 'FILLER'),
-                                        )
-                                      : const SizedBox.shrink(),
-                                ),
-                              ],
-                            ),
-                            if (secondaryLine != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 1),
-                                child: Text(
-                                  secondaryLine,
-                                  style: AppText.caption.copyWith(
-                                    color: Colors.white70,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      // Refresh when Tenrai metadata arrives.
+                                      ValueListenableBuilder<Set<int>>(
+                                        valueListenable: c.fillerEpisodes,
+                                        builder: (context, _, _) =>
+                                            c.isFillerAt(state.currentIndex)
+                                            ? const Padding(
+                                                padding:
+                                                    EdgeInsetsDirectional.only(
+                                                      start: 8,
+                                                    ),
+                                                // No colour passed: TagBadge falls back
+                                                // to the app accent, so the badge
+                                                // follows the user's theme colour.
+                                                child: TagBadge(text: 'FILLER'),
+                                              )
+                                            : const SizedBox.shrink(),
+                                      ),
+                                    ],
                                   ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                                  if (secondaryLine != null)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 1),
+                                      child: Text(
+                                        secondaryLine,
+                                        style: AppText.caption.copyWith(
+                                          color: Colors.white70,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
                               ),
-                          ],
-                        ),
-                      ),
-                    ),
+                            ),
+                          ),
                   ),
                   // Whatever the user put up here, in their order. Cast and
                   // the ⓘ stats toggle live here by default; anything else in
@@ -862,7 +867,9 @@ class _ControlsOverlay extends StatelessWidget {
                       // _AnimatedPlayPause's disc exactly, so the episode arrows
                       // don't twitch every time playback stalls.
                       if (buffering) {
-                        if ((frame.data ?? 0) <= 0) {
+                        // Windows keeps the spinner before the first frame.
+                        if (defaultTargetPlatform != TargetPlatform.windows &&
+                            (frame.data ?? 0) <= 0) {
                           return const SizedBox(width: 58, height: 58);
                         }
                         return const SizedBox(
@@ -1013,7 +1020,8 @@ class _ControlsOverlay extends StatelessWidget {
                                     return Row(
                                       children: [
                                         Tooltip(
-                                          message: context.l10n.volumeTooltipKeys,
+                                          message:
+                                              context.l10n.volumeTooltipKeys,
                                           // Click toggles mute and comes
                                           // back to the previous level.
                                           child: InkWell(
@@ -1397,21 +1405,21 @@ void debugShowPlayerMorePanel(
   VoidCallback? onDecoder,
   VoidCallback? onPip,
 }) => _ControlsOverlay.showPlayerMorePanel(
-      context: context,
-      onInteract: () {},
-      decoderLabel: 'HW',
-      enhanceActive: false,
-      onDecoder: onDecoder ?? () {},
-      onEnhance: () {},
-      onColorProfile: () {},
-      onScreenshot: () {},
-      sleepActive: false,
-      onSleep: onSleep ?? () {},
-      onPip: onPip,
-      onSwitchPlayer: null,
-      ambientActive: false,
-      onAmbientToggle: () {},
-    );
+  context: context,
+  onInteract: () {},
+  decoderLabel: 'HW',
+  enhanceActive: false,
+  onDecoder: onDecoder ?? () {},
+  onEnhance: () {},
+  onColorProfile: () {},
+  onScreenshot: () {},
+  sleepActive: false,
+  onSleep: onSleep ?? () {},
+  onPip: onPip,
+  onSwitchPlayer: null,
+  ambientActive: false,
+  onAmbientToggle: () {},
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Seek row — current time + slider (stream-bound) + total time.
@@ -1461,9 +1469,13 @@ class _ShowAfterFirstFrameState extends State<_ShowAfterFirstFrame> {
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedOpacity(
-    opacity: _shown ? 1 : 0,
-    duration: const Duration(milliseconds: 250),
-    child: widget.child,
-  );
+  Widget build(BuildContext context) =>
+      // Windows shows the title right away, as it always has.
+      defaultTargetPlatform == TargetPlatform.windows
+      ? widget.child
+      : AnimatedOpacity(
+          opacity: _shown ? 1 : 0,
+          duration: const Duration(milliseconds: 250),
+          child: widget.child,
+        );
 }

@@ -8,9 +8,11 @@ import '../../core/di/injector.dart';
 import '../../core/profiles/profile_lock_store.dart';
 import '../../core/profiles/profile_lock_remote.dart';
 import '../../core/profiles/viewer_profile.dart';
+import '../../core/profiles/viewer_profile_avatar.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
-import '../../core/ui/desktop_settings_surface.dart' show GraphiteSettingsColors;
+import '../../core/ui/desktop_settings_surface.dart'
+    show GraphiteSettingsColors;
 import '../../l10n/l10n.dart';
 import '../auth/auth_screens.dart' show LoginScreen;
 
@@ -164,11 +166,22 @@ Future<bool?> manageProfilePin(
   );
 }
 
+/// Opens a lock dialog. Windows uses a plain dialog over a dark barrier,
+/// which [_SheetShell] draws as the graphite card (Esc and a click outside
+/// cancel, unless the sheet blocks popping while busy); phone and TV use the
+/// blurred, fading [_PinDialog].
 Future<bool?> _showPinDialog(
   BuildContext context, {
   required WidgetBuilder builder,
   bool barrierDismissible = true,
 }) async {
+  if (_desktopLock) {
+    return showDialog<bool>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.6),
+      builder: builder,
+    );
+  }
   final navigator = Navigator.of(context);
   final themes = InheritedTheme.capture(from: context, to: navigator.context);
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
@@ -260,6 +273,7 @@ class _SheetShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (_desktopLock) return _desktop(context);
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -302,6 +316,32 @@ class _SheetShell extends StatelessWidget {
       ),
     );
   }
+
+  /// Windows: bounded centred graphite card with no grab handle.
+  Widget _desktop(BuildContext context) => Dialog(
+    backgroundColor: _kDesktopLockSurface,
+    insetPadding: const EdgeInsets.all(32),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(20),
+      side: BorderSide(color: _kDesktopLockBorder),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(26, 24, 26, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(title, style: AppText.headline, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            child,
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 Widget _pinField({
@@ -567,7 +607,9 @@ class _PinUnlockSheetState extends State<_PinUnlockSheet> {
   Future<void> _tryUnlock([String? pin]) async {
     final value = (pin ?? _pin.text).trim();
     if (value.isEmpty || _busy) return;
-    if (!ProfileLockStore.isValidNewPin(value)) {
+    // Windows sends any PIN to the check, so an older non-numeric PIN still
+    // works (the server answers invalid_pin to offer a numeric one).
+    if (!_desktopLock && !ProfileLockStore.isValidNewPin(value)) {
       setState(() => _error = 'Enter a 4 or 6 digit PIN.');
       return;
     }
@@ -643,8 +685,113 @@ class _PinUnlockSheetState extends State<_PinUnlockSheet> {
     setState(() => _busy = false);
   }
 
+  /// Windows unlock: avatar and the 'Enter PIN for' line, one PIN field sent
+  /// with Enter, a busy spinner on the button, and 'Set a numeric PIN' only
+  /// after the server asks for one.
+  Widget _buildDesktop(BuildContext context) {
+    final l10n = context.l10n;
+    return _SheetShell(
+      title: l10n.unlockProfile,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              ProfileAvatarFace(
+                profile: widget.profile,
+                iconSize: 20,
+                photoDiameter: 44,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  l10n.enterProfilePin(widget.profile.name),
+                  style: AppText.body,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _pinField(
+            controller: _pin,
+            hint: 'PIN',
+            autofocus: true,
+            onSubmitted: (_) => _tryUnlock(),
+          ),
+          if (_needsLegacyPin) ...[
+            const SizedBox(height: 10),
+            const Text(
+              'If this device used a different PIN before sync, enter that previous PIN too.',
+            ),
+            const SizedBox(height: 8),
+            _pinField(
+              controller: _localPin,
+              hint: 'Previous PIN on this device',
+              numeric: false,
+              onSubmitted: (_) => _tryUnlock(),
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _error!,
+              style: AppText.caption.copyWith(color: AppColors.accent),
+            ),
+          ],
+          if (_needsNumericPin)
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      final changed = await manageProfilePin(
+                        context,
+                        profileId: widget.profile.id,
+                        profileName: widget.profile.name,
+                        locks: widget.locks,
+                      );
+                      if (context.mounted &&
+                          changed == true &&
+                          widget.locks.isUnlocked(widget.profile.id)) {
+                        Navigator.of(context).pop(true);
+                      }
+                    },
+              child: const Text('Set a numeric PIN'),
+            ),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: _busy ? null : () => _tryUnlock(),
+            child: _busy
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(l10n.unlockProfile),
+          ),
+          TextButton(
+            onPressed: _busy
+                ? null
+                : () async {
+                    final recovered = await _showPinDialog(
+                      context,
+                      builder: (_) => _PinRecoverySheet(
+                        profile: widget.profile,
+                        locks: widget.locks,
+                      ),
+                    );
+                    if (recovered == true && context.mounted) {
+                      Navigator.of(context).pop(true);
+                    }
+                  },
+            child: const Text('Forgot PIN?'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_desktopLock) return _buildDesktop(context);
     final l10n = context.l10n;
     return _SheetShell(
       title: l10n.unlockProfile,
@@ -882,7 +1029,11 @@ class _PinSetupSheetState extends State<_PinSetupSheet> {
   }
 
   Future<void> _save() async {
-    if (_busy || _hasLock == null || (_hasLock == true && !_currentEntered)) {
+    // Windows saves straight from its one form (current, new, confirm), so
+    // there is no separate current-PIN step to finish first.
+    if (_busy ||
+        _hasLock == null ||
+        (!_desktopLock && _hasLock == true && !_currentEntered)) {
       return;
     }
     final pin = _pin.text.trim();
@@ -993,8 +1144,122 @@ class _PinSetupSheetState extends State<_PinSetupSheet> {
     }
   }
 
+  /// Windows PIN sheet: the lock overview, or one form with Current PIN,
+  /// New PIN and Confirm PIN fields (Enter moves on, the last one saves) and
+  /// a Back button to the overview.
+  Widget _buildDesktop(BuildContext context) {
+    final l10n = context.l10n;
+    return _SheetShell(
+      title: _hasLock == true
+          ? (_editingPin ? l10n.changeProfilePin : l10n.profileLock)
+          : l10n.setProfilePin,
+      child: _loadError != null
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(_lockErrorText(context, _loadError!)),
+                const SizedBox(height: 12),
+                FilledButton(onPressed: _loadLock, child: Text(l10n.retry)),
+              ],
+            )
+          : _hasLock == null
+          ? Text(l10n.loading, textAlign: TextAlign.center)
+          : _hasLock == true && !_editingPin
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  key: const ValueKey('profile-change-pin'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.pin_outlined),
+                  title: Text(l10n.changeProfilePin),
+                  subtitle: const Text('Choose a new 4 or 6 digit PIN'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _busy
+                      ? null
+                      : () => setState(() {
+                          _editingPin = true;
+                          _error = null;
+                        }),
+                ),
+                if (_error != null)
+                  Text(
+                    _error!,
+                    style: AppText.caption.copyWith(color: AppColors.accent),
+                  ),
+                TextButton(
+                  onPressed: _busy ? null : _remove,
+                  child: Text(l10n.removeProfileLock),
+                ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_hasLock == true) ...[
+                  _pinField(
+                    controller: _current,
+                    hint: 'Current PIN',
+                    onSubmitted: (_) => _nextField(context),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                _pinField(
+                  controller: _pin,
+                  hint: 'New PIN (4 or 6 digits)',
+                  newPin: true,
+                  autofocus: _hasLock != true,
+                  onSubmitted: (_) => _nextField(context),
+                ),
+                const SizedBox(height: 10),
+                _pinField(
+                  controller: _confirm,
+                  hint: l10n.confirmProfilePin,
+                  newPin: true,
+                  onSubmitted: (_) => _save(),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _error!,
+                    style: AppText.caption.copyWith(color: AppColors.accent),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: _busy ? null : _save,
+                  child: Text(
+                    _busy
+                        ? l10n.loading
+                        : _hasLock == true
+                        ? l10n.changeProfilePin
+                        : l10n.setProfilePin,
+                  ),
+                ),
+                if (_hasLock == true)
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                            _editingPin = false;
+                            _error = null;
+                            _current.clear();
+                            _pin.clear();
+                            _confirm.clear();
+                            _pinLength = null;
+                            _confirming = false;
+                            _currentEntered = false;
+                          }),
+                    child: const Text('Back'),
+                  ),
+              ],
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_desktopLock) return _buildDesktop(context);
     final l10n = context.l10n;
     return _SheetShell(
       dialog: true,
@@ -1207,7 +1472,9 @@ class _PinConfirmationSheetState extends State<_PinConfirmationSheet> {
   Future<void> _confirm() async {
     final pin = _pin.text.trim();
     if (_busy || pin.isEmpty) return;
-    if (!ProfileLockStore.isValidNewPin(pin)) {
+    // Windows lets any current PIN through to the check, so an older
+    // non-numeric PIN can still remove the lock.
+    if (!_desktopLock && !ProfileLockStore.isValidNewPin(pin)) {
       setState(() => _error = 'Enter a 4 or 6 digit PIN.');
       return;
     }
@@ -1238,12 +1505,23 @@ class _PinConfirmationSheetState extends State<_PinConfirmationSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _ProfilePinKeypad(
-            controller: _pin,
-            length: widget.length ?? 6,
-            enabled: !_busy,
-            onSubmit: _confirm,
-          ),
+          // Windows: an explanation and one typed field, sent with Enter.
+          if (_desktopLock) ...[
+            const Text('Enter this profile’s current PIN to continue.'),
+            const SizedBox(height: 12),
+            _pinField(
+              controller: _pin,
+              hint: 'Current PIN',
+              autofocus: true,
+              onSubmitted: (_) => _confirm(),
+            ),
+          ] else
+            _ProfilePinKeypad(
+              controller: _pin,
+              length: widget.length ?? 6,
+              enabled: !_busy,
+              onSubmit: _confirm,
+            ),
           if (_error != null)
             Text(
               _error!,

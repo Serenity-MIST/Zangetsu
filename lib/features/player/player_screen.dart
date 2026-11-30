@@ -85,6 +85,7 @@ import '../../core/ui/app_dialog.dart';
 import '../../core/ui/desktop_docked_panel.dart' show DesktopPanelColors;
 import '../../core/ui/episode_unavailable_dialog.dart';
 import '../../core/ui/badge.dart';
+import '../../core/ui/brand_loader.dart';
 import 'playback_loading_title.dart';
 import '../../core/ui/frosted_surface.dart';
 import '../../core/ui/subtitle_language_picker.dart';
@@ -1096,7 +1097,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _startAmbientSampler() {
     if (!_ready ||
-        !sl<PlaybackPrefs>().ambientPlayer ||
+        // Windows has no ambient setting: its watch-page glow always runs.
+        (!_windowsDesktopUi && !sl<PlaybackPrefs>().ambientPlayer) ||
         (_ambientTimer?.isActive ?? false)) {
       return;
     }
@@ -2279,6 +2281,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _guideForIndex = -1;
 
   Future<void> _maybeShowGuide() async {
+    // No content-warnings card on Windows.
+    if (_windowsDesktopUi) return;
     final index = _c.state.currentIndex;
     if (_guideForIndex == index) return;
     _guideForIndex = index;
@@ -3774,6 +3778,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final iv in _c.currentSkips) {
       // Hide a beat before the interval ends so it doesn't flicker at the edge.
       if (pos >= iv.start && pos < iv.end - const Duration(seconds: 1)) {
+        // Windows keeps its own bordered pill that stays up for the whole
+        // interval. Only a recap is named; an opening/ending keeps the plain
+        // "Skip" it has always had. [controlsVisible] is not used here.
+        if (_windowsDesktopUi) {
+          return _SkipButton(
+            key: ValueKey((_c.state.currentIndex, iv.start, iv.type)),
+            label: isRecapSkip(iv.type) ? 'Skip Recap' : 'Skip',
+            onTap: () {
+              _c.seekTo(iv.end);
+              _bumpControls();
+            },
+          );
+        }
         return PlayerSegmentSkipButton(
           key: ValueKey((_c.state.currentIndex, iv.start, iv.type)),
           label: skipLabel(iv.type),
@@ -4149,6 +4166,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
             stream: _c.player.stream.width,
             initialData: _c.player.state.width,
             builder: (context, snap) {
+              if (_windowsDesktopUi) {
+                // Windows poster-on-start: the episode's poster covers the
+                // black surface until the first frame decodes, then fades
+                // out. No text: the watch page draws its own spinner.
+                final hasFrame = (snap.data ?? 0) > 0;
+                final img =
+                    (_c.currentEpisode.thumbnail?.trim().isNotEmpty ?? false)
+                    ? _c.currentEpisode.thumbnail!.trim()
+                    : (widget.cover ?? '');
+                return IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: hasFrame || img.isEmpty ? 0 : 1,
+                    duration: const Duration(milliseconds: 350),
+                    child: img.isEmpty
+                        ? const ColoredBox(color: Colors.black)
+                        : Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              CachedNetworkImage(
+                                imageUrl: img,
+                                httpHeaders: widget.coverHeaders,
+                                fit: BoxFit.cover,
+                                errorWidget: (c, u, e) =>
+                                    const ColoredBox(color: Colors.black),
+                              ),
+                              // subtle scrim so it reads as a player background
+                              const DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: Color(0x33000000),
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                );
+              }
               if ((snap.data ?? 0) > 0) return const SizedBox.shrink();
               return IgnorePointer(
                 child: _loadingBackdropBody(
@@ -5006,7 +5059,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
           : null,
       infoOpen: _infoPanelOpen,
       infoPanel:
-          _windowsDesktopUi && !_locked && _infoPanelOpen &&
+          _windowsDesktopUi &&
+              !_locked &&
+              _infoPanelOpen &&
               _infoFields.isNotEmpty
           ? _InfoOverlay(controller: _c, fields: _infoFields)
           : null,
@@ -5245,8 +5300,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           initialQuery: initialQuery,
           // Default the manual search to the preferred language, falling
           // back to English when no preference is set.
-          initialLanguage:
-              sl<PlaybackPrefs>().preferredSubtitleLanguage.isEmpty
+          initialLanguage: sl<PlaybackPrefs>().preferredSubtitleLanguage.isEmpty
               ? 'en'
               : sl<PlaybackPrefs>().preferredSubtitleLanguage,
           imdbId: widget.imdbId,
@@ -5439,6 +5493,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     VoidCallback? onBack,
     bool handleMouseBack = false,
   }) {
+    if (_windowsDesktopUi) {
+      return _windowsLoadingBackdropBody(
+        label,
+        thumb: thumb,
+        onBack: onBack,
+        handleMouseBack: handleMouseBack,
+      );
+    }
     final backdrop = (widget.loadingBackdrop ?? '').trim();
     final cover = (widget.cover ?? '').trim();
     final thumbnail = (thumb ?? '').trim();
@@ -5495,6 +5557,60 @@ class _PlayerScreenState extends State<PlayerScreen> {
           status: label,
           speed: _ready ? _loadingSpeed : null,
         ),
+        if (onBack != null)
+          Positioned(
+            top: 0,
+            left: 0,
+            child: PlayerBackButton(onPressed: onBack),
+          ),
+      ],
+    );
+    if (onBack == null) return body;
+    return PlayerBackScope(
+      onBack: onBack,
+      handleMouseBack: handleMouseBack,
+      onEscape: _stateEscape,
+      child: body,
+    );
+  }
+
+  /// Windows loading body: the episode thumbnail (or the cover) under a dark
+  /// scrim with the branded spinner and [label] in the centre, plus the back
+  /// arrow when [onBack] is set.
+  Widget _windowsLoadingBackdropBody(
+    String label, {
+    String? thumb,
+    VoidCallback? onBack,
+    bool handleMouseBack = false,
+  }) {
+    final img = (thumb?.trim().isNotEmpty ?? false)
+        ? thumb!.trim()
+        : (widget.cover ?? '').trim();
+    final body = Stack(
+      fit: StackFit.expand,
+      children: [
+        if (img.isNotEmpty)
+          CachedNetworkImage(
+            imageUrl: img,
+            httpHeaders: widget.coverHeaders,
+            fit: BoxFit.cover,
+            // It's a dimmed, scrimmed backdrop behind the video — no need to
+            // hold the full-res poster in memory.
+            memCacheWidth: 1080,
+            errorWidget: (c, u, e) => const ColoredBox(color: Colors.black),
+            placeholder: (c, u) => const ColoredBox(color: Colors.black),
+          ),
+        // Scrim (top→bottom) so the spinner + label stay legible over art.
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0x99000000), Color(0xCC000000)],
+            ),
+          ),
+        ),
+        Center(child: BrandLoader(label: label)),
         if (onBack != null)
           Positioned(
             top: 0,
@@ -5825,7 +5941,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
             }
             if (state.loadingSources) {
               return _loadingBackdropBody(
-                'Finding streams…',
+                _windowsDesktopUi
+                    ? 'Finding the best source…'
+                    : 'Finding streams…',
                 thumb: _c.currentEpisode.thumbnail,
                 onBack: _desktopStateBack,
               );
@@ -6080,31 +6198,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               ),
                             )
                           else
-                          Row(
-                            children: [
-                              Expanded(
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.translucent,
-                                  onTap: () => _tapZone(-1),
-                                  child: const SizedBox.expand(),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onTap: () => _tapZone(-1),
+                                    child: const SizedBox.expand(),
+                                  ),
                                 ),
-                              ),
-                              Expanded(
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.translucent,
-                                  onTap: () => _tapZone(0),
-                                  child: const SizedBox.expand(),
+                                Expanded(
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onTap: () => _tapZone(0),
+                                    child: const SizedBox.expand(),
+                                  ),
                                 ),
-                              ),
-                              Expanded(
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.translucent,
-                                  onTap: () => _tapZone(1),
-                                  child: const SizedBox.expand(),
+                                Expanded(
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onTap: () => _tapZone(1),
+                                    child: const SizedBox.expand(),
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
+                              ],
+                            ),
                         ],
                       ),
                     ),
@@ -6481,7 +6599,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           return ValueListenableBuilder<double>(
                             valueListenable: _controlsBottomBlockHeight,
                             builder: (context, block, child) {
-                              final inset = MediaQuery.paddingOf(context).bottom;
+                              final inset = MediaQuery.paddingOf(
+                                context,
+                              ).bottom;
                               return DesktopSkipPillHost(
                                 key: const ValueKey('theatre-skip-pill'),
                                 right: 44,

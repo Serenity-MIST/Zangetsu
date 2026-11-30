@@ -104,6 +104,7 @@ abstract final class DesktopNative {
   static final _mediaCommands =
       StreamController<DesktopMediaCommand>.broadcast();
   static final _sessionLocked = StreamController<bool>.broadcast();
+  static final _displayChanges = StreamController<void>.broadcast();
   static final _drops = StreamController<DesktopDropEvent>.broadcast();
   static final ValueNotifier<Offset?> _dragPosition = ValueNotifier<Offset?>(
     null,
@@ -189,6 +190,8 @@ abstract final class DesktopNative {
         if (command != null) _mediaCommands.add(command);
       case 'sessionLockChanged':
         _sessionLocked.add(args == true);
+      case 'displayChanged':
+        _displayChanges.add(null);
       case 'dragUpdate':
         if (args is Map) {
           _dragPosition.value = Offset(_number(args['x']), _number(args['y']));
@@ -376,6 +379,11 @@ abstract final class DesktopNative {
 
   /// true when Windows locks (Win+L), false when it unlocks.
   static Stream<bool> get sessionLocked => _sessionLocked.stream;
+
+  /// Fires when the window lands on another monitor, the DPI changes or
+  /// the display setup changes (once per drag, when it ends). The player
+  /// refreshes its video output on it so the picture keeps going.
+  static Stream<void> get displayChanges => _displayChanges.stream;
 
   /// Quits, then starts a fresh copy of the app (without the original
   /// arguments, so a sign-in link or --autostart is not replayed).

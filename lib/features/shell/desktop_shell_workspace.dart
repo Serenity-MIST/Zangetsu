@@ -5,6 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../core/desktop/desktop_chrome_colors.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/theme_controller.dart';
+import '../../core/ui/desktop_hover.dart';
 import '../../core/ui/nav_prefs.dart';
 import '../../core/ui/desktop_svg.dart';
 import '../../l10n/ui_strings.dart';
@@ -385,6 +386,9 @@ class _DesktopRailButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           hoverColor: AppColors.accent.withValues(alpha: .08),
           focusColor: AppColors.accent.withValues(alpha: .16),
+          // Windows: the hover shade goes on the frame the mouse leaves, so
+          // a quick move down the rail lights one button at a time.
+          hoverDuration: desktopInkHoverDuration,
           child: Container(
             height: 50,
             decoration: BoxDecoration(

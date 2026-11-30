@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -82,7 +84,10 @@ class AccountScreen extends StatelessWidget {
               MaterialPageRoute<void>(builder: (_) => const BackupScreen()),
             ),
           ),
-          if (signedIn && !_isTv)
+          // Windows signs in directly, so it never offers TV pairing.
+          if (signedIn &&
+              !_isTv &&
+              defaultTargetPlatform != TargetPlatform.windows)
             SettingsTile(
               icon: Icons.tv_rounded,
               title: context.l10n.pairATV,

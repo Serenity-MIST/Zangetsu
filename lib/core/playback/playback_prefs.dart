@@ -969,8 +969,11 @@ class PlaybackPrefs {
 
   /// Short content-warnings card (Violence · Moderate …) when playback starts.
   /// On by default; turning it off also stops the lookup that feeds it.
-  bool get parentalGuide =>
-      _box.get('parentalGuide', defaultValue: true) as bool;
+  /// Always off on Windows, which keeps its earlier player without the card
+  /// (the stored value is left untouched for phone/TV backups).
+  bool get parentalGuide => defaultTargetPlatform == TargetPlatform.windows
+      ? false
+      : _box.get('parentalGuide', defaultValue: true) as bool;
   Future<void> setParentalGuide(bool value) => _box.put('parentalGuide', value);
 
   /// Jump past the opening / ending on their own, no tap, when AniSkip has real

@@ -8411,4 +8411,86 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get desktopApproveInBrowserHint =>
       'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.';
+
+  @override
+  String get authSignUpAlreadyRegistered =>
+      'Email ini sudah punya akun - masuk saja';
+
+  @override
+  String get authSignUpConfirmEmail => 'Cek email untuk konfirmasi, lalu masuk';
+
+  @override
+  String get authLoginEmailNotConfirmed =>
+      'Konfirmasi email dulu - cek kotak masuk, lalu masuk';
+
+  @override
+  String get restoreMadeOnWindowsPc => 'Dibuat di PC Windows';
+
+  @override
+  String get restoreMadeOnPhoneOrTv =>
+      'Dibuat di ponsel atau TV (atau versi Zangetsu yang lebih lama)';
+
+  @override
+  String restoreMadeOnDevice(String device) {
+    return 'Dibuat di: $device';
+  }
+
+  @override
+  String get restoreAppearanceSubtitle =>
+      'Tema, font, gaya poster, baris beranda, tab, dan sumber aktif';
+
+  @override
+  String get restoreAppearanceNotFromPc =>
+      'Tema, font, gaya poster, baris beranda, tab, dan sumber aktif. Mati karena cadangan ini tidak dibuat di PC.';
+
+  @override
+  String restoreInstalledSources(int installed, int total) {
+    return '$installed dari $total sumber terpasang.';
+  }
+
+  @override
+  String restoreInstalledSourcesCancelled(int installed, int total) {
+    return '$installed dari $total sumber terpasang sebelum kamu membatalkan.';
+  }
+
+  @override
+  String get sourceInstallTitle => 'Memasang sumber';
+
+  @override
+  String get sourceInstallIntro =>
+      'Pustaka dan pengaturanmu sudah dipulihkan. Sumber dari cadangan sedang dipasang; masing-masing punya batas waktu agar satu sumber yang lambat tidak menahan yang lain.';
+
+  @override
+  String get sourceInstallLookingUp => 'Mencari sumbermu...';
+
+  @override
+  String get sourceInstallFinishing => 'Menyelesaikan...';
+
+  @override
+  String sourceInstallProgress(int current, int total, String name) {
+    return 'Memasang sumber: $current dari $total - $name';
+  }
+
+  @override
+  String get sourceInstallCancelling => 'Membatalkan...';
+
+  @override
+  String get sourceInstallCancelledFailure =>
+      'Sumber dari cadangan (dibatalkan)';
+
+  @override
+  String get sourceInstallLookupFailed => 'Sumber tidak dapat dicari';
+
+  @override
+  String get playerNoPictureOrSound =>
+      'Tidak ada gambar atau suara dari server mana pun.';
+
+  @override
+  String get playerDeadHostUnreachable =>
+      'Host video sumber ini tidak dapat dijangkau dari jaringan Anda.';
+
+  @override
+  String zSrcInstalledOfTotal(int installed, int total) {
+    return '$installed dari $total terpasang';
+  }
 }

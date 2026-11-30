@@ -32,6 +32,12 @@ const _sourcesBundle = <String>{
 /// Boxes deliberately left out of every backup, each with its reason.
 /// Adding one here is a decision; a box in no list is a bug.
 const _excluded = <String, String>{
+  // Retry memory for fetching missing download subtitles; rebuilt on its own.
+  'subtitle_backfill': 'cache: sources with no subtitles, expires on its own',
+  // Windows cache, rebuilt on its own; not user data.
+  'klipy_avatar_sizes': 'cache: KLIPY avatar picture sizes',
+  // Windows cache, rebuilt on its own; not user data.
+  'zmode_source_reach': 'cache: recently unreachable sources, expires on its own',
   // Secrets / tokens: must never leave the device in a backup file.
   'anilist': 'oauth token',
   'mal': 'oauth token',

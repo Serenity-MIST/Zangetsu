@@ -5034,5 +5034,77 @@
 		}
 	},
 	"desktopEpisodesAlreadyDownloaded": "These episodes are already downloaded.",
-	"desktopApproveInBrowserHint": "Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel."
+	"desktopApproveInBrowserHint": "Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.",
+	"authSignUpAlreadyRegistered": "This email already has an account - log in instead",
+	"authSignUpConfirmEmail": "Check your email to confirm, then log in",
+	"authLoginEmailNotConfirmed": "Confirm your email first - check your inbox, then log in",
+	"restoreMadeOnWindowsPc": "Made on a Windows PC",
+	"restoreMadeOnPhoneOrTv": "Made on a phone or TV (or an older Zangetsu version)",
+	"restoreMadeOnDevice": "Made on: {device}",
+	"@restoreMadeOnDevice": {
+		"placeholders": {
+			"device": {
+				"type": "String"
+			}
+		}
+	},
+	"restoreAppearanceSubtitle": "Theme, font, poster style, home rows, tabs and active source",
+	"restoreAppearanceNotFromPc": "Theme, font, poster style, home rows, tabs and active source. Off because this backup was not made on a PC.",
+	"restoreInstalledSources": "Installed {installed} of {total} sources.",
+	"@restoreInstalledSources": {
+		"placeholders": {
+			"installed": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	},
+	"restoreInstalledSourcesCancelled": "Installed {installed} of {total} sources before you cancelled.",
+	"@restoreInstalledSourcesCancelled": {
+		"placeholders": {
+			"installed": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	},
+	"sourceInstallTitle": "Installing sources",
+	"sourceInstallIntro": "Your library and settings are restored. Sources from the backup are installing now; each one gets a time limit so one slow source can't hold up the rest.",
+	"sourceInstallLookingUp": "Looking up your sources...",
+	"sourceInstallFinishing": "Finishing...",
+	"sourceInstallProgress": "Installing sources: {current} of {total} - {name}",
+	"@sourceInstallProgress": {
+		"placeholders": {
+			"current": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			},
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceInstallCancelling": "Cancelling...",
+	"sourceInstallCancelledFailure": "Sources from the backup (cancelled)",
+	"sourceInstallLookupFailed": "Sources could not be looked up",
+	"playerNoPictureOrSound": "No picture or sound came through on any server.",
+	"playerDeadHostUnreachable": "This source's video host can't be reached from your network.",
+	"zSrcInstalledOfTotal": "{installed} of {total} installed",
+	"@zSrcInstalledOfTotal": {
+		"description": "Subtitle of a Zangetsu repository card on Windows: how many of its listed sources are installed.",
+		"placeholders": {
+			"installed": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	}
 }

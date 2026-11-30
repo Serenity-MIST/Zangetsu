@@ -8291,4 +8291,81 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get desktopApproveInBrowserHint =>
       'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.';
+
+  @override
+  String get authSignUpAlreadyRegistered =>
+      'このメールアドレスには既にアカウントがあります - ログインしてください';
+
+  @override
+  String get authSignUpConfirmEmail => 'メールを確認して認証してから、ログインしてください';
+
+  @override
+  String get authLoginEmailNotConfirmed =>
+      '先にメールアドレスを確認してください - 受信トレイを確認してからログインしてください';
+
+  @override
+  String get restoreMadeOnWindowsPc => 'Windows PC で作成';
+
+  @override
+  String get restoreMadeOnPhoneOrTv => 'スマホまたはテレビで作成（または古い Zangetsu バージョン）';
+
+  @override
+  String restoreMadeOnDevice(String device) {
+    return '作成した端末: $device';
+  }
+
+  @override
+  String get restoreAppearanceSubtitle => 'テーマ、フォント、ポスターのスタイル、ホームの列、タブ、使用中のソース';
+
+  @override
+  String get restoreAppearanceNotFromPc =>
+      'テーマ、フォント、ポスターのスタイル、ホームの列、タブ、使用中のソース。このバックアップは PC で作成されていないためオフです。';
+
+  @override
+  String restoreInstalledSources(int installed, int total) {
+    return '$total 件中 $installed 件のソースをインストールしました。';
+  }
+
+  @override
+  String restoreInstalledSourcesCancelled(int installed, int total) {
+    return 'キャンセルまでに $total 件中 $installed 件のソースをインストールしました。';
+  }
+
+  @override
+  String get sourceInstallTitle => 'ソースをインストール中';
+
+  @override
+  String get sourceInstallIntro =>
+      'ライブラリと設定は復元されました。バックアップのソースを今インストールしています。遅いソースが他を止めないよう、各ソースには制限時間があります。';
+
+  @override
+  String get sourceInstallLookingUp => 'ソースを検索中...';
+
+  @override
+  String get sourceInstallFinishing => '仕上げ中...';
+
+  @override
+  String sourceInstallProgress(int current, int total, String name) {
+    return 'ソースをインストール中: $total 件中 $current 件目 - $name';
+  }
+
+  @override
+  String get sourceInstallCancelling => 'キャンセル中...';
+
+  @override
+  String get sourceInstallCancelledFailure => 'バックアップのソース（キャンセル済み）';
+
+  @override
+  String get sourceInstallLookupFailed => 'ソースを検索できませんでした';
+
+  @override
+  String get playerNoPictureOrSound => 'どのサーバーからも映像や音声が届きませんでした。';
+
+  @override
+  String get playerDeadHostUnreachable => 'このソースの動画ホストにお使いのネットワークから接続できません。';
+
+  @override
+  String zSrcInstalledOfTotal(int installed, int total) {
+    return '$total 件中 $installed 件インストール済み';
+  }
 }

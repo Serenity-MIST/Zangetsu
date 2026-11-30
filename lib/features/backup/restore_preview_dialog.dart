@@ -42,12 +42,13 @@ Future<RestoreChoice?> showRestorePreview(
 );
 
 /// 'Made on: …' line for the device type saved in a backup.
+/// Uses appL10n (no context needed); it follows the app language.
 String backupDeviceText(Map<String, dynamic> payload) {
   final device = backupDevice(payload);
   return switch (device) {
-    kBackupDeviceWindows => 'Made on a Windows PC',
-    null => 'Made on a phone or TV (or an older Zangetsu version)',
-    _ => 'Made on: $device',
+    kBackupDeviceWindows => appL10n.restoreMadeOnWindowsPc,
+    null => appL10n.restoreMadeOnPhoneOrTv,
+    _ => appL10n.restoreMadeOnDevice(device),
   };
 }
 
@@ -217,8 +218,8 @@ Future<RestoreResultAction> showRestoreResult(
 /// One line about the source installs of a restore, e.g. 'Installed 25 of
 /// 32 sources.' or 'Installed 7 of 32 sources before you cancelled.'
 String installSummaryText(SourceInstallSummary s) => s.cancelled
-    ? 'Installed ${s.installed} of ${s.total} sources before you cancelled.'
-    : 'Installed ${s.installed} of ${s.total} sources.';
+    ? appL10n.restoreInstalledSourcesCancelled(s.installed, s.total)
+    : appL10n.restoreInstalledSources(s.installed, s.total);
 
 /// The rounded graphite dialog frame (radius 20, panel surface and edge),
 /// the same look as the desktop confirm and settings-choice dialogs.
@@ -495,7 +496,7 @@ class _RestorePreviewDialogState extends State<RestorePreviewDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Appearance',
+                    context.l10n.appearance,
                     style: AppText.body.copyWith(
                       color: enabled
                           ? AppColors.textPrimary
@@ -504,11 +505,8 @@ class _RestorePreviewDialogState extends State<RestorePreviewDialog> {
                   ),
                   Text(
                     fromPc
-                        ? 'Theme, font, poster style, home rows, tabs and '
-                              'active source'
-                        : 'Theme, font, poster style, home rows, tabs and '
-                              'active source. Off because this backup was not '
-                              'made on a PC.',
+                        ? context.l10n.restoreAppearanceSubtitle
+                        : context.l10n.restoreAppearanceNotFromPc,
                     style: AppText.caption,
                   ),
                 ],

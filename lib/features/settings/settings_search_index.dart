@@ -284,6 +284,7 @@ final settingsLeaves = <SettingsLeaf>[
     LeafParent.playback,
     (l) => l.autoSkipFillerEpisodes,
     keywords: 'filler tenrai',
+    windowsKeywords: 'jikan',
   ),
   SettingsLeaf(
     LeafParent.playback,
@@ -592,7 +593,11 @@ final settingsLeaves = <SettingsLeaf>[
   ),
 
   // Interface → AppearanceScreen
-  SettingsLeaf(LeafParent.appearance, (l) => l.customColour),
+  SettingsLeaf(
+    LeafParent.appearance,
+    (l) => l.customColour,
+    windowsKeywords: 'accent color colour wheel palette',
+  ),
   SettingsLeaf(
     LeafParent.appearance,
     (l) => l.materialYou,
@@ -606,7 +611,8 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.appearance,
-    (_) => 'Adaptive colour',
+    // Windows names it like its Appearance row (localized).
+    (l) => _onWindows() ? l.adaptiveColour : 'Adaptive colour',
     keywords: 'poster background tint color theme',
   ),
   // Theme & colour rows only the Windows page renders, indexed for Windows

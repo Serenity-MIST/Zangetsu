@@ -24,6 +24,7 @@ import '../../core/download/download_record.dart';
 import '../../core/download/download_recycle.dart';
 import '../../core/mode/content_mode.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/ui/desktop_hover.dart';
 import '../../l10n/l10n.dart';
 import '../../core/di/injector.dart';
 import '../../core/repository/source_repository.dart';
@@ -672,7 +673,10 @@ File? _localCover(String cover) {
   }
 }
 
-class _DownloadPosterState extends State<_DownloadPoster> {
+/// Windows: hover and focus marks switch at once and focus shows only after
+/// keyboard use (desktop_hover.dart), so no card the mouse left stays lit.
+class _DownloadPosterState extends State<_DownloadPoster>
+    with DesktopFocusVisibilityState {
   bool _hover = false;
   bool _focus = false;
 
@@ -681,13 +685,12 @@ class _DownloadPosterState extends State<_DownloadPoster> {
   @override
   Widget build(BuildContext context) {
     final c = widget.collection;
-    final active = _hover || _focus;
-    final reduced = MediaQuery.disableAnimationsOf(context);
+    final active = _hover || desktopFocusShown(_focus);
     final icon = c.key.kind == 'video' ? 'circle-play' : 'book-open';
     final fallback = Center(child: SvgPicture.asset('assets/icons/lucide/$icon.svg',
       width: 32, height: 32, colorFilter: const ColorFilter.mode(AppColors.textSecondary, BlendMode.srcIn)));
     final bytes = c.bytes;
-    return AnimatedContainer(duration: reduced ? Duration.zero : const Duration(milliseconds: 150),
+    return AnimatedContainer(duration: desktopHoverDuration(context, const Duration(milliseconds: 150)),
       decoration: BoxDecoration(color: active || widget.selected ? AppColors.surface2 : AppColors.surface,
         borderRadius: BorderRadius.circular(14), border: Border.all(
           width: widget.selected ? 2 : 1,
@@ -697,6 +700,8 @@ class _DownloadPosterState extends State<_DownloadPoster> {
         onTap: widget.onTap,
         onHover: (v) => setState(() => _hover = v),
         onFocusChange: (v) => setState(() => _focus = v),
+        // Windows: the hover shade goes with the fill and the border.
+        hoverDuration: desktopInkHoverDuration,
         borderRadius: BorderRadius.circular(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(child: Stack(fit: StackFit.expand, children: [

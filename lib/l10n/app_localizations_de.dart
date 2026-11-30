@@ -8435,4 +8435,88 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get desktopApproveInBrowserHint =>
       'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.';
+
+  @override
+  String get authSignUpAlreadyRegistered =>
+      'Für diese E-Mail gibt es schon ein Konto - melde dich stattdessen an';
+
+  @override
+  String get authSignUpConfirmEmail =>
+      'Bestätige deine E-Mail und melde dich dann an';
+
+  @override
+  String get authLoginEmailNotConfirmed =>
+      'Bestätige zuerst deine E-Mail - sieh in deinen Posteingang und melde dich dann an';
+
+  @override
+  String get restoreMadeOnWindowsPc => 'Auf einem Windows-PC erstellt';
+
+  @override
+  String get restoreMadeOnPhoneOrTv =>
+      'Auf einem Handy oder TV erstellt (oder mit einer älteren Zangetsu-Version)';
+
+  @override
+  String restoreMadeOnDevice(String device) {
+    return 'Erstellt auf: $device';
+  }
+
+  @override
+  String get restoreAppearanceSubtitle =>
+      'Design, Schrift, Poster-Stil, Startseiten-Reihen, Tabs und aktive Quelle';
+
+  @override
+  String get restoreAppearanceNotFromPc =>
+      'Design, Schrift, Poster-Stil, Startseiten-Reihen, Tabs und aktive Quelle. Aus, weil dieses Backup nicht auf einem PC erstellt wurde.';
+
+  @override
+  String restoreInstalledSources(int installed, int total) {
+    return '$installed von $total Quellen installiert.';
+  }
+
+  @override
+  String restoreInstalledSourcesCancelled(int installed, int total) {
+    return '$installed von $total Quellen installiert, bevor du abgebrochen hast.';
+  }
+
+  @override
+  String get sourceInstallTitle => 'Quellen werden installiert';
+
+  @override
+  String get sourceInstallIntro =>
+      'Deine Bibliothek und Einstellungen sind wiederhergestellt. Die Quellen aus dem Backup werden jetzt installiert; jede hat ein Zeitlimit, damit eine langsame Quelle die anderen nicht aufhält.';
+
+  @override
+  String get sourceInstallLookingUp => 'Deine Quellen werden gesucht...';
+
+  @override
+  String get sourceInstallFinishing => 'Wird abgeschlossen...';
+
+  @override
+  String sourceInstallProgress(int current, int total, String name) {
+    return 'Quellen werden installiert: $current von $total - $name';
+  }
+
+  @override
+  String get sourceInstallCancelling => 'Wird abgebrochen...';
+
+  @override
+  String get sourceInstallCancelledFailure =>
+      'Quellen aus dem Backup (abgebrochen)';
+
+  @override
+  String get sourceInstallLookupFailed =>
+      'Quellen konnten nicht gefunden werden';
+
+  @override
+  String get playerNoPictureOrSound =>
+      'Von keinem Server kam Bild oder Ton an.';
+
+  @override
+  String get playerDeadHostUnreachable =>
+      'Der Video-Host dieser Quelle ist aus deinem Netzwerk nicht erreichbar.';
+
+  @override
+  String zSrcInstalledOfTotal(int installed, int total) {
+    return '$installed von $total installiert';
+  }
 }

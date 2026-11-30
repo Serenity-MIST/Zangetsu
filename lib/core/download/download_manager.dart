@@ -20,6 +20,8 @@ import 'transfer_slots.dart';
 import 'direct_file_connections.dart';
 import 'desktop_direct_resume.dart';
 import 'subtitle_selection.dart';
+import 'subtitle_backfill.dart';
+import 'subtitle_sidecars.dart';
 import '../playback/playback_prefs.dart';
 import '../playback/skip_service.dart';
 import 'dart:async';
@@ -280,6 +282,8 @@ class DownloadManager extends ChangeNotifier {
           await _removeDeadRecords();
           await _cleanupRetiredCompletedFiles();
           await recoverLocalFiles();
+          // After the library is complete: fetch missing subtitles gently.
+          unawaited(_startSubtitleSweep());
           // Only boot-restored intent is rearmed here. Jobs accepted while
           // startup cleanup runs already belong to their original batch loop.
           for (final entry in _restoredPendingRetries.entries.toList()) {
@@ -1003,6 +1007,8 @@ class DownloadManager extends ChangeNotifier {
     }
     _disposed = true;
     BootConnectivity.instance.removeReconnectTask(wakeNetworkWaiters);
+    // Background subtitle sweep: pending start, timers, listener, Hive box.
+    _stopSubtitleSweep();
     _retryScheduler.dispose();
     _pendingAudioResumes.clear();
     _sub?.cancel();
@@ -2459,7 +2465,11 @@ class DownloadManager extends ChangeNotifier {
     // Mark it waiting ("Queued"); the queue enqueues it when a parallel slot is
     // free (→ enqueued/running in _onUpdate). Start failures come back via
     // _mp4Queue.enqueueErrors + _onUpdate's failed case.
-    _put(rec.copyWith(status: DownloadStatus.queued, progress: 0));
+    // The subtitle fetch started above may already have listed its files
+    // while the discard / probe were awaited, so write from the live record.
+    _put(
+      _liveGeneration(rec).copyWith(status: DownloadStatus.queued, progress: 0),
+    );
     notifyListeners();
     if (Platform.isWindows) {
       // The shared desktop lease already limits HLS and native files together;
@@ -2468,7 +2478,7 @@ class DownloadManager extends ChangeNotifier {
         _desktopSlots.release(rec.id);
         if (await _tryNext(rec) || _isCanceled(rec.id)) return;
         _put(
-          rec.copyWith(
+          _liveGeneration(rec).copyWith(
             status: DownloadStatus.failed,
             error: () => "Couldn't start download",
           ),
@@ -3354,9 +3364,312 @@ class DownloadManager extends ChangeNotifier {
   /// Retain background jobs until settled instead of losing their lifecycle.
   void _scheduleSubtitles(DownloadRecord rec, VideoSource source) {
     if (_disposed) return;
-    final work = _fetchSubtitles(rec, source).catchError((Object _) {});
+    final work = _fetchSubtitles(
+      rec,
+      source,
+    ).then<void>((_) {}).catchError((Object _) {});
     _subtitleWork.add(work);
     unawaited(work.whenComplete(() => _subtitleWork.remove(work)));
+  }
+
+  // ── Subtitle backfill ─────────────────────────────────────────────────────
+  // Finished downloads that ended up without subtitles get them later from
+  // the source they were downloaded from, using what the record already keeps
+  // (source, episode link, cut, server). Only subtitle files are fetched.
+
+  /// Backfills in flight, by record id, so the player and the sweep share one.
+  final Map<String, Future<SubtitleBackfillResult>> _subtitleBackfills = {};
+
+  /// The background pass over all downloads (Windows); null until started.
+  SubtitleBackfillSweep? _subtitleSweep;
+
+  /// True once [_startSubtitleSweep] ran, so it only arms itself once.
+  bool _subtitleSweepStarted = false;
+
+  /// The delayed first pass of the sweep; cancelled by [dispose], so a
+  /// manager that lives less than the delay (tests, a quick restart) never
+  /// opens the ledger box or asks a source for anything.
+  Timer? _subtitleSweepStart;
+
+  /// The sweep being created (its box opening), shared by concurrent callers.
+  Future<SubtitleBackfillSweep?>? _subtitleSweepCreating;
+
+  /// The sweep's Hive box once opened; closed by [dispose] together with the
+  /// sweep, so no file stays held after the manager is gone.
+  Box<Map>? _subtitleLedgerBox;
+
+  /// Downloads that finished before the sweep existed; handed to it when it
+  /// is created, so they get the same delayed check as later finishes.
+  final Set<String> _finishedBeforeSweep = {};
+
+  /// Records already seen as finished, so each new finish is noted once.
+  final Set<String> _seenFinished = {};
+
+  /// Most time spent waiting for a CloudStream source's late subtitle links.
+  static const Duration _lateSubtitleWait = Duration(seconds: 30);
+
+  /// The download whose video is the file at [path], or null.
+  DownloadRecord? recordForFile(String path) {
+    if (path.isEmpty) return null;
+    for (final rec in _records.values) {
+      final file = rec.filePath;
+      if (file != null && file.isNotEmpty && _sameMediaPath(file, path)) {
+        return rec;
+      }
+    }
+    return null;
+  }
+
+  /// Fetches the subtitles of the finished download [id] when it has no
+  /// usable subtitle file (none, or only empty/header-only ones).
+  ///
+  /// The episode is resolved again on the same source it was downloaded from
+  /// (the record's saved source, picked Z mode source and sub/dub cut; never
+  /// another source), the link of the saved server is preferred, and only its
+  /// subtitle tracks are downloaded, into the folder and with the names a
+  /// download uses. The record and the folder metadata list them afterwards,
+  /// so offline playback finds them. The video is never downloaded again.
+  /// Calls for the same record while one runs share it.
+  Future<SubtitleBackfillResult> backfillSubtitles(String id) {
+    final running = _subtitleBackfills[id];
+    if (running != null) return running;
+    final work = _backfillSubtitles(id).catchError(
+      (Object e) => SubtitleBackfillResult(
+        SubtitleBackfillOutcome.failed,
+        reason: e.runtimeType.toString(),
+      ),
+    );
+    _subtitleBackfills[id] = work;
+    unawaited(work.whenComplete(() => _subtitleBackfills.remove(id)));
+    return work;
+  }
+
+  /// The work behind [backfillSubtitles].
+  Future<SubtitleBackfillResult> _backfillSubtitles(String id) async {
+    final rec = _records[id];
+    if (_disposed || rec == null || !subtitleBackfillEligible(rec)) {
+      return const SubtitleBackfillResult(
+        SubtitleBackfillOutcome.skipped,
+        reason: 'not a finished download with its source link',
+      );
+    }
+    final existing = usableSubtitlesFor(rec);
+    if (existing.isNotEmpty) {
+      return SubtitleBackfillResult(
+        SubtitleBackfillOutcome.alreadyHas,
+        subtitles: existing,
+      );
+    }
+    if (networkOffline()) {
+      return const SubtitleBackfillResult(
+        SubtitleBackfillOutcome.skipped,
+        reason: 'offline',
+      );
+    }
+    List<VideoSource> all;
+    try {
+      // The same resolve a retry of this download uses.
+      all = Platform.isWindows
+          ? await _sourcesForSavedCategory(rec)
+          : await _repo.sources(rec.episodeUrl, sourceId: rec.sourceId);
+    } catch (e) {
+      return SubtitleBackfillResult(
+        SubtitleBackfillOutcome.failed,
+        reason: 'resolve failed (${e.runtimeType})',
+      );
+    }
+    if (!_ownsDownloadGeneration(rec)) {
+      return const SubtitleBackfillResult(SubtitleBackfillOutcome.skipped);
+    }
+    if (all.isEmpty) {
+      return const SubtitleBackfillResult(
+        SubtitleBackfillOutcome.failed,
+        reason: 'the source returned no links',
+      );
+    }
+    // Only links of the downloaded cut: a dub's tracks may not fit a sub.
+    final sameCut = sourcesForDownloadCategory(all, rec.category);
+    var pool = sameCut.isEmpty ? all : sameCut;
+    var ranked = Platform.isWindows
+        ? _rankedForRecord(rec, pool)
+        : _ranked(pool, rec.quality, category: rec.category);
+    if (ranked.isEmpty) ranked = pool;
+    var offers = subtitleOffersFor(ranked.first, pool);
+    // CloudStream hands subtitles over separately and may still be adding
+    // links; read what it gathered before deciding there are none.
+    if (offers.isEmpty && !ZmodeIds.isZ(rec.episodeUrl)) {
+      final late = await _lateSubtitleLinks(rec);
+      if (late.isNotEmpty) {
+        pool = [...pool, ...sourcesForDownloadCategory(late, rec.category)];
+        offers = subtitleOffersFor(ranked.first, pool);
+      }
+    }
+    // Without advertised tracks, an HLS link may carry subtitle renditions.
+    final hls = ranked.where(_isHls).firstOrNull;
+    final source = offers.isNotEmpty || hls == null ? ranked.first : hls;
+    final fetched = await _fetchSubtitles(
+      rec,
+      source,
+      mirrors: pool,
+      backfill: true,
+    );
+    if (fetched.saved.isNotEmpty) {
+      return SubtitleBackfillResult(
+        SubtitleBackfillOutcome.saved,
+        subtitles: fetched.saved,
+      );
+    }
+    final now = _records[id];
+    if (now != null) {
+      final usable = usableSubtitlesFor(now);
+      if (usable.isNotEmpty) {
+        return SubtitleBackfillResult(
+          SubtitleBackfillOutcome.alreadyHas,
+          subtitles: usable,
+        );
+      }
+    }
+    return fetched.offered == 0
+        ? const SubtitleBackfillResult(SubtitleBackfillOutcome.noneOffered)
+        : const SubtitleBackfillResult(
+            SubtitleBackfillOutcome.failed,
+            reason: 'every subtitle request failed',
+          );
+  }
+
+  /// Links a CloudStream source added after the resolve returned (its
+  /// subtitle callbacks can come late), read for at most [_lateSubtitleWait].
+  /// Empty for other sources or on any failure.
+  Future<List<VideoSource>> _lateSubtitleLinks(DownloadRecord rec) async {
+    final deadline = DateTime.now().add(_lateSubtitleWait);
+    var found = const <VideoSource>[];
+    while (!_disposed && DateTime.now().isBefore(deadline)) {
+      ({List<VideoSource> sources, bool done}) polled;
+      try {
+        polled = await _repo
+            .polledSources(
+              rec.episodeUrl,
+              sourceId: rec.resolveSourceId ?? rec.sourceId,
+            )
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {
+        break;
+      }
+      found = polled.sources;
+      if (polled.done || found.any((s) => s.subtitles.isNotEmpty)) break;
+      await Future<void>.delayed(const Duration(seconds: 3));
+    }
+    return found;
+  }
+
+  /// Windows: starts the background subtitle pass. It runs [delay] after
+  /// start-up, each time the network returns, and for each download that
+  /// finishes (see [SubtitleBackfillSweep.noteFinished]).
+  ///
+  /// Nothing touches disk or the network before [delay] has passed (or the
+  /// network comes back): only the finish listener and the reconnect task are
+  /// attached now, in memory, and a cancellable timer does the rest
+  /// ([_createSubtitleSweep]). A manager disposed before that, as in every
+  /// unit test, never opens the ledger box.
+  Future<void> _startSubtitleSweep({
+    Duration delay = const Duration(seconds: 45),
+  }) async {
+    if (_disposed || _subtitleSweepStarted) return;
+    _subtitleSweepStarted = true;
+    // Everything already finished is covered by the first pass itself.
+    _seenFinished.addAll([
+      for (final rec in _records.values)
+        if (rec.status == DownloadStatus.done) rec.id,
+    ]);
+    addListener(_noteFinishedDownloads);
+    BootConnectivity.instance.addReconnectTask(_runSubtitleSweep);
+    _subtitleSweepStart = Timer(delay, () => unawaited(_runSubtitleSweep()));
+  }
+
+  /// Opens the ledger box and creates the sweep, once; later calls share the
+  /// first. Hands it the downloads that finished meanwhile. Returns null (and
+  /// closes the box again) when the manager was disposed meanwhile.
+  Future<SubtitleBackfillSweep?> _ensureSubtitleSweep() {
+    final existing = _subtitleSweep;
+    if (existing != null) return Future.value(existing);
+    return _subtitleSweepCreating ??= _createSubtitleSweep();
+  }
+
+  /// The work behind [_ensureSubtitleSweep].
+  Future<SubtitleBackfillSweep?> _createSubtitleSweep() async {
+    if (_disposed) return null;
+    Box<Map>? box;
+    try {
+      box = await openBoxSafely<Map>(SubtitleBackfillLedger.boxName);
+    } catch (_) {
+      // Memory only: the waits are just forgotten at the next start.
+    }
+    if (_disposed) {
+      // Disposed while the box was opening: do not keep its file held.
+      if (box != null && box.isOpen) {
+        unawaited(box.close().catchError((Object _) {}));
+      }
+      return null;
+    }
+    _subtitleLedgerBox = box;
+    final sweep = _subtitleSweep = SubtitleBackfillSweep(
+      records: () => _records.values.toList(),
+      backfill: (rec) => backfillSubtitles(rec.id),
+      ledger: SubtitleBackfillLedger(box: box),
+      offline: () => networkOffline(),
+      busy: () => activeCount > 0,
+    );
+    for (final id in _finishedBeforeSweep) {
+      final rec = _records[id];
+      if (rec != null && rec.status == DownloadStatus.done) {
+        sweep.noteFinished(rec);
+      }
+    }
+    _finishedBeforeSweep.clear();
+    return sweep;
+  }
+
+  /// One pass of the background subtitle sweep: the delayed start and the
+  /// reconnect task. The first call creates the sweep ([_ensureSubtitleSweep]).
+  Future<void> _runSubtitleSweep() async {
+    if (_disposed) return;
+    final sweep = await _ensureSubtitleSweep();
+    if (_disposed || sweep == null) return;
+    await sweep.run();
+  }
+
+  /// Hands each download that just finished to the sweep, once. Before the
+  /// sweep exists the ids are kept and handed over when it is created.
+  void _noteFinishedDownloads() {
+    if (_disposed) return;
+    final sweep = _subtitleSweep;
+    for (final rec in _records.values) {
+      if (rec.status != DownloadStatus.done) continue;
+      if (!_seenFinished.add(rec.id)) continue;
+      if (sweep == null) {
+        _finishedBeforeSweep.add(rec.id);
+      } else {
+        sweep.noteFinished(rec);
+      }
+    }
+  }
+
+  /// Stops the subtitle sweep for [dispose]: cancels its pending start and
+  /// its timers, drops its listener and reconnect task, and closes its Hive
+  /// box so no file stays held. A pass in flight sees the sweep disposed and
+  /// stops before writing to the ledger again.
+  void _stopSubtitleSweep() {
+    _subtitleSweepStart?.cancel();
+    _subtitleSweepStart = null;
+    BootConnectivity.instance.removeReconnectTask(_runSubtitleSweep);
+    removeListener(_noteFinishedDownloads);
+    _subtitleSweep?.dispose();
+    _finishedBeforeSweep.clear();
+    final box = _subtitleLedgerBox;
+    _subtitleLedgerBox = null;
+    if (box != null && box.isOpen) {
+      unawaited(box.close().catchError((Object _) {}));
+    }
   }
 
   /// Stable IDs are reused on retry. Only the current media generation may
@@ -3372,45 +3685,96 @@ class DownloadManager extends ChangeNotifier {
         current.storageKey == snapshot.storageKey;
   }
 
-  Future<void> _fetchSubtitles(DownloadRecord rec, VideoSource source) async {
-    if (!_ownsDownloadGeneration(rec)) return;
+  /// Saves the subtitle tracks of [source] (or of the other links of the
+  /// episode) next to the download [rec], and lists them in its record and
+  /// folder metadata.
+  ///
+  /// Runs for every new download ([_scheduleSubtitles]) and for a finished
+  /// download that has none ([backfill], see [backfillSubtitles]); [mirrors]
+  /// are the other links of the episode, whose tracks are used when [source]
+  /// carries none. Windows saves tracks whatever the viewer's subtitle
+  /// setting is (even `off` or a dub): English plus the preferred language,
+  /// or every track when only a few are offered
+  /// ([downloadSubtitleSaveSelection]). Playback still starts with the
+  /// viewer's choice. Files holding no cue are never kept on Windows.
+  ///
+  /// A backfill writes into `<video folder>/Subtitles` named after the video
+  /// file itself (`<video name>_<language>_<n>.<ext>`), the layout the
+  /// offline player and the folder metadata already read, and never
+  /// overwrites a subtitle file that holds cues.
+  ///
+  /// Returns how many tracks were offered and the ones saved.
+  Future<({int offered, List<OfflineSubtitle> saved})> _fetchSubtitles(
+    DownloadRecord rec,
+    VideoSource source, {
+    List<VideoSource>? mirrors,
+    bool backfill = false,
+  }) async {
+    const nothing = (offered: 0, saved: <OfflineSubtitle>[]);
+    if (!_ownsDownloadGeneration(rec)) return nothing;
     final configured = GetIt.I.isRegistered<PlaybackPrefs>()
         ? GetIt.I<PlaybackPrefs>().subtitlePreference
         : '';
     final language = configured.isEmpty
         ? PlatformDispatcher.instance.locale.languageCode
         : configured;
-    // Phone and TV keep upstream's behaviour: every advertised track is
-    // saved and the preference is not consulted here.
-    if (Platform.isWindows && language == 'off') return;
+    // Saving no longer depends on the preference: `off` (or a dub) still
+    // saves the tracks, so the episode can be watched with subtitles offline
+    // later. Phone and TV keep upstream's "every advertised track".
     final fromHls = _isHls(source);
-    final offered = Platform.isWindows
+    final offered = backfill
+        ? subtitleOffersFor(source, mirrors ?? const [])
+        : Platform.isWindows
         ? _windowsSubtitleOffers(rec, source)
         : source.subtitles;
-    if (offered.isEmpty && !fromHls) return;
+    if (offered.isEmpty && !fromHls) return nothing;
     final live = _records[rec.id];
-    if (live == null || live.status == DownloadStatus.canceled) return;
-    if (live.subtitles.isNotEmpty) {
-      return; // already saved (e.g. a retry mirror)
+    if (live == null || live.status == DownloadStatus.canceled) return nothing;
+    // Already saved (e.g. a retry mirror). A backfill only stops when those
+    // files really show something; empty or header-only files are replaced.
+    if (backfill
+        ? usableSubtitlesFor(live).isNotEmpty
+        : live.subtitles.isNotEmpty) {
+      return (offered: offered.length, saved: <OfflineSubtitle>[]);
     }
     final saved = <OfflineSubtitle>[];
+    // Windows backfill: beside the actual video, named after it.
+    final besideVideo =
+        backfill &&
+        Platform.isWindows &&
+        (live.filePath?.isNotEmpty ?? false);
     try {
       final docs = Platform.isWindows
           ? await getApplicationSupportDirectory()
           : await getApplicationDocumentsDirectory();
-      if (!_ownsDownloadGeneration(rec)) return;
+      if (!_ownsDownloadGeneration(rec)) return nothing;
       final safeShow = _safe(rec.showTitle);
-      final dir = Platform.isWindows
+      final dir = besideVideo
+          ? Directory(p.join(p.dirname(live.filePath!), 'Subtitles'))
+          : Platform.isWindows
           ? Directory('${_windowsVideoDirectory(rec)}/Subtitles')
           : Directory('${docs.path}/$_sharedDir/$safeShow/subs');
       await dir.create(recursive: true);
-      if (!_ownsDownloadGeneration(rec)) return;
-      final subtitleStem = Platform.isWindows
+      if (!_ownsDownloadGeneration(rec)) return nothing;
+      final subtitleStem = besideVideo
+          ? p.basenameWithoutExtension(live.filePath!)
+          : Platform.isWindows
           ? _mediaFileStem(rec)
           : '${safeShow}_E${rec.episodeNumber?.toInt() ?? ''}';
       var idx = 0;
+      // A backfill keeps every subtitle file that already shows something:
+      // it moves on to the next free number instead of overwriting it.
+      String freePath(String Function(int index) name) {
+        var path = name(idx);
+        while (backfill && subtitleFileHasCues(path)) {
+          idx++;
+          path = name(idx);
+        }
+        return path;
+      }
+
       final wanted = Platform.isWindows
-          ? downloadSubtitleSelection(
+          ? downloadSubtitleSaveSelection(
               offered,
               language,
               language: (sub) => sub.lang,
@@ -3421,11 +3785,11 @@ class DownloadManager extends ChangeNotifier {
         AppLogger.instance.log(
           '[download] subtitles for ${rec.showTitle} · ${rec.episodeTitle}: '
           '${wanted.length} of ${offered.length} offered track(s) '
-          '(preference "$language")',
+          '(preference "$language"${backfill ? ', backfill' : ''})',
         );
       }
       for (final sub in wanted) {
-        if (!_ownsDownloadGeneration(rec)) return;
+        if (!_ownsDownloadGeneration(rec)) return nothing;
         if (Platform.isWindows) {
           final uri = Uri.tryParse(sub.url);
           if (uri == null ||
@@ -3439,9 +3803,10 @@ class DownloadManager extends ChangeNotifier {
         }
         idx++;
         try {
-          final path =
-              '${dir.path}/${subtitleStem}_${_safe(sub.lang)}_$idx'
-              '${_subExt(sub.url, sub.format)}';
+          final ext = _subExt(sub.url, sub.format);
+          final path = freePath(
+            (n) => '${dir.path}/${subtitleStem}_${_safe(sub.lang)}_$n$ext',
+          );
           final resp = await _dio.get<List<int>>(
             sub.url,
             options: Options(
@@ -3450,7 +3815,7 @@ class DownloadManager extends ChangeNotifier {
             ),
           );
           // Disposal or a fresh same-ID attempt retires this response.
-          if (!_ownsDownloadGeneration(rec)) return;
+          if (!_ownsDownloadGeneration(rec)) return nothing;
           if (Platform.isWindows && resp.statusCode == 429) {
             await _rememberDownloadHostCooldown(
               resp.realUri,
@@ -3467,6 +3832,15 @@ class DownloadManager extends ChangeNotifier {
           }
           final bytes = resp.data;
           if (bytes == null || bytes.isEmpty) continue;
+          // Windows: a header-only file or an error page shows nothing and
+          // would hide the episode from a later backfill.
+          if (Platform.isWindows &&
+              !subtitleTextHasCues(
+                String.fromCharCodes(bytes).replaceAll('\u0000', ''),
+                ext,
+              )) {
+            continue;
+          }
           await File(path).writeAsBytes(bytes, flush: true);
           saved.add(
             OfflineSubtitle(
@@ -3502,14 +3876,19 @@ class DownloadManager extends ChangeNotifier {
           source.url,
           source.headers ?? const {},
           preferredLanguage: Platform.isWindows ? language : null,
+          alwaysSave: Platform.isWindows,
           canceled: () => !_ownsDownloadGeneration(rec),
         );
         for (final t in tracks) {
-          if (!_ownsDownloadGeneration(rec)) return;
+          if (!_ownsDownloadGeneration(rec)) return nothing;
           if (!seen.add('${t.lang}|${t.label}')) continue;
+          // Windows: segments that carried no cue merge into an empty track.
+          if (Platform.isWindows && !subtitleTextHasCues(t.vtt, '.vtt')) {
+            continue;
+          }
           idx++;
           try {
-            final path = '${dir.path}/${subtitleStem}_$idx.vtt';
+            final path = freePath((n) => '${dir.path}/${subtitleStem}_$n.vtt');
             await File(path).writeAsString(t.vtt, flush: true);
             saved.add(
               OfflineSubtitle(
@@ -3524,12 +3903,13 @@ class DownloadManager extends ChangeNotifier {
           }
         }
       }
-      if (saved.isEmpty) return;
+      if (saved.isEmpty) return (offered: offered.length, saved: saved);
       // Re-read: the download may have been canceled/deleted while we fetched.
       final cur = _records[rec.id];
       // Canceled or deleted while fetching: `finally` deletes the files just
       // written, as upstream did, so no orphan sidecars are left behind.
-      if (!_ownsDownloadGeneration(rec) || cur == null) return;
+      if (!_ownsDownloadGeneration(rec) || cur == null) return nothing;
+      // A backfill replaces the old list: its files are missing or empty.
       final updated = cur.copyWith(subtitles: saved);
       _put(updated);
       notifyListeners();
@@ -3538,6 +3918,7 @@ class DownloadManager extends ChangeNotifier {
         // Subtitles can finish after the video: refresh the manifest entry.
         _syncFolder(updated);
       }
+      return (offered: offered.length, saved: saved);
     } catch (_) {
       /* no subtitles offline — non-fatal */
     } finally {
@@ -3560,6 +3941,8 @@ class DownloadManager extends ChangeNotifier {
         }
       }
     }
+    // Something failed after the tracks were offered: nothing was committed.
+    return (offered: offered.length, saved: <OfflineSubtitle>[]);
   }
 
   /// Publish a public copy of saved subtitles so file-browser-launched players
@@ -5199,7 +5582,34 @@ class DownloadManager extends ChangeNotifier {
   Future<void> _persistCompletedRecord(DownloadRecord rec) =>
       _writeCompletedRecord?.call(rec) ?? _box.put(rec.id, rec.toMap());
 
+  /// The record currently held for [rec]'s id when it is still the same
+  /// download generation (same storage key), else [rec] itself. A worker
+  /// that awaited something writes from this instead of its older snapshot,
+  /// so fields set meanwhile (subtitles saved in parallel) are kept.
+  DownloadRecord _liveGeneration(DownloadRecord rec) {
+    final live = _records[rec.id];
+    return live != null && live.storageKey == rec.storageKey ? live : rec;
+  }
+
+  /// Subtitles are saved in parallel with the video, so a worker can still
+  /// hold a snapshot of the record taken before they were listed (the
+  /// direct-file probe in [_enqueueTaskNow], an HLS worker's progress). A
+  /// write from such a snapshot of the same generation (same non-empty
+  /// storage key) keeps the subtitles already listed instead of dropping
+  /// them; a new generation (new storage key) starts without them as before.
+  DownloadRecord _keepListedSubtitles(DownloadRecord rec) {
+    if (rec.subtitles.isNotEmpty || rec.storageKey.isEmpty) return rec;
+    final previous = _records[rec.id];
+    if (previous == null ||
+        previous.subtitles.isEmpty ||
+        previous.storageKey != rec.storageKey) {
+      return rec;
+    }
+    return rec.copyWith(subtitles: previous.subtitles);
+  }
+
   void _put(DownloadRecord rec) {
+    rec = _keepListedSubtitles(rec);
     final previous = _records[rec.id];
     _records[rec.id] = rec;
     _box.put(rec.id, rec.toMap());
@@ -5249,7 +5659,7 @@ class DownloadManager extends ChangeNotifier {
       _put(rec);
     } else {
       // Memory only; the next save (or dispose) persists it.
-      _records[rec.id] = rec;
+      _records[rec.id] = _keepListedSubtitles(rec);
       _unsavedProgress.add(rec.id);
       _progressNotifiers[rec.id]?.value = rec.progress;
     }

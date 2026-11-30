@@ -8385,4 +8385,87 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get desktopApproveInBrowserHint =>
       'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.';
+
+  @override
+  String get authSignUpAlreadyRegistered =>
+      'This email already has an account - log in instead';
+
+  @override
+  String get authSignUpConfirmEmail =>
+      'Check your email to confirm, then log in';
+
+  @override
+  String get authLoginEmailNotConfirmed =>
+      'Confirm your email first - check your inbox, then log in';
+
+  @override
+  String get restoreMadeOnWindowsPc => 'Made on a Windows PC';
+
+  @override
+  String get restoreMadeOnPhoneOrTv =>
+      'Made on a phone or TV (or an older Zangetsu version)';
+
+  @override
+  String restoreMadeOnDevice(String device) {
+    return 'Made on: $device';
+  }
+
+  @override
+  String get restoreAppearanceSubtitle =>
+      'Theme, font, poster style, home rows, tabs and active source';
+
+  @override
+  String get restoreAppearanceNotFromPc =>
+      'Theme, font, poster style, home rows, tabs and active source. Off because this backup was not made on a PC.';
+
+  @override
+  String restoreInstalledSources(int installed, int total) {
+    return 'Installed $installed of $total sources.';
+  }
+
+  @override
+  String restoreInstalledSourcesCancelled(int installed, int total) {
+    return 'Installed $installed of $total sources before you cancelled.';
+  }
+
+  @override
+  String get sourceInstallTitle => 'Installing sources';
+
+  @override
+  String get sourceInstallIntro =>
+      'Your library and settings are restored. Sources from the backup are installing now; each one gets a time limit so one slow source can\'t hold up the rest.';
+
+  @override
+  String get sourceInstallLookingUp => 'Looking up your sources...';
+
+  @override
+  String get sourceInstallFinishing => 'Finishing...';
+
+  @override
+  String sourceInstallProgress(int current, int total, String name) {
+    return 'Installing sources: $current of $total - $name';
+  }
+
+  @override
+  String get sourceInstallCancelling => 'Cancelling...';
+
+  @override
+  String get sourceInstallCancelledFailure =>
+      'Sources from the backup (cancelled)';
+
+  @override
+  String get sourceInstallLookupFailed => 'Sources could not be looked up';
+
+  @override
+  String get playerNoPictureOrSound =>
+      'No picture or sound came through on any server.';
+
+  @override
+  String get playerDeadHostUnreachable =>
+      'This source\'s video host can\'t be reached from your network.';
+
+  @override
+  String zSrcInstalledOfTotal(int installed, int total) {
+    return '$installed of $total installed';
+  }
 }

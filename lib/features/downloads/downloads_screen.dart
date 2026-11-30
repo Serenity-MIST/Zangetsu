@@ -2125,6 +2125,13 @@ class _TileThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final done = record.status == DownloadStatus.done;
+    // Windows keeps its live % ring and corner chip on the thumbnail.
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    final active =
+        windows &&
+        (record.status == DownloadStatus.downloading ||
+            record.status == DownloadStatus.paused);
+    final pct = (record.progress * 100).round();
     return SizedBox(
       width: width,
       height: width,
@@ -2150,13 +2157,40 @@ class _TileThumb extends StatelessWidget {
                 const DecoratedBox(
                   decoration: BoxDecoration(color: Color(0x8C000000)),
                 ),
-              // ponytail: thumbnail owns the status glyph only — the row
-              // owns "% + bar". Showing "%" in both doubled every progress.
-              if (!done && !selecting) Center(child: _veil()),
+              // ponytail: off Windows the thumbnail owns the status glyph
+              // only — the row owns "% + bar".
+              if (!done && !selecting) Center(child: _veil(active, pct)),
               if (done && !selecting)
                 _ThumbWatchBadge(record: record, resume: resume),
               if (done && !selecting)
                 _ThumbDuration(record: record, resume: resume),
+              if (active && pct > 0 && !selecting)
+                Align(
+                  alignment: Alignment.bottomRight,
+                  child: Padding(
+                    padding: const EdgeInsets.all(5),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xD2000000),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          '$pct%',
+                          style: const TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               if (selecting)
                 Center(
                   child: Checkbox(
@@ -2175,11 +2209,30 @@ class _TileThumb extends StatelessWidget {
     );
   }
 
-  /// Center badge while the row still carries state: the status glyph.
-  /// The row owns "% + bar" — this veil never shows "%" so progress
-  /// appears exactly once. Finished episodes show nothing here — the
-  /// watch badge owns that corner.
-  Widget _veil() {
+  /// Center badge while the row still carries state. On Windows an active
+  /// download ([active] is only ever true there) shows a [pct]% ring; every
+  /// other case, and every other platform, shows the status glyph. Finished
+  /// episodes show nothing here — the watch badge owns that corner.
+  Widget _veil(bool active, int pct) {
+    if (active && pct > 0) {
+      return DecoratedBox(
+        decoration: const BoxDecoration(
+          color: Color(0x99000000),
+          shape: BoxShape.circle,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(7),
+          child: Text(
+            '$pct%',
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      );
+    }
     return DecoratedBox(
       decoration: const BoxDecoration(
         color: Color(0x99000000),

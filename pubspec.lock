@@ -121,6 +121,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.1.25"
+  b_encode_decode:
+    dependency: transitive
+    description:
+      name: b_encode_decode
+      sha256: "4982fd1b21b967ddb606d80b68b4fb9fdcbc5eb0f4e1248d4ddaf789b020c24d"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.5"
   background_downloader:
     dependency: "direct main"
     description:
@@ -342,6 +350,14 @@ packages:
       relative: true
     source: path
     version: "0.2.4"
+  dart_ipify:
+    dependency: transitive
+    description:
+      name: dart_ipify
+      sha256: "3b70d589504126107e81ad0703d91394cc8e2039cb0a11ebd92b9b824a5e9561"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.1"
   dart_jsonwebtoken:
     dependency: transitive
     description:
@@ -406,6 +422,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.2"
+  dtorrent_task_v2:
+    dependency: "direct main"
+    description:
+      name: dtorrent_task_v2
+      sha256: "890125d51478805988db1a62b21c87c87d7ae633aea6fd32db0d8acfa8e38ebe"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.5.4"
   dynamic_color:
     dependency: "direct main"
     description:
@@ -438,6 +462,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.8"
+  events_emitter2:
+    dependency: transitive
+    description:
+      name: events_emitter2
+      sha256: "1d2f7b249491e9a143a18992c9a500fc21ac5e271e59e157c12193553ccd3d57"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.4"
   expressions:
     dependency: transitive
     description:
@@ -2323,6 +2355,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.1.5"
+  utp_protocol:
+    dependency: transitive
+    description:
+      name: utp_protocol
+      sha256: d2396507767ecf7053c4ad1e8cf56a648c36e1c0ba2275e460f68bd06e9e26c0
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.5"
   uuid:
     dependency: transitive
     description:

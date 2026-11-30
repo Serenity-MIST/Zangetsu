@@ -891,7 +891,10 @@ class DesktopMediaSurfaceState extends State<DesktopMediaSurface> {
     // ring stays behind the content as before.
     final ringOnTop = defaultTargetPlatform == TargetPlatform.windows;
     return AnimatedContainer(
-      duration: MediaQuery.disableAnimationsOf(context)
+      // Windows: the ring switches at once. A fade let every card the mouse
+      // crossed (or that a scrolling row carried past a still mouse) keep a
+      // dimming ring for a moment, which read as a halo trail.
+      duration: ringOnTop || MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : const Duration(milliseconds: 160),
       clipBehavior: Clip.antiAlias,
@@ -925,6 +928,9 @@ class DesktopMediaSurfaceState extends State<DesktopMediaSurface> {
         // Windows: the accent ring is the focus mark, so the grey focus
         // overlay does not linger on a card clicked or returned to.
         focusColor: desktopCardExtrasEnabled ? Colors.transparent : null,
+        // Windows: the hover shade comes and goes with the ring, without a
+        // fade that lingers on cards the mouse already left.
+        hoverDuration: desktopCardExtrasEnabled ? Duration.zero : null,
         // Windows: the artwork gets its own paint layer, so the hover ring
         // animating (often while the list scrolls under the mouse) only
         // redraws the thin border, not the picture inside it.

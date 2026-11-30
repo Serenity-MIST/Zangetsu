@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import '../../core/cache/app_image_cache.dart';
+import '../../core/desktop/desktop_context_menu.dart';
 import '../../core/desktop/desktop_history_opener.dart';
 import '../../core/desktop/desktop_settings_opener.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
@@ -18,6 +19,7 @@ import '../../core/profiles/viewer_profile.dart';
 import '../../core/profiles/viewer_profile_avatar.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/ui/desktop_docked_panel.dart' show desktopPanelsEnabled;
 import '../auth/auth_cubit.dart';
 import '../auth/auth_screens.dart' show ProfileAccountSection;
 import '../history/history_screen.dart';
@@ -75,7 +77,18 @@ class ViewerProfileHomeScreen extends StatelessWidget {
     );
   }
 
+  /// Opens the profile picker. Windows pushes a plain page that pops itself
+  /// after a switch, so the user stays on the Profile tab; phone/TV use the
+  /// fade [ProfilePickerRoute] and report the switch to the shell.
   Future<void> _openChooser(BuildContext context) async {
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => const ViewerProfilesScreen(selectionOnly: true),
+        ),
+      );
+      return;
+    }
     final route = ProfilePickerRoute(
       reduceMotion: MediaQuery.disableAnimationsOf(context),
       builder: (pickerContext) => ViewerProfilesScreen(
@@ -92,6 +105,27 @@ class ViewerProfileHomeScreen extends StatelessWidget {
     await Navigator.of(context).push<void>(route);
     await route.completed;
     onPickerClosed?.call();
+  }
+
+  /// Windows (acct-6): the signed-out Profile page's '...' menu, a compact
+  /// drop-down below [anchor] with App settings and Donate.
+  void _openDesktopMenu(BuildContext context, {BuildContext? anchor}) {
+    showDesktopContextMenu<void>(
+      context,
+      anchor: anchor,
+      items: [
+        DesktopMenuItem(
+          label: context.l10n.appSettingsBundle,
+          icon: Icons.settings_outlined,
+          onTap: () => _openSettings(context),
+        ),
+        DesktopMenuItem(
+          label: context.l10n.donate,
+          icon: Icons.favorite_outline_rounded,
+          onTap: () => _openDonate(context),
+        ),
+      ],
+    );
   }
 
   @override
@@ -253,16 +287,33 @@ class ViewerProfileHomeScreen extends StatelessWidget {
             children: [
               Text('Profile', style: AppText.title),
               const Spacer(),
-              IconButton(
-                tooltip: 'Settings',
-                onPressed: () => _openSettings(context),
-                style: IconButton.styleFrom(
-                  foregroundColor: AppColors.textPrimary,
-                  backgroundColor: AppColors.surface,
-                  shape: const CircleBorder(),
+              if (desktopPanelsEnabled)
+                // Builder gives the button its own context so the Windows
+                // menu can open right below it.
+                Builder(
+                  builder: (buttonContext) => IconButton(
+                    tooltip: 'Profile menu',
+                    onPressed: () =>
+                        _openDesktopMenu(context, anchor: buttonContext),
+                    style: IconButton.styleFrom(
+                      foregroundColor: AppColors.textPrimary,
+                      backgroundColor: AppColors.surface,
+                      shape: const CircleBorder(),
+                    ),
+                    icon: const Icon(Icons.more_horiz_rounded),
+                  ),
+                )
+              else
+                IconButton(
+                  tooltip: 'Settings',
+                  onPressed: () => _openSettings(context),
+                  style: IconButton.styleFrom(
+                    foregroundColor: AppColors.textPrimary,
+                    backgroundColor: AppColors.surface,
+                    shape: const CircleBorder(),
+                  ),
+                  icon: const Icon(Icons.settings_outlined),
                 ),
-                icon: const Icon(Icons.settings_outlined),
-              ),
             ],
           ),
         ),
@@ -613,7 +664,9 @@ class ViewerProfileHomeScreen extends StatelessWidget {
                   // the launch gate asks the PIN again (or says to set one).
                   _coverAction(
                     key: const ValueKey('profile-home-lock'),
-                    tooltip: context.l10n.lockProfileWithKeys(DesktopShortcuts.describeAll('app.lockProfile')),
+                    tooltip: context.l10n.lockProfileWithKeys(
+                      DesktopShortcuts.describeAll('app.lockProfile'),
+                    ),
                     icon: Icons.lock_outline_rounded,
                     onPressed: () => DesktopProfileRelock.lockNow(),
                   ),

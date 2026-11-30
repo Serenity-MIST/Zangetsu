@@ -6,6 +6,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../core/desktop/desktop_chrome_colors.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/ui/desktop_hover.dart';
 import '../../core/ui/desktop_media_card.dart';
 import 'lists_hub_models.dart';
 import '../../l10n/l10n.dart';
@@ -300,7 +301,10 @@ class _AiringRow extends StatefulWidget {
   State<_AiringRow> createState() => _AiringRowState();
 }
 
-class _AiringRowState extends State<_AiringRow> {
+/// Windows: the row's hover switches at once and focus shows only after
+/// keyboard use (desktop_hover.dart), so no row the mouse left stays lit.
+class _AiringRowState extends State<_AiringRow>
+    with DesktopFocusVisibilityState {
   bool _hover = false, _focus = false;
 
   @override
@@ -312,7 +316,8 @@ class _AiringRowState extends State<_AiringRow> {
         widget.now.isBefore(start.add(kHubAiringSlot));
     final aired = !live && !widget.now.isBefore(start);
     final mine = item.onYourList;
-    final active = (_hover || _focus) && widget.onTap != null;
+    final focus = desktopFocusShown(_focus);
+    final active = (_hover || focus) && widget.onTap != null;
     final time = MaterialLocalizations.of(context).formatTimeOfDay(
       TimeOfDay.fromDateTime(start),
       alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
@@ -338,14 +343,15 @@ class _AiringRowState extends State<_AiringRow> {
             hoverColor: Colors.transparent,
             focusColor: Colors.transparent,
             child: AnimatedContainer(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 140),
+              duration: desktopHoverDuration(
+                context,
+                const Duration(milliseconds: 140),
+              ),
               decoration: BoxDecoration(
                 color: fill,
                 borderRadius: BorderRadius.circular(9),
                 border: Border.all(
-                  color: _focus && widget.onTap != null
+                  color: focus && widget.onTap != null
                       ? AppColors.accent
                       : Colors.transparent,
                 ),
@@ -546,7 +552,10 @@ class _LinkButton extends StatefulWidget {
   State<_LinkButton> createState() => _LinkButtonState();
 }
 
-class _LinkButtonState extends State<_LinkButton> {
+/// Windows: the focus outline shows only after keyboard use
+/// (desktop_hover.dart), so a clicked link does not keep it.
+class _LinkButtonState extends State<_LinkButton>
+    with DesktopFocusVisibilityState {
   bool _hover = false, _focus = false;
 
   @override
@@ -566,7 +575,9 @@ class _LinkButtonState extends State<_LinkButton> {
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: _focus ? color : Colors.transparent),
+            border: Border.all(
+              color: desktopFocusShown(_focus) ? color : Colors.transparent,
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,

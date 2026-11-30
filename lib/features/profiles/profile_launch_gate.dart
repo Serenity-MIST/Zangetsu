@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../../core/desktop/desktop_window.dart';
@@ -24,6 +26,16 @@ class ProfileLaunchGate extends StatefulWidget {
 
   @override
   State<ProfileLaunchGate> createState() => _ProfileLaunchGateState();
+}
+
+/// Windows launch picker route: the default page transition with a 300ms
+/// close, as the Windows app had before the upstream merge.
+class _WindowsProfilePickerRoute extends MaterialPageRoute<void> {
+  /// Creates the route around the picker [builder].
+  _WindowsProfilePickerRoute({required super.builder});
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
 }
 
 class _ProfileLaunchGateState extends State<ProfileLaunchGate> {
@@ -122,13 +134,9 @@ class _ProfileLaunchGateState extends State<ProfileLaunchGate> {
     if (!mounted || _pickerShown || _deferContent) return;
     if (!hasPin) {
       if (reason == ProfileRelockReason.manual) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              context.l10n.setPinToLock,
-            ),
-          ),
-        );
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text(context.l10n.setPinToLock)));
       }
       return;
     }
@@ -167,7 +175,12 @@ class _ProfileLaunchGateState extends State<ProfileLaunchGate> {
     // profile still reaches the picker below, so its lock is enforced. Only
     // trust the count once this account's profiles have loaded: right after
     // a first sign-in the list can still be the phone's single local one.
-    final onlyOne = store.isLoadedForCurrentUser && store.profiles.length == 1;
+    // Phone/TV skip the picker for a single profile; Windows honours "Ask on
+    // launch" whatever the profile count.
+    final onlyOne =
+        defaultTargetPlatform != TargetPlatform.windows &&
+        store.isLoadedForCurrentUser &&
+        store.profiles.length == 1;
     if (checkLaunchPreference && store.askOnLaunch && !onlyOne) {
       _pickerShown = true;
       if (mounted) _showPicker();
@@ -219,18 +232,24 @@ class _ProfileLaunchGateState extends State<ProfileLaunchGate> {
     }
   }
 
+  /// Shows the launch picker. Windows uses a plain page route with a 300ms
+  /// close; phone/TV use the fade [ProfilePickerRoute].
   Future<void> _showPicker() async {
-    final route = ProfilePickerRoute(
-      reduceMotion: MediaQuery.disableAnimationsOf(context),
-      builder: (pickerContext) => PopScope(
-        canPop: false,
-        child: ViewerProfilesScreen(
-          selectionOnly: true,
-          onProfilePrepared: _releaseShell,
-          onSelected: () => _popPicker(pickerContext),
-        ),
+    Widget picker(BuildContext pickerContext) => PopScope(
+      canPop: false,
+      child: ViewerProfilesScreen(
+        selectionOnly: true,
+        onProfilePrepared: _releaseShell,
+        onSelected: () => _popPicker(pickerContext),
       ),
     );
+    final ModalRoute<void> route =
+        defaultTargetPlatform == TargetPlatform.windows
+        ? _WindowsProfilePickerRoute(builder: picker)
+        : ProfilePickerRoute(
+            reduceMotion: MediaQuery.disableAnimationsOf(context),
+            builder: picker,
+          );
     await Navigator.of(context).push<void>(route);
     await route.completed;
     if (!mounted) return;
