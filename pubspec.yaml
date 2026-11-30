@@ -1,0 +1,272 @@
+name: watch_app
+description: "A new Flutter project."
+# The following line prevents the package from being accidentally published to
+# pub.dev using `flutter pub publish`. This is preferred for private packages.
+publish_to: "none" # Remove this line if you wish to publish to pub.dev
+
+# The following defines the version and build number for your application.
+# A version number is three numbers separated by dots, like 1.2.43
+# followed by an optional build number separated by a +.
+# Both the version and the builder number may be overridden in flutter
+# build by specifying --build-name and --build-number, respectively.
+# In Android, build-name is used as versionName while build-number used as versionCode.
+# Read more about Android versioning at https://developer.android.com/studio/publish/versioning
+# In iOS, build-name is used as CFBundleShortVersionString while build-number is used as CFBundleVersion.
+# Read more about iOS versioning at
+# https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
+# In Windows, build-name is used as the major, minor, and patch parts
+# of the product and file versions while build-number is used as the build suffix.
+version: 2.3.7+23703
+
+environment:
+  sdk: ^3.11.5
+
+# Dependencies specify other packages that your package needs in order to work.
+# To automatically upgrade your package dependencies to the latest versions
+# consider running `flutter pub upgrade --major-versions`. Alternatively,
+# dependencies can be manually updated by changing the version numbers below to
+# the latest version available on pub.dev. To see which dependencies have newer
+# versions available, run `flutter pub outdated`.
+dependencies:
+  flutter_svg: ^2.3.0
+  cs3_engine:
+    path: packages/cs3_engine
+  path: ^1.9.1
+  flutter:
+    sdk: flutter
+  cue: ^0.4.0
+  liquid_glass_widgets: ^1.15.0
+  zangetsu_source_bridge:
+    git:
+      url: https://github.com/Spyou/Zangetsu-Source-Bridge.git
+      ref: 9e72a71c68f0d0bfb806477d0dd764519f4cae68
+  flutter_localizations:
+    sdk: flutter
+  intl: any
+  cupertino_icons: ^1.0.8
+
+  # State management
+  flutter_bloc: ^9.1.0
+  bloc: ^9.0.0
+
+  # State / value equality
+  equatable: ^2.0.7
+
+  # DI
+  get_it: ^8.0.3
+
+  # Network
+  dio: ^5.8.0+1
+
+  # Local storage
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+  path_provider_windows: ^2.3.0
+  shared_preferences_windows: ^2.4.1
+  shared_preferences_platform_interface: ^2.4.2
+  path_provider_platform_interface: ^2.1.2
+  path_provider: ^2.1.5
+  # Extract the .srt/.ssa from SubDL's zipped subtitle downloads.
+  archive: ^4.0.9
+
+  # JS engine (QuickJS bridge)
+  flutter_js: ^0.8.0
+
+  # Hashing (SHA-256)
+  crypto: ^3.0.6
+
+  # AES-256-CTR for decrypting source lists from providers (e.g. AllAnime).
+  pointycastle: ^3.9.1
+
+  # Video playback (libmpv-based). The Windows libs package bundles libmpv.
+  media_kit: ^1.1.11
+  media_kit_video: ^1.2.5
+  # Same fork and ref as the media_kit override below; Windows native libs only.
+  media_kit_libs_windows_video:
+    git:
+      url: https://github.com/Predidit/media-kit.git
+      ref: 11d02cb804b8faf944137834a1b0ac80880a4079
+      path: ./libs/windows/media_kit_libs_windows_video
+
+  file_picker: ^12.1.2
+  flutter_inappwebview: ^6.1.5
+
+  # Image caching
+  cached_network_image: ^3.4.1
+  flutter_cache_manager: ^3.4.1
+  # Resize and compress profile photos before sending them to R2.
+  image: ^4.8.0
+  # Lazy HTML rendering for the novel reader (RenderMode.sliverList) — only the
+  # on-screen paragraphs are built, so long chapters scroll without jank.
+  flutter_widget_from_html: ^0.15.3
+  # DOM parsing for EPUB export — walks scraped chapter HTML to serialise it
+  # as well-formed XHTML rather than regexing it. Already in the tree
+  # transitively (flutter_widget_from_html), now a direct dependency since we
+  # use it ourselves.
+  html: ^0.15.6
+  # Dominant-colour extraction for the colour-matched hero banner
+  palette_generator: ^0.3.3+3
+
+  # JSON
+  json_annotation: ^4.11.0
+
+  # Open a source's web page in the system browser (Globe action on Detail).
+  url_launcher: ^6.3.1
+
+  # Fire the list-reveal animation when an item actually scrolls into view
+  # (pure Dart, no native — negligible size). See core/ui/reveal_item.dart.
+  visibility_detector: ^0.4.0+2
+
+  share_plus: ^13.1.0
+
+  # Save player screenshots to the Pictures folder.
+  gal: ^2.3.0
+
+  # Direct YouTube stream extraction (pure-Dart, no API key / native deps).
+  # TrailerService resolves a YouTube id from metadata APIs (AniList / TMDB),
+  # then youtube_explode_dart resolves it to a direct muxed (video+audio) URL
+  # that media_kit plays natively — no iframe, no YouTube chrome (Netflix-style).
+  youtube_explode_dart: ^3.1.0
+  wakelock_plus: ^1.5.2
+  image_picker: ^1.2.2
+  # Swipe-for-brightness gesture in the player (left half of the surface).
+  screen_brightness: ^2.1.4
+  # Volume swipe: the right-half drag drives the system volume for 0–100%
+  # (then mpv `af=volume` boosts beyond 100%).
+  flutter_volume_controller: ^2.0.2
+  # Offline downloads with pause/resume (pure-Dart desktop downloader).
+  # Pinned to 9.5.5; the vendored copy in third_party carries the desktop fix.
+  background_downloader: 9.5.5
+  permission_handler: ^11.3.1
+  flutter_background_service: ^5.1.0
+  # Discord Rich Presence: gateway WebSocket + secure storage for the
+  # retired user-token path (OAuth tokens live in Hive, like trackers).
+  web_socket_channel: ^3.0.1
+  flutter_secure_storage: ^10.3.1
+  # Capture the OAuth redirect (zangetsu://anilist-auth) back into the app for
+  # AniList account linking.
+  app_links: ^6.3.2
+  # Read the running version for the update check and About screen.
+  package_info_plus: ^10.2.1
+  device_info_plus: ^13.2.0
+  flutter_colorpicker: ^1.1.0
+  supabase_flutter: ^2.16.0
+  fluttertoast: ^10.0.0
+  local_auth: ^3.0.2
+  http: ^1.6.0
+  shared_preferences: ^2.5.5
+  # Windows torrent playback: pure-Dart BitTorrent engine (magnet metadata,
+  # sequential download).
+  dtorrent_task_v2: 0.5.4
+dev_dependencies:
+  # The settings inventory parses controls and callback wiring from Dart ASTs.
+  analyzer: ^10.0.1
+  # Test-only: gives the EPUB tests a REAL XML parse, which catches what a
+  # hand-rolled tag-balance check cannot (an unescaped '&', a bad attribute)
+  # — exactly what a strict e-reader rejects the whole file over.
+  xml: ^6.5.0
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  build_runner: ^2.4.13
+  json_serializable: ^6.9.0
+
+# Keep the player runtime and native libraries on the same fork revision.
+dependency_overrides:
+  # d4rt currently declares analyzer <9, while this app already resolves 10.0.1.
+  analyzer: 10.0.1
+  # Vendored copy of the bridge with the Windows root-isolate session-header
+  # transport (Cloudflare-verified headers for desktop source requests). The
+  # original mobile MethodChannel path stays the fallback.
+  # See third_party/zangetsu_source_bridge/PATCHES.txt for provenance.
+  zangetsu_source_bridge:
+    path: third_party/zangetsu_source_bridge
+  # D4rt continuation fixes preserve awaited source expressions and cleanup.
+  d4rt:
+    path: third_party/d4rt
+  # Pinned upstream 9.5.5 runtime with the desktop parallel-resume race fixed.
+  # See third_party/background_downloader/PATCHES.txt for provenance.
+  background_downloader:
+    path: third_party/background_downloader
+  # Fix Windows environment disposal targeting the factory's channel instead
+  # of the created WebView2 environment; required for verification retries.
+  flutter_inappwebview_windows:
+    path: third_party/flutter_inappwebview_windows
+  media_kit:
+    git:
+      url: https://github.com/Predidit/media-kit.git
+      ref: 11d02cb804b8faf944137834a1b0ac80880a4079
+      path: ./media_kit
+  # Local copy of the same fork and ref as media_kit above, with one Windows-only
+  # fix for the software-render black screen. See
+  # packages/media_kit_video/PATCHES.txt.
+  media_kit_video:
+    path: packages/media_kit_video
+  # The fork's media_kit_video pins wakelock_plus 1.3.3; the rest of the app uses
+  # ^1.5.2. The WakelockPlus static API is unchanged across that bump, so force
+  # our newer one for everyone to let resolution succeed.
+  wakelock_plus: ^1.5.2
+  # The fork's media_kit needs js ^0.7.1; flutter_secure_storage's web shim pins
+  # js ^0.6.3. js is web-only interop (never compiled into the Windows app), so
+  # forcing 0.7.1 unblocks resolution without affecting the Windows build.
+  js: ^0.7.1
+
+# For information on the generic Dart part of this file, see the
+# following page: https://dart.dev/tools/pub/pubspec
+
+# The following section is specific to Flutter packages.
+flutter:
+  generate: true
+  uses-material-design: true
+  assets:
+    - assets/licenses/adaptive_palette.txt
+    - assets/licenses/discord_social_sdk.txt
+    - assets/icons/lucide/
+    # No built-in providers — sources are installed from the Zangetsu repo.
+    # Extractors stay bundled (shared video-host helpers, not providers).
+    - extractors/example_embed.js
+    - extractors/okru.js
+    - extractors/mp4upload.js
+    - extractors/streamlare.js
+    - extractors/doodstream.js
+    # Cheerio + htmlparser2 bundle for LNReader-style novel source scripts.
+    - assets/js/lnreader_cheerio.js
+    # require()/fetch shims + plugin loader that runs LNReader plugins on top.
+    - assets/js/lnreader_harness.js
+    # Brand wordmark extracted from the logo (exact lettering) for header/splash.
+    - assets/icon/wordmark.png
+    # Square app icon — shown on the About screen.
+    - assets/icon/app_icon.png
+    # New Zangetsu mark (black bg keyed out) — for the mode-switch transition.
+    - assets/icon/desktop_z_mark.svg
+    - assets/icon/logo_mark.png
+    # Metadata provider marks, from each service's own site, for the switcher
+    # sheet. The sheet falls back to initials if one ever fails to decode.
+    - assets/icon/providers/anilist.png
+    - assets/icon/providers/mal.png
+    - assets/icon/providers/tmdb.png
+    - assets/icon/providers/simkl.png
+    - assets/icon/providers/mangabaka.png
+    - assets/icon/providers/discord.png
+    - assets/icon/providers/stremio.png
+
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+    # The default UI font, and the ONLY one added to the APK for it: a default
+    # has to paint on the first frame, with no network. Every other choice in
+    # Settings → Interface → Appearance → Font is fetched on demand by
+    # SubtitleFontService and registered with FontLoader, which is app-wide —
+    # so they cost download, not install size. Variable, so one file covers
+    # w400 through w800 and headings are really bold rather than smeared.
+    - family: Nunito
+      fonts:
+        - asset: assets/fonts/Nunito-Regular.ttf
+
+    # Noto Sans stays bundled — the libass Android fallback + an offline-safe
+    # default subtitle font. The other subtitle fonts are download-on-demand
+    # (SubtitleFontService), so they don't add ~6MB to the APK.
+    - family: Noto Sans
+      fonts:
+        - asset: assets/fonts/NotoSans-Regular.ttf

@@ -1,0 +1,2509 @@
+import '../../core/zmode/metadata_provider_prefs.dart';
+import '../../core/lnreader/novel_cloudflare.dart';
+import '../../core/error/exceptions.dart';
+import 'dart:async';
+
+import 'desktop_home_page.dart';
+import 'home_banner_meta.dart';
+import 'home_known_artwork.dart';
+import 'cubit/home_cache.dart';
+import 'desktop_continue_store.dart';
+import 'desktop_source_catalogue_split.dart';
+import '../../core/desktop/desktop_catalogue_switch.dart';
+import '../../core/desktop/desktop_undo_toast.dart';
+import '../../core/reading/read_store.dart';
+import 'desktop_home_downloads_feed.dart';
+import '../../core/boot_network.dart';
+import '../../core/download/chapter_download_store.dart';
+import '../../core/download/download_manager.dart';
+
+
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+
+import '../../core/di/injector.dart';
+import '../../core/stremio/stremio_ref.dart';
+import '../../core/metadata/streaming_service.dart';
+import '../../core/metadata/streaming_providers.dart';
+import '../../core/ui/streaming_prefs.dart';
+import '../../core/zmode/tmdb_catalogue.dart';
+import '../../core/mihon/mihon_extension_service.dart';
+import '../../core/mode/content_mode.dart';
+import '../../core/ui/nav_prefs.dart';
+import '../../core/mode/content_mode_cubit.dart';
+import '../../core/models/watch_status.dart';
+import '../../core/tracker/tracker_hub.dart';
+import '../../core/notify/notification_service.dart';
+import '../../core/ui/global_messenger.dart';
+import '../../core/update/extension_auto_updater.dart';
+import '../../core/provider/cloudstream_provider.dart';
+import '../../core/provider/provider_manager.dart';
+import '../../core/models/episode.dart';
+import '../../core/models/home_row.dart';
+import '../../core/models/home_section.dart';
+import '../../core/models/media_detail.dart';
+import '../../core/models/media_item.dart';
+import '../../core/models/provider_info.dart';
+import '../../core/playback/my_list.dart';
+import '../../core/playback/playback_prefs.dart';
+import '../../core/playback/resume_store.dart';
+import '../../core/playback/title_prefs.dart';
+import '../../core/playback/watch_history.dart';
+import '../../core/reading/read_history.dart';
+import '../../core/repository/catalogue_repository.dart';
+import '../../core/repository/source_repository.dart';
+import '../../core/state/active_source_cubit.dart';
+import '../../core/tracker/tracker.dart';
+import '../../core/tracker/tracker_item_url.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_text.dart';
+import '../../core/zmode/zmode_prefs.dart';
+import '../../l10n/l10n.dart';
+import '../announce/announcement_sheet.dart';
+import '../community/community_sheet.dart';
+import '../downloads/downloads_screen.dart';
+import '../reader/manga_reader_screen.dart';
+import '../reader/novel_reader_screen.dart';
+import '../settings/streaming_services_screen.dart';
+import '../sources/aniyomi_repo_tab.dart' show kAniyomiReposBoxName;
+import '../sources/source_picker_row_actions.dart';
+// Wraps the Providers hub in the desktop settings look on Windows (src-3).
+import '../sources/zangetsu_sources_screen.dart';
+import '../update/update_dialog.dart';
+import 'my_list_screen.dart';
+import 'tracker_continue_section.dart';
+import '../../core/ui/featured_hero.dart';
+import '../../core/theme/theme_controller.dart';
+import 'home_catalogue_prefs.dart';
+import 'source_catalogue_home_content.dart';
+import '../../core/ui/list_status_sheet.dart';
+import '../../core/ui/media_info_sheet.dart';
+import '../../core/ui/source_switcher.dart';
+import '../../core/ui/states.dart';
+import '../auth/auth_cubit.dart';
+import '../auth/reconnect.dart';
+import '../detail/detail_screen.dart';
+import '../history/history_screen.dart';
+import '../player/episode_player_route.dart';
+import '../player/player_screen.dart';
+import '../shell/dock_icons.dart';
+import '../../core/zmode/source_matcher.dart';
+import '../../core/zmode/metadata_repository.dart';
+import '../../core/zmode/zmode_ids.dart';
+import 'cubit/home_cubit.dart';
+import 'cubit/home_rows_composer.dart';
+import 'search_screen.dart';
+import 'cubit/tracker_home_rows.dart' show releasedCount;
+import 'see_all_screen.dart';
+import '../downloads/resume_downloaded.dart';
+
+/// Provides the [HomeCubit] (which owns the three browse rows + the carousel's
+/// trending source) and kicks off the first load. The view itself stays
+/// Stateful for the per-item lazy hero-description cache and the navigation
+/// helpers.
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({
+    super.key,
+    this.isTabActive = true,
+    this.activeDockTab,
+    this.deferStartupPrompts = false,
+  });
+
+  final bool isTabActive;
+  final ValueListenable<DockTab>? activeDockTab;
+  final bool deferStartupPrompts;
+
+  @override
+  Widget build(BuildContext context) {
+    // Use the shared singleton so the splash can warm it before this mounts.
+    return BlocProvider.value(
+      value: sl<HomeCubit>(),
+      child: _HomeView(
+        isTabActive: isTabActive,
+        activeDockTab: activeDockTab,
+        deferStartupPrompts: deferStartupPrompts,
+      ),
+    );
+  }
+}
+
+/// Launch-time checks: the GitHub update dialog, the one-time community
+/// welcome and developer announcements, then the daily extension auto-update
+/// (or the Android read-only source-update notification).
+///
+/// They run at most once per app process, from whichever host asks first.
+/// Windows starts them from RootShell at launch, so a Start page other than
+/// Home still gets them; phones start them when Home mounts (unchanged). The
+/// static flag means Home mounting later never runs them a second time.
+abstract final class AppLaunchChecks {
+  static bool _started = false;
+
+  /// Whether the checks have already been started this process.
+  static bool get started => _started;
+
+  /// Replaces the real checks in tests (no network, no dialogs).
+  @visibleForTesting
+  static void Function(State host)? debugRunOverride;
+
+  /// Clears the once-per-process flag between tests.
+  @visibleForTesting
+  static void debugReset() {
+    _started = false;
+    debugRunOverride = null;
+  }
+
+  /// Starts the checks against [host] (its context shows the dialogs) unless
+  /// they already started. Returns true when this call started them.
+  static bool runOnce(State host) {
+    if (_started) return false;
+    _started = true;
+    final override = debugRunOverride;
+    if (override != null) {
+      override(host);
+      return true;
+    }
+    // Silently check GitHub Releases; the dialog only appears if a newer,
+    // non-skipped version exists. Best-effort — never blocks startup.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!host.mounted) return;
+      await maybeShowUpdateDialog(host.context);
+      // One-time community welcome (its own flag, independent of the per-id
+      // announcement feed), then any new developer announcement — all awaited
+      // in sequence so the modals never fight over the stack.
+      if (host.mounted) await maybeShowCommunitySheet(host.context);
+      if (host.mounted) await maybeShowAnnouncement(host.context);
+    });
+    unawaited(_checkSourceUpdates(host));
+    return true;
+  }
+
+  /// Best-effort, non-blocking check for source updates on launch. The
+  /// auto-update path applies updates (throttled to ~once a day); otherwise the
+  /// READ-ONLY Android path re-fetches catalogs and posts a notification when
+  /// updates exist and the user left that toggle on. Deferred a few seconds so
+  /// it never competes with first content load, and fully guarded so it can
+  /// NEVER affect startup or playback.
+  static Future<void> _checkSourceUpdates(State host) async {
+    final prefs = sl<PlaybackPrefs>();
+    final autoUpdate = prefs.autoUpdateExtensions;
+    // Windows only runs the auto-update path (the read-only notify path was
+    // Android-only), so nothing to do when auto-update is off.
+    if (!autoUpdate) return;
+    await Future<void>.delayed(const Duration(seconds: 4));
+    if (!host.mounted) return;
+
+    // Auto-update path: apply updates across all ecosystems, throttled to
+    // ~once a day across launches. Best-effort — never touches startup.
+    if (autoUpdate) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      const dayMs = 24 * 60 * 60 * 1000;
+      if (now - prefs.lastExtensionUpdateMs < dayMs) return;
+      await prefs.setLastExtensionUpdateMs(now);
+      final updated = await ExtensionAutoUpdater.run();
+      if (!host.mounted) return;
+      await announceExtensionUpdates(host.context, updated);
+      return;
+    }
+
+    try {
+      final csManager = sl<CloudStreamManager>();
+      final csCount = await csManager.checkAllUpdates();
+
+      var aniCount = 0;
+      try {
+        final repoUrls = Hive.isBoxOpen(kAniyomiReposBoxName)
+            ? Hive.box<String>(kAniyomiReposBoxName).values.toList()
+            : const <String>[];
+        if (repoUrls.isNotEmpty) {
+          aniCount = await sl<AniyomiManager>().checkAllUpdates(repoUrls);
+        }
+      } catch (_) {
+        /* aniyomi check must never break the CS check or startup */
+      }
+
+      final total = csCount + aniCount;
+      if (total > 0 && csManager.notifyUpdates) {
+        await NotificationService.instance.showSourceUpdates(count: total);
+      }
+    } catch (_) {
+      /* never affects startup */
+    }
+  }
+
+  /// Tells the user how many extensions the daily auto-update refreshed.
+  ///
+  /// Phones post a system notification. The Windows build has no notification
+  /// backend for this, so it shows an in-app floating toast instead.
+  @visibleForTesting
+  static Future<void> announceExtensionUpdates(
+    BuildContext context,
+    int updated,
+  ) async {
+    if (updated <= 0) return;
+    final body =
+        '$updated extension${updated == 1 ? '' : 's'} updated to the latest version.';
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      final messenger =
+          ScaffoldMessenger.maybeOf(context) ?? rootMessengerKey.currentState;
+      messenger?.showSnackBar(
+        SnackBar(
+          key: const ValueKey('extensions-updated-toast'),
+          content: Text(body),
+          behavior: SnackBarBehavior.floating,
+          width: 440,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+    await NotificationService.instance.showMessage(
+      id: 779100,
+      title: context.l10n.extensionsUpdated,
+      body: body,
+    );
+  }
+}
+
+class _HomeView extends StatefulWidget {
+  const _HomeView({
+    required this.isTabActive,
+    required this.activeDockTab,
+    required this.deferStartupPrompts,
+  });
+
+  final bool isTabActive;
+  final ValueListenable<DockTab>? activeDockTab;
+  final bool deferStartupPrompts;
+
+  @override
+  State<_HomeView> createState() => _HomeViewState();
+}
+
+class _HomeViewState extends State<_HomeView> {
+  /// Selects the Windows featured/header presentation and desktop interactions.
+  // Presentation follows Flutter's platform so phone/desktop widget tests can
+  // select their target without changing native engine platform detection.
+  bool get _isDesktop => defaultTargetPlatform == TargetPlatform.windows;
+  final _repo = sl<CatalogueRepository>();
+  final _myList = sl<MyListStore>();
+  StreamSubscription<ContentMode>? _sourceCatalogueModeSubscription;
+  late final ValueNotifier<bool> _sourceCatalogueSelection;
+  // Per-mode pick, loaded in initState (needs the cubit) and reloaded on
+  // every mode switch — a single shared id is what made manga forget anime.
+  String? _sourceCatalogueSourceId;
+  bool _sourceCatalogueSelected = HomeCataloguePrefs.catalogueShown;
+
+  /// Hero metadata cache: key = "sourceId:id". Futures are stored so they're
+  /// never re-fetched on carousel rotation; pre-warmed when hero items load.
+  final Map<String, Future<HeroMeta?>> _metaCache = {};
+
+  /// Windows Home Continue lists (home-10): only notifies when entries are
+  /// added, removed or reordered, never on a plain position save. Created on
+  /// first use by the desktop Home and disposed with this state.
+  DesktopContinueStore? _continueStore;
+  DesktopContinueStore get _continue =>
+      _continueStore ??= DesktopContinueStore.fromHistory(
+        watch: sl.isRegistered<WatchHistory>() ? sl<WatchHistory>() : null,
+        read: sl.isRegistered<ReadHistory>() ? sl<ReadHistory>() : null,
+      );
+
+  /// Windows Home saved-shows shelf: redraws Home only when that shelf is
+  /// needed and really changed, not on every download progress tick. Created
+  /// on first use by the desktop Home and disposed with this state.
+  DesktopHomeDownloadsFeed? _downloadsFeedStore;
+  DesktopHomeDownloadsFeed get _downloadsFeed =>
+      _downloadsFeedStore ??= DesktopHomeDownloadsFeed(
+        changes: Listenable.merge([
+          sl<DownloadManager>(),
+          sl<ChapterDownloadStore>().listenable(),
+        ]),
+        videos: () => sl<DownloadManager>().all,
+        chapters: () => sl<ChapterDownloadStore>().all(),
+      );
+
+  /// Windows (home-11 B): the last rows a source catalogue loaded, kept on
+  /// screen while a refresh of the same source is in flight.
+  ({String key, List<HomeSection> sections})? _lastDesktopSourceRows;
+
+  /// Windows (home-6): ids + labels last published to the shell's catalogue
+  /// switch, so it is only republished when the choices really change.
+  String? _publishedCatalogueSignature;
+
+  /// Hero metadata, cached per "sourceId:id" so a slide is never re-fetched
+  /// on carousel rotation; pre-warmed when hero items load. Windows never
+  /// loads it at all (see [HomeBannerMeta]).
+  late final HomeBannerMeta _bannerMeta = HomeBannerMeta(
+    loadDetail: _detailOf,
+    known: _heldCatalogueTitles,
+  );
+
+  /// Windows: catalogue titles already held (see [_heldCatalogueTitles]),
+  /// rebuilt only when one of the in-memory row lists changes.
+  HomeKnownTitles? _heldTitles;
+  int? _heldStamp;
+
+  /// Windows: metadata Home rows saved on disk, read once per Home.
+  List<MediaItem>? _diskCatalogueTitles;
+
+  /// Windows: every metadata catalogue title the app already holds, of any
+  /// kind (anime, movies, TV, manga, novels): the rows loaded this session
+  /// and the ones saved on disk. Used to borrow a show's wide picture or
+  /// description for the banner and the Continue cards. Reads only what is
+  /// already there; nothing is fetched. Empty on other platforms.
+  HomeKnownTitles _heldCatalogueTitles() {
+    if (!_isDesktop) return HomeKnownTitles.empty;
+    final meta = sl.isRegistered<MetadataRepository>()
+        ? sl<MetadataRepository>()
+        : null;
+    final live = [for (final k in ZKind.values) meta?.peekHomeCache(k)];
+    final stamp = Object.hashAll(live.map(identityHashCode));
+    final held = _heldTitles;
+    if (held != null && stamp == _heldStamp) return held;
+    final disk = _diskCatalogueTitles ??= [
+      for (final k in ZKind.values)
+        for (final section
+            in HomeCache.read(ZmodeIds.sourceId, k.name) ?? const [])
+          ...section.items,
+    ];
+    _heldStamp = stamp;
+    // Live rows first: they carry descriptions, which disk rows do not keep.
+    return _heldTitles = HomeKnownTitles([
+      for (final rows in live)
+        for (final section in rows ?? const <HomeSection>[]) ...section.items,
+      ...disk,
+    ]);
+  }
+
+  /// Windows: the wide picture for history entry [e]: the one stored with it,
+  /// else the one last seen for that show this session, else the same show's
+  /// from catalogue titles already held. Null when none is known.
+  String? _heldBackdropFor(HistoryEntry e) {
+    final stored = e.backdrop ?? ShowBackdrops.of(e.showUrl);
+    if (stored != null) return stored;
+    final twin = _heldCatalogueTitles().twin(
+      title: e.showTitle,
+      url: e.showUrl.isEmpty ? null : e.showUrl,
+      malId: e.malId,
+      reading: false,
+      wanted: (i) => homeWideArtOf(i) != null,
+      // A Continue card keeps its poster rather than risk the picture of a
+      // different show that only shares the title.
+      titleNeedsKind: true,
+    );
+    return twin == null ? null : homeWideArtOf(twin);
+  }
+
+  bool _openingSourceCatalogueItem = false;
+
+  /// Poster-tinted background colour for the hero-driven adaptive wash
+  /// (null → normal theme background). Fed by [FeaturedHero.onArtColor].
+  final ValueNotifier<Color?> _heroTint = ValueNotifier(null);
+
+  // Auto update-check runs at most once per app process (not on every rebuild
+  // or tab revisit). Static so it survives this widget being recreated.
+  static bool _updateChecked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _sourceCatalogueSelection = HomeCataloguePrefs.sourceSelection;
+    _sourceCatalogueSelection.addListener(_onSourceCatalogueSelectionChanged);
+    HomeCataloguePrefs.revision.addListener(_onCatalogueRevision);
+    _sourceCatalogueSourceId = HomeCataloguePrefs.sourceIdFor(
+      sl<ContentModeCubit>().state,
+    );
+    _sourceCatalogueModeSubscription = sl<ContentModeCubit>().stream.listen((
+      mode,
+    ) {
+      if (!mounted) return;
+      if (_sourceCatalogueSelected) {
+        // Reload THIS mode's saved source: the content widget resolves its
+        // fallback from the id we hand it, so handing it the other mode's id
+        // would persist a fallback over this mode's real pick.
+        setState(() {
+          _sourceCatalogueSourceId = HomeCataloguePrefs.sourceIdFor(mode);
+        });
+      }
+    });
+    ThemeController.revision.addListener(_onThemeRevision);
+    // The splash usually pre-warms the rows; only fetch here if it didn't
+    // (e.g. first run right after onboarding, or a source with no warm yet).
+    final cubit = context.read<HomeCubit>();
+    if (cubit.state.sections == null && !cubit.state.loading) cubit.load();
+    _maybeStartLaunchChecks();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HomeView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.deferStartupPrompts && !widget.deferStartupPrompts) {
+      _maybeStartLaunchChecks();
+    }
+  }
+
+  void _maybeStartLaunchChecks() {
+    // Windows: RootShell starts the launch checks at startup whatever the
+    // Start page; AppLaunchChecks runs once per process, so this is a no-op
+    // there unless the shell has not started them yet.
+    if (_isDesktop) {
+      AppLaunchChecks.runOnce(this);
+      return;
+    }
+    if (widget.deferStartupPrompts || _updateChecked) return;
+    _updateChecked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await maybeShowUpdateDialog(context);
+      if (mounted) await maybeShowCommunitySheet(context);
+      if (mounted) await maybeShowAnnouncement(context);
+    });
+    _checkSourceUpdates();
+  }
+
+  @override
+  void dispose() {
+    _sourceCatalogueModeSubscription?.cancel();
+    _sourceCatalogueSelection.removeListener(
+      _onSourceCatalogueSelectionChanged,
+    );
+    HomeCataloguePrefs.revision.removeListener(_onCatalogueRevision);
+    ThemeController.revision.removeListener(_onThemeRevision);
+    _heroTint.dispose();
+    _continueStore?.dispose();
+    _downloadsFeedStore?.dispose();
+    // Home owns the shell's catalogue switch content; drop it with Home.
+    // Deferred to after the frame: clearing now would rebuild the shell's
+    // switcher while this tree is being torn down. Skipped if a new Home
+    // published its own options in the meantime.
+    if (_publishedCatalogueSignature != null) {
+      final published = DesktopCatalogueSwitch.options.value;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (identical(DesktopCatalogueSwitch.options.value, published)) {
+          DesktopCatalogueSwitch.clear();
+        }
+      });
+      WidgetsBinding.instance.scheduleFrame();
+    }
+    super.dispose();
+  }
+
+  void _onThemeRevision() {
+    if (mounted) setState(() {});
+  }
+
+  void _onSourceCatalogueSelectionChanged() {
+    _refreshCatalogueSelection();
+  }
+
+  void _onCatalogueRevision() {
+    _refreshCatalogueSelection();
+  }
+
+  void _refreshCatalogueSelection() {
+    if (!mounted) return;
+    final selected = HomeCataloguePrefs.catalogueShown;
+    final sourceId = HomeCataloguePrefs.sourceIdFor(
+      sl<ContentModeCubit>().state,
+    );
+    if (selected == _sourceCatalogueSelected &&
+        sourceId == _sourceCatalogueSourceId) {
+      return;
+    }
+    setState(() {
+      _sourceCatalogueSelected = selected;
+      _sourceCatalogueSourceId = sourceId;
+      if (selected && sourceId == null) {
+        _sourceCatalogueSourceId = sl<ActiveSourceCubit>().state;
+      }
+    });
+  }
+
+  void _selectHomeCatalogueSource(String sourceId) {
+    if (sourceId == _sourceCatalogueSourceId) return;
+    setState(() {
+      _sourceCatalogueSourceId = sourceId;
+    });
+    unawaited(
+      HomeCataloguePrefs.setSourceIdFor(sl<ContentModeCubit>().state, sourceId),
+    );
+  }
+
+  /// Best-effort, non-blocking check for CloudStream source updates on launch.
+  /// READ-ONLY (re-fetches catalogs, downloads nothing); posts a notification
+  /// when updates exist and the user left that toggle on. Deferred a few seconds
+  /// so it never competes with first content load, and fully guarded so it can
+  /// NEVER affect startup or playback.
+  Future<void> _checkSourceUpdates() async {
+    final prefs = sl<PlaybackPrefs>();
+    final autoUpdate = prefs.autoUpdateExtensions;
+    // Windows only runs the auto-update path (the read-only notify path was
+    // Android-only), so nothing to do when auto-update is off.
+    if (!autoUpdate) return;
+    await Future<void>.delayed(const Duration(seconds: 4));
+    if (!mounted) return;
+
+    // Auto-update path: apply updates across all ecosystems, throttled to
+    // ~once a day across launches. Best-effort — never touches startup.
+    if (autoUpdate) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      const dayMs = 24 * 60 * 60 * 1000;
+      if (now - prefs.lastExtensionUpdateMs < dayMs) return;
+      await prefs.setLastExtensionUpdateMs(now);
+      final updated = await ExtensionAutoUpdater.run();
+      if (!mounted) return;
+      if (updated > 0) {
+        final title = context.l10n.extensionsUpdated;
+        await NotificationService.instance.showMessage(
+          id: 779100,
+          title: title,
+          body:
+              '$updated extension${updated == 1 ? '' : 's'} updated to the latest version.',
+        );
+      }
+      return;
+    }
+
+    try {
+      final csManager = sl<CloudStreamManager>();
+      final csCount = await csManager.checkAllUpdates();
+
+      var aniCount = 0;
+      try {
+        final repoUrls = Hive.isBoxOpen(kAniyomiReposBoxName)
+            ? Hive.box<String>(kAniyomiReposBoxName).values.toList()
+            : const <String>[];
+        if (repoUrls.isNotEmpty) {
+          aniCount = await sl<AniyomiManager>().checkAllUpdates(repoUrls);
+        }
+      } catch (_) {
+        /* aniyomi check must never break the CS check or startup */
+      }
+
+      final total = csCount + aniCount;
+      if (total > 0 && csManager.notifyUpdates) {
+        await NotificationService.instance.showSourceUpdates(count: total);
+      }
+    } catch (_) {
+      /* never affects startup */
+    }
+  }
+
+  /// Genres + episode count for the hero banner (lazily fetched, cached).
+  ///
+  /// Settles on the FIRST of two answers: the partial a metadata title hands
+  /// over once its catalogue has replied, or the finished detail. A metadata
+  /// title's `detail()` also pairs the title with an installed source before
+  /// it returns, and that pairing searches every installed source in turn —
+  /// one report spent 18 seconds on a title no source carried, with the
+  /// banner's caption blank the whole time and the carousel rotating on. The
+  /// caption is genres, a count and a year; the catalogue supplies all three
+  /// up front, and the source is only needed for episode *urls*, which the
+  /// banner never reads. Once that partial result arrives, the unused source
+  /// match is abandoned so Home cannot keep provider work running underneath
+  /// a detail screen.
+  ///
+  /// A source-backed title never calls `onPartial` — it has nothing to search
+  /// for — and completes on the second branch exactly as it always did.
+  ///
+  /// Windows: the loading rules live in [HomeBannerMeta], which never loads
+  /// a detail, so rotating slides costs no catalogue or source request.
+  Future<HeroMeta?> _heroMeta(MediaItem m) => _isDesktop
+      ? _bannerMeta(m)
+      : _metaCache.putIfAbsent('${m.sourceId}:${m.id}', () async {
+        final first = Completer<MediaDetail?>();
+        void settle(MediaDetail? d) {
+          if (!first.isCompleted) first.complete(d);
+        }
+
+        // _detailOf swallows its errors, so this always settles.
+        unawaited(
+          _detailOf(
+            m.url,
+            m.sourceId,
+            onPartial: settle,
+            abandoned: () => first.isCompleted,
+          ).then(settle),
+        );
+        final d = await first.future;
+        if (d == null) return null;
+        return HeroMeta(
+          genres: d.genres,
+          episodeCount: d.episodes.length,
+          year: d.year,
+        );
+      });
+
+  void _openDetail(MediaItem item) {
+    // Only rebuild Home if this visit actually changed My List — Continue
+    // Watching/Reading rows already listen to their Hive boxes, so a blanket
+    // setState made every back-press rebuild the whole page for nothing.
+    final listRev = _myList.revision.value;
+    Navigator.push(context, DetailScreen.route(item)).then((_) {
+      if (mounted && _myList.revision.value != listRev) setState(() {});
+    });
+  }
+
+  Future<void> _withSourceCatalogueItem(
+    MediaItem item,
+    FutureOr<void> Function(MediaItem) action,
+  ) async {
+    if (_openingSourceCatalogueItem) return;
+    _openingSourceCatalogueItem = true;
+    try {
+      final target = await sourceCatalogueTargetFor(item);
+      if (mounted) await action(target);
+    } finally {
+      _openingSourceCatalogueItem = false;
+    }
+  }
+
+  void _openSourceCatalogueDetail(MediaItem item) {
+    unawaited(_withSourceCatalogueItem(item, _openDetail));
+  }
+
+  void _showSourceCatalogueInfo(MediaItem item) {
+    unawaited(_withSourceCatalogueItem(item, _showInfo));
+  }
+
+  String _typeLabel(ProviderType t) =>
+      t == ProviderType.movie ? 'Movie' : 'Anime';
+
+  Future<MediaDetail?> _detailOf(
+    String url,
+    String sourceId, {
+    void Function(MediaDetail partial)? onPartial,
+    bool Function()? abandoned,
+  }) async {
+    try {
+      return await _repo.detail(
+        url,
+        sourceId: sourceId,
+        onPartial: onPartial,
+        abandoned: abandoned,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Netflix-style long-press info card for a browse-row item.
+  void _showInfo(MediaItem item) {
+    showMediaInfoSheet(
+      context,
+      title: item.title,
+      englishTitle: item.englishTitle,
+      cover: item.cover,
+      headers: item.coverHeaders,
+      typeLabel: _typeLabel(item.type),
+      subCount: item.subCount,
+      dubCount: item.dubCount,
+      detail: _detailOf(item.url, item.sourceId),
+      inMyList: _myList.contains(item),
+      onPlay: () => _playFeatured(item),
+      onOpenDetail: () => _openDetail(item),
+      onToggleMyList: () async {
+        await showListStatusSheet(
+          context,
+          item: item,
+          onChanged: () {
+            if (mounted) setState(() {});
+          },
+        );
+        return _myList.contains(item);
+      },
+    );
+  }
+
+  Future<void> _playFeatured(MediaItem item) async {
+    // Manga/novel: the hero's primary action says "Read", so it must not drop
+    // into the video player. Route to the title instead — Detail owns the real
+    // Read button, which resolves the chapter list, picks up the saved reading
+    // position and routes manga vs novel to the right reader. Duplicating that
+    // here would mean re-implementing chapter resolution on Home.
+    if (sl<ContentModeCubit>().state.isReading) {
+      _openDetail(item);
+      return;
+    }
+    // A metadata title only plays once a source has been paired with it. If
+    // that pairing isn't known yet, go to Detail rather than into the player:
+    // Detail resolves it, and when nothing matches it says so (dimmed Play,
+    // "No episodes available from this source", Wrong title?). Pushing the
+    // player instead just spins and fails, and that got more likely once one
+    // declared source replaced the search-every-source sweep.
+    //
+    // `saved` is a synchronous store read, so a title you have opened before
+    // still plays instantly — only the unknown ones take the detour.
+    if (ZmodeIds.isZ(item.url)) {
+      final c = ZmodeIds.parseShow(item.url);
+      if (c == null || sl<SourceMatcher>().saved(c) == null) {
+        _openDetail(item);
+        return;
+      }
+    }
+    // Fresh play: prefer a saved per-title sub/dub choice, else the global
+    // default category, else 'sub'.
+    final category =
+        sl<TitlePrefsStore>().category(item.sourceId, item.url) ??
+        sl<PlaybackPrefs>().defaultCategory;
+    // Instant nav — the player resolves the episode list behind its loader.
+    await Navigator.push(
+      context,
+      episodePlayerRoute(
+        builder: (_) => PlayerScreen(
+          sourceId: item.sourceId,
+          episodesResolver: () =>
+              _repo.episodes(item.url, sourceId: item.sourceId),
+          resume: sl<ResumeStore>(),
+          resolveSources: (u) =>
+              _repo.sources(u, sourceId: item.sourceId, fast: true),
+          history: sl<WatchHistory>(),
+          showTitle: item.title,
+          loadingLogo: item.titleLogo,
+          loadingBackdrop: item.banner,
+          cover: item.cover,
+          coverHeaders: item.coverHeaders,
+          showUrl: item.url,
+          downloadShowId: item.id,
+          category: category,
+          malId: item.malId,
+          scrobbleTitle: item.type == ProviderType.anime ? item.title : null,
+          tmdbId: item.tmdbId,
+          tmdbIsTv: item.tmdbIsTv,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  /// Resume from Continue Watching. Navigates to the player INSTANTLY; the
+  /// player resolves the episode list behind its own branded loader (no blocking
+  /// pre-navigation spinner).
+  Future<void> _resume(HistoryEntry e) async {
+    // Windows: a downloaded episode resumes from the saved file (works
+    // offline). Phone and TV stream as before.
+    if (_isDesktop) {
+      final local = await resumeFromDownload(
+        context,
+        e,
+        onlineEpisodes: () => _repo.episodes(
+          e.showUrl,
+          category: e.category,
+          sourceId: e.sourceId,
+        ),
+        onlineSources: (u) =>
+            _repo.sources(u, sourceId: e.sourceId, fast: true),
+      );
+      if (!mounted || local) return;
+    }
+    await Navigator.push(
+      context,
+      episodePlayerRoute(
+        builder: (_) => PlayerScreen(
+          sourceId: e.sourceId,
+          episodesResolver: () => _repo.episodes(
+            e.showUrl,
+            category: e.category,
+            sourceId: e.sourceId,
+          ),
+          resumeEpisodeId: e.episodeId,
+          resumeEpisodeNumber: e.episodeNumber,
+          resumePosition: e.position,
+          resume: sl<ResumeStore>(),
+          resolveSources: (u) =>
+              _repo.sources(u, sourceId: e.sourceId, fast: true),
+          history: sl<WatchHistory>(),
+          showTitle: e.showTitle,
+          cover: e.cover,
+          coverHeaders: e.coverHeaders,
+          showUrl: e.showUrl,
+          category: e.category,
+          malId: e.malId,
+          scrobbleTitle: e.malId != null ? e.showTitle : null,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  /// Resume from Continue Reading. [ReadEntry] only carries the last-read
+  /// CHAPTER's own url (not the show's page url — unlike [HistoryEntry],
+  /// which has both), so this can't re-resolve the show's full chapter list
+  /// up front the way [_resume] does for video. It reopens exactly that one
+  /// chapter at its saved scroll position (restored by the reader itself via
+  /// ReadStore) and passes `resolveChapters: true` — the reader fetches the
+  /// full list itself in the background and lights up prev/next once it
+  /// lands, without touching the chapter already on screen.
+  ///
+  /// Routes to [MangaReaderScreen] or [NovelReaderScreen] by [ReadEntry.type]
+  /// — see [readerFor]. [ReadEntry] has no malId of its own (it's populated
+  /// from the tapped MediaItem/detail at read-start, same as WatchHistory's
+  /// scrobbleTitle path), so a resumed session still can't scrobble; that's
+  /// an existing gap, not something this resume path can close on its own.
+  Future<void> _resumeReading(ReadEntry e) async {
+    final chapter = Episode(
+      id: e.chapterId,
+      title: e.chapterNumber != null
+          ? 'Chapter ${e.chapterNumber!.toInt()}'
+          : 'Chapter',
+      number: e.chapterNumber,
+      url: e.chapterUrl,
+    );
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => readerFor(e, chapter)),
+    );
+    if (mounted) setState(() {});
+  }
+
+  /// Open one streaming service's catalogue from the rail.
+  ///
+  /// Goes straight to the paginated grid rather than via the services screen —
+  /// the rail already IS the service picker, so a stop in between would be a
+  /// screen you pass through.
+  Future<void> _openStreamingService(StreamingService s) async {
+    final repo = sl<MetadataRepository>();
+    final more = BrowseMore(
+      sourceId: ZmodeIds.sourceId,
+      kind: 'zm_video',
+      categoryId: TmdbCatalogue.wpRowId(s.id),
+    );
+    List<MediaItem> first;
+    try {
+      first = await repo.browseMore(more, 1);
+    } catch (_) {
+      first = const [];
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SeeAllScreen(
+          title: s.name,
+          items: first,
+          onTap: (m) => Navigator.push(context, DetailScreen.route(m)),
+          onLoadMore: (page) => repo.browseMore(more, page),
+          filterKind: ZKind.movie,
+          onSearch: (query, filters, page) => repo.streamingServicePage(
+            s.id,
+            query: query,
+            filters: filters,
+            page: page,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// "See all" on New Episodes: the same entries as a grid, keeping the count
+  /// badge so the reason each one is here survives the jump.
+  ///
+  /// A fixed list, not a paginated one — this row is computed from the library
+  /// already in hand, so there is no next page to ask anyone for.
+  void _openNewEpisodes(List<TrackerListItem> items) {
+    final waiting = {
+      for (final e in items) e.item.id: releasedCount(e) - (e.progress ?? 0),
+    };
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => SeeAllScreen(
+          title: context.l10n.homeRowNewEpisodes,
+          items: [for (final e in items) e.item],
+          onTap: _openTrackerItem,
+          tagsFor: (item) => ['+${waiting[item.id] ?? 0}'],
+        ),
+      ),
+    );
+  }
+
+  /// "See all" on a tracker row: that tracker's whole library, opened on the
+  /// tab the row came from.
+  ///
+  /// Reuses [MyListScreen] rather than a thinner grid, the same way the lists
+  /// hub does — statuses, custom lists, sort and filter all keep working, and
+  /// a purpose-built screen would have quietly lost them.
+  void _openTrackerList(String trackerName, WatchStatus status) {
+    if (!sl.isRegistered<TrackerHub>()) return;
+    Tracker? tracker;
+    for (final t in sl<TrackerHub>().trackers) {
+      if (t.displayName == trackerName) tracker = t;
+    }
+    if (tracker == null) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => MyListScreen(
+          initialTracker: tracker,
+          // The row was built for the mode Home is in, so the library has to
+          // open on the same kind rather than following the app afterwards.
+          initialKind: sl<ContentModeCubit>().state,
+          initialStatus: status,
+        ),
+      ),
+    );
+  }
+
+  /// Open a tracker entry from the home rows. The stub carries no provider,
+  /// but it carries the id the metadata catalogue is keyed by, so a tap opens
+  /// its Detail page directly; an entry with no id falls back to a search for
+  /// its own title — the same open path My List uses.
+  void _openTrackerEntry(TrackerListItem entry) => _openTrackerItem(entry.item);
+
+  /// The same open, from a bare item — the See All grid hands back MediaItems.
+  void _openTrackerItem(MediaItem item) {
+    final playable = playableTrackerItem(item);
+    if (playable != null) {
+      _openDetail(playable);
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => SearchScreen(initialQuery: item.title),
+      ),
+    );
+  }
+
+  /// Open the full history screen ("See all"). Lands on the tab matching the
+  /// current content mode — the [ContentMode] enum is ordered anime/manga/novel,
+  /// the same order as the History tabs — so reading modes open on Manga/Novel.
+  void _openHistory() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            HistoryScreen(initialIndex: sl<ContentModeCubit>().state.index),
+      ),
+    ).then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// Open the full-grid "See All" view of a browse row.
+  void _openSeeAll(HomeSection section, {bool sourceCatalogue = false}) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SeeAllScreen(
+          title: section.title,
+          items: section.items,
+          lazyFixedList: section.more == null && section.lazyFallback,
+          onTap: sourceCatalogue ? _openSourceCatalogueDetail : _openDetail,
+          onLongPress: sourceCatalogue ? _showSourceCatalogueInfo : _showInfo,
+          // Only paginable rows carry a `more` descriptor; everything else
+          // stays a fixed list. Pagination isn't part of CatalogueRepository,
+          // so go to whichever repository owns the row: the metadata providers
+          // stamp the Z Mode source id, everything else is a real source.
+          onLoadMore: section.more == null
+              ? null
+              // Compare the source id, NOT ZmodeIds.isZ — that tests a zm://
+              // URL, and a sourceId is never one, so every metadata row would
+              // have been sent to the source repository instead.
+              : (page) => section.more!.sourceId == ZmodeIds.sourceId
+                    ? sl<MetadataRepository>().browseMore(section.more!, page)
+                    : sl<SourceRepository>().browseMore(section.more!, page),
+        ),
+      ),
+    ).then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// Explicit desktop catalogue selection preserves the chosen metadata
+  /// provider separately from installed playback/reading sources.
+  Future<void> _selectDesktopAnimeCatalogue(AnimeProvider provider) async {
+    final cubit = context.read<HomeCubit>();
+    await sl<MetadataProviderPrefs>().setAnime(provider);
+    await HomeCataloguePrefs.setSourceSelected(false);
+    if (mounted && !cubit.isClosed) {
+      await cubit.load(reset: true);
+    }
+  }
+
+  /// Movies/TV keep their independent metadata choice when leaving sources.
+  Future<void> _selectDesktopVideoCatalogue(VideoProvider provider) async {
+    final cubit = context.read<HomeCubit>();
+    await sl<MetadataProviderPrefs>().setVideo(provider);
+    await HomeCataloguePrefs.setSourceSelected(false);
+    if (mounted && !cubit.isClosed) {
+      await cubit.load(reset: true);
+    }
+  }
+
+  Future<List<HomeSection>>? _newDesktopSourceFuture;
+  String? _newDesktopSourceKey;
+
+  /// Fetch source catalogue data directly. No hidden/offstage legacy view is
+  /// mounted to obtain it; source selection never changes the global provider.
+  Future<List<HomeSection>> _newDesktopSourceRows(ContentMode mode) {
+    final repository = sl<SourceRepository>();
+    final sources = repository.loadedSources
+        .where(
+          (source) => switch (mode) {
+            ContentMode.manga => source.id.startsWith('mihon:'),
+            ContentMode.novel => source.id.startsWith('lnr:'),
+            ContentMode.anime =>
+              !source.id.startsWith('mihon:') && !source.id.startsWith('lnr:'),
+          },
+        )
+        .toList();
+    final sourceId =
+        sources.any((source) => source.id == _sourceCatalogueSourceId)
+        ? _sourceCatalogueSourceId
+        : sources.firstOrNull?.id;
+    final key = '${mode.name}:$sourceId';
+    if (key != _newDesktopSourceKey) {
+      _newDesktopSourceKey = key;
+      _sourceCatalogueSourceId = sourceId;
+      _newDesktopSourceFuture = sourceId == null
+          ? Future.value(const [])
+          : repository.home(sourceId: sourceId).then((sections) {
+              // Novel plugins swallow fetch failures. Convert only this site's
+              // pending challenge into the same typed recovery as Mihon.
+              final challenge = sourceId.startsWith('lnr:') && sections.isEmpty
+                  ? NovelCloudflare.pendingForSite(
+                      repository.baseUrlFor(sourceId),
+                    )
+                  : null;
+              if (challenge != null) {
+                throw CloudflareRequiredException(challenge);
+              }
+              // Windows (home-11 B): remembered so a later refresh of this
+              // same source keeps these rows on screen while it loads.
+              _lastDesktopSourceRows = (key: key, sections: sections);
+              return sections;
+            });
+    }
+    return _newDesktopSourceFuture!;
+  }
+
+  /// Maps the saved Home rows arrangement ([HomeState.rows], Settings > Home
+  /// rows) onto the desktop Home: order, visibility and reset all come from
+  /// the same merge the phone renders. Null before the first merge, which
+  /// keeps the desktop's built-in order.
+  List<DesktopHomeRow>? _desktopHomeRows(
+    List<HomeRow>? rows,
+    List<HomeSection> sections,
+    ContentMode mode,
+  ) {
+    if (rows == null && !_sourceCatalogueSelected) return null;
+    final out = <DesktopHomeRow>[];
+    if (_sourceCatalogueSelected) {
+      // Same rule as the phone: a source catalogue keeps only the Continue
+      // row and the catalogue's position from the layout.
+      var inserted = false;
+      void insertCatalogue() {
+        if (inserted) return;
+        inserted = true;
+        // home-11 A: the banner's titles are not repeated as a shelf.
+        out.addAll(_desktopSourceShelves(sections));
+      }
+
+      // Before the first merge there is no saved layout: Continue first,
+      // then the catalogue (the desktop's built-in order).
+      if (rows == null) out.add(DesktopHomeRow.resume());
+      for (final row in rows ?? const <HomeRow>[]) {
+        if (row is LocalContinueHomeRow) {
+          out.add(DesktopHomeRow.resume());
+        } else if (row is ProviderHomeRow || row is StreamingServicesHomeRow) {
+          insertCatalogue();
+        }
+      }
+      insertCatalogue();
+      return out;
+    }
+    // The phone feeds its banner from a first section it then leaves out of
+    // the rows (providerRowSections), so the editor never lists it. Desktop
+    // keeps that section as a shelf just above the first catalogue row, as it
+    // always has, so no catalogue content disappears.
+    final listed = providerRowSections(sections, isTv: false);
+    final unlisted = sections.length > listed.length ? sections.first : null;
+    var placedUnlisted = unlisted == null;
+    void placeUnlisted() {
+      if (placedUnlisted) return;
+      placedUnlisted = true;
+      out.add(DesktopHomeRow.shelf(unlisted!));
+    }
+
+    for (final row in rows ?? const <HomeRow>[]) {
+      switch (row) {
+        case LocalContinueHomeRow():
+          out.add(DesktopHomeRow.resume());
+        case ProviderHomeRow(:final section):
+          placeUnlisted();
+          out.add(DesktopHomeRow.shelf(section));
+        case StreamingServicesHomeRow():
+          out.add(
+            DesktopHomeRow.custom(
+              (context) => DesktopHomeServicesShelf(
+                key: const ValueKey('desktop-home-services'),
+                title: context.l10n.streamingServices,
+                load: () => sl.isRegistered<StreamingProvidersService>()
+                    ? sl<StreamingProvidersService>().list(
+                        StreamingPrefs.region,
+                      )
+                    : Future.value(const <StreamingService>[]),
+                onOpen: (service) => unawaited(_openStreamingService(service)),
+                onAll: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const StreamingServicesScreen(),
+                  ),
+                ),
+              ),
+            ),
+          );
+        case TrackerContinueHomeRow(:final items, :final trackerName):
+          out.add(
+            _desktopTrackerShelf(
+              title: context.l10n.homeRowTrackerContinue(trackerName),
+              items: items,
+              trackerName: trackerName,
+              status: WatchStatus.watching,
+              onAll: () =>
+                  _openTrackerList(trackerName, WatchStatus.watching),
+              progress: true,
+            ),
+          );
+        case NewEpisodesHomeRow(:final items, :final trackerName):
+          out.add(
+            _desktopTrackerShelf(
+              title: context.l10n.homeRowNewEpisodes,
+              items: items,
+              trackerName: trackerName,
+              status: WatchStatus.watching,
+              onAll: () => _openNewEpisodes(items),
+              // Always shown: the count is why the title is in this row.
+              tags: (e) => ['+${releasedCount(e) - (e.progress ?? 0)}'],
+            ),
+          );
+        case TrackerListHomeRow(:final status, :final items, :final trackerName):
+          out.add(
+            _desktopTrackerShelf(
+              title: trackerStatusLabel(
+                context,
+                status,
+                reading: mode.isReading,
+              ),
+              items: items,
+              trackerName: trackerName,
+              status: status,
+              onAll: () => _openTrackerList(trackerName, status),
+              progress: true,
+            ),
+          );
+      }
+    }
+    placeUnlisted();
+    return out;
+  }
+
+  /// Windows (home-11 A): banner titles of a source catalogue
+  /// (see [desktopSourceCatalogueSplit]).
+  List<MediaItem> _desktopSourceFeatured(List<HomeSection> sections) =>
+      desktopSourceCatalogueSplit(sections).featured;
+
+  /// Windows (home-11 A): the shelves of a source catalogue, without the
+  /// titles already in the banner. A trimmed lone section still opens the
+  /// whole original section (and its paging) from See all.
+  List<DesktopHomeRow> _desktopSourceShelves(List<HomeSection> sections) {
+    final split = desktopSourceCatalogueSplit(sections);
+    final whole = split.trimmedFrom;
+    return [
+      for (final s in split.shelves)
+        DesktopHomeRow.shelf(
+          s,
+          onAll: whole == null
+              ? null
+              : () => _openSeeAll(whole, sourceCatalogue: true),
+        ),
+    ];
+  }
+
+  /// A tracker row (Continue on tracker, New episodes, a status list) as a
+  /// desktop poster shelf. Opens and menus go through the tracker paths, and
+  /// the episode count shows only while Poster cards > Watch progress is on.
+  DesktopHomeRow _desktopTrackerShelf({
+    required String title,
+    required List<TrackerListItem> items,
+    required String trackerName,
+    required WatchStatus status,
+    required VoidCallback onAll,
+    bool progress = false,
+    List<String> Function(TrackerListItem)? tags,
+  }) {
+    final entries = Map<MediaItem, TrackerListItem>.identity()
+      ..addEntries(items.map((e) => MapEntry(e.item, e)));
+    return DesktopHomeRow.shelf(
+      HomeSection(title: title, items: [for (final e in items) e.item]),
+      onOpen: _openTrackerItem,
+      onAll: onAll,
+      onMenu: (item) => unawaited(
+        showDesktopHomeMenu(
+          context,
+          title: item.title,
+          actions: [
+            (label: 'Details', icon: 'info', run: () => _openTrackerItem(item)),
+            (
+              label: 'Open $trackerName list',
+              icon: 'bookmark',
+              run: () => _openTrackerList(trackerName, status),
+            ),
+          ],
+        ),
+      ),
+      tagsFor: tags == null
+          ? null
+          : (item) => entries[item] == null ? const [] : tags(entries[item]!),
+      progressFor: progress
+          ? (item) => entries[item] == null
+                ? null
+                : trackerProgressSubtitle(entries[item]!)
+          : null,
+    );
+  }
+
+  // ── Windows Continue menu actions (home-8) ─────────────────────────────────
+
+  /// The show behind a Continue watching card, for Details (same stub the
+  /// phone info sheet uses).
+  MediaItem _continueWatchItem(HistoryEntry e) => MediaItem(
+    id: e.showId,
+    title: e.showTitle,
+    cover: e.cover,
+    coverHeaders: e.coverHeaders,
+    url: e.showUrl,
+    type: ProviderType.anime,
+    sourceId: e.sourceId,
+  );
+
+  /// The title behind a Continue reading card, for Details.
+  MediaItem _continueReadItem(ReadEntry e) => MediaItem(
+    id: e.showId,
+    title: e.title,
+    cover: e.cover,
+    url: e.detailUrl,
+    type: e.type,
+    sourceId: e.sourceId,
+  );
+
+  /// home-8 A: removes the card at once and offers Undo, which puts the
+  /// exact entry (episode + position) back.
+  Future<void> _removeWatchFromContinue(HistoryEntry e) async {
+    final history = sl<WatchHistory>();
+    final removal = history.remove(e.sourceId, e.showId);
+    if (mounted) {
+      showUndoToast(
+        context,
+        message: context.l10n.removedFromContinueWatching,
+        onUndo: () => unawaited(() async {
+          // Let the remove (and its cloud delete) finish first, so the
+          // restored row is the one that stays.
+          try {
+            await removal;
+          } catch (_) {}
+          await history.restore(e);
+        }()),
+      );
+    }
+    try {
+      await removal;
+    } catch (_) {
+      showGlobalSnack(appL10n.couldntRemoveFromContinueWatching);
+    }
+  }
+
+  /// home-8 A for reading: remove with Undo.
+  Future<void> _removeReadingFromContinue(ReadEntry e) async {
+    final history = sl<ReadHistory>();
+    final removal = history.remove(e.sourceId, e.showId);
+    if (mounted) {
+      showUndoToast(
+        context,
+        message: context.l10n.removedFromContinueReading,
+        onUndo: () => unawaited(() async {
+          try {
+            await removal;
+          } catch (_) {}
+          await history.save(e, flush: true);
+        }()),
+      );
+    }
+    try {
+      await removal;
+    } catch (_) {
+      showGlobalSnack(appL10n.couldntRemoveFromContinueReading);
+    }
+  }
+
+  /// home-8 B: plays the Continue episode from 0:00. The episode's own resume
+  /// mark is reset too, otherwise the player would jump back to it.
+  Future<void> _restartEpisode(HistoryEntry e) async {
+    if (sl.isRegistered<ResumeStore>()) {
+      await sl<ResumeStore>().save(
+        e.sourceId,
+        e.showUrl,
+        e.episodeId,
+        Duration.zero,
+        e.duration,
+      );
+    }
+    if (!mounted) return;
+    await _resume(
+      HistoryEntry(
+        sourceId: e.sourceId,
+        showId: e.showId,
+        showTitle: e.showTitle,
+        cover: e.cover,
+        coverHeaders: e.coverHeaders,
+        thumbnail: e.thumbnail,
+        backdrop: e.backdrop,
+        showUrl: e.showUrl,
+        category: e.category,
+        episodeId: e.episodeId,
+        episodeNumber: e.episodeNumber,
+        episodeUrl: e.episodeUrl,
+        position: Duration.zero,
+        duration: e.duration,
+        updatedAt: e.updatedAt,
+        malId: e.malId,
+      ),
+    );
+  }
+
+  /// home-8 B: marks the Continue episode watched (episode list tick + a
+  /// finished history row, which drops the card from Continue).
+  Future<void> _markEpisodeWatched(HistoryEntry e) async {
+    if (sl.isRegistered<ResumeStore>()) {
+      await sl<ResumeStore>().setWatched(
+        e.sourceId,
+        e.showUrl,
+        e.episodeId,
+        watched: true,
+      );
+    }
+    // A row with no known length still has to count as finished.
+    final length = e.duration > Duration.zero
+        ? e.duration
+        : const Duration(milliseconds: 1);
+    await sl<WatchHistory>().save(
+      HistoryEntry(
+        sourceId: e.sourceId,
+        showId: e.showId,
+        showTitle: e.showTitle,
+        cover: e.cover,
+        coverHeaders: e.coverHeaders,
+        thumbnail: e.thumbnail,
+        backdrop: e.backdrop,
+        showUrl: e.showUrl,
+        category: e.category,
+        episodeId: e.episodeId,
+        episodeNumber: e.episodeNumber,
+        episodeUrl: e.episodeUrl,
+        position: length,
+        duration: length,
+        updatedAt: e.updatedAt,
+        malId: e.malId,
+      ),
+      flush: true,
+    );
+  }
+
+  /// home-8 B for reading: opens the Continue chapter from its first page.
+  Future<void> _restartReading(ReadEntry e) async {
+    if (sl.isRegistered<ReadStore>()) {
+      // Unmarking clears the saved position, so the reader starts at page 1.
+      await sl<ReadStore>().setRead(
+        e.sourceId,
+        e.showId,
+        e.chapterId,
+        read: false,
+      );
+    }
+    if (!mounted) return;
+    await _resumeReading(e);
+  }
+
+  /// home-8 B for reading: marks the Continue chapter read.
+  Future<void> _markReadingDone(ReadEntry e) async {
+    if (sl.isRegistered<ReadStore>()) {
+      await sl<ReadStore>().setRead(
+        e.sourceId,
+        e.showId,
+        e.chapterId,
+        read: true,
+      );
+    }
+    await sl<ReadHistory>().save(readEntryMarkedRead(e), flush: true);
+  }
+
+  // ── Windows catalogue choices (home-6) ─────────────────────────────────────
+
+  /// Every catalogue Home can show in [mode]: the metadata catalogues, the
+  /// generic browse catalogue and the loaded extensions. Used by the hero's
+  /// "Choose catalogue" menu and published to the shell's catalogue switch.
+  List<
+    ({String id, String group, String label, String icon, VoidCallback run})
+  >
+  _desktopCatalogueChoices(ContentMode mode) {
+    final catalogues = context.l10n.cataloguesGroup;
+    final extensions = context.l10n.extensionsGroup;
+    final meta = sl.isRegistered<MetadataProviderPrefs>();
+    return [
+      if (meta &&
+          (mode == ContentMode.manga ||
+              (mode == ContentMode.anime &&
+                  ZModePrefs.streamKind == StreamKind.anime)))
+        for (final provider in AnimeProvider.values)
+          (
+            id: 'meta:anime:${provider.name}',
+            group: catalogues,
+            label: provider == AnimeProvider.anilist
+                ? 'AniList catalogue'
+                : 'MyAnimeList catalogue',
+            icon: 'blocks',
+            run: () => unawaited(_selectDesktopAnimeCatalogue(provider)),
+          ),
+      if (meta &&
+          mode == ContentMode.anime &&
+          ZModePrefs.streamKind == StreamKind.movie)
+        for (final provider in VideoProvider.values)
+          (
+            id: 'meta:video:${provider.name}',
+            group: catalogues,
+            label: provider == VideoProvider.tmdb
+                ? 'TMDB catalogue'
+                : 'Simkl catalogue',
+            icon: 'blocks',
+            run: () => unawaited(_selectDesktopVideoCatalogue(provider)),
+          ),
+      (
+        id: 'browse',
+        group: catalogues,
+        label: 'Browse catalogue',
+        icon: 'blocks',
+        run: () => unawaited(HomeCataloguePrefs.setSourceSelected(false)),
+      ),
+      for (final source in sl<SourceRepository>().loadedSources.where(
+        (source) => switch (mode) {
+          ContentMode.manga => source.id.startsWith('mihon:'),
+          ContentMode.novel => source.id.startsWith('lnr:'),
+          ContentMode.anime =>
+            !source.id.startsWith('mihon:') && !source.id.startsWith('lnr:'),
+        },
+      ))
+        (
+          id: 'source:${source.id}',
+          group: extensions,
+          label: source.id == stremioSourceId
+              ? 'Stremio catalogue'
+              : source.name,
+          // Extension sources use the Settings > Sources 'blocks' icon so a
+          // source looks the same in the catalogue menu and on the rail.
+          icon: source.id == stremioSourceId ? 'clapperboard' : 'blocks',
+          run: () {
+            // Stremio is its own catalogue kind (installed addon
+            // catalogues), not an ordinary source: saving it via
+            // setSourceSelected would flip the kind back to "source" and
+            // lose the Stremio rows.
+            if (source.id == stremioSourceId) {
+              unawaited(
+                HomeCataloguePrefs.setCatalogue(
+                  mode,
+                  HomeCatalogueKind.stremio,
+                ),
+              );
+              return;
+            }
+            _selectHomeCatalogueSource(source.id);
+            unawaited(HomeCataloguePrefs.setSourceSelected(true));
+          },
+        ),
+    ];
+  }
+
+  /// Compact pill name for a [_desktopCatalogueChoices] entry: just the
+  /// tracker / source name ('AniList', 'MAL', 'TMDB', 'Simkl', 'Browse',
+  /// 'Stremio'), without the menu's "catalogue" suffix. Extension sources
+  /// already carry their plain name in [label].
+  String _desktopCatalogueShortLabel(String id, String label) => switch (id) {
+    'meta:anime:anilist' => 'AniList',
+    'meta:anime:mal' => 'MAL',
+    'meta:video:tmdb' => 'TMDB',
+    'meta:video:simkl' => 'Simkl',
+    'browse' => 'Browse',
+    _ when id == 'source:$stremioSourceId' => 'Stremio',
+    _ => label,
+  };
+
+  /// Id (in [_desktopCatalogueChoices] terms) of the catalogue on screen.
+  String _desktopCurrentCatalogueId(ContentMode mode) {
+    if (HomeCataloguePrefs.stremioSelected) return 'source:$stremioSourceId';
+    if (_sourceCatalogueSelected) return 'source:$_sourceCatalogueSourceId';
+    if (!sl.isRegistered<MetadataProviderPrefs>()) return 'browse';
+    final prefs = sl<MetadataProviderPrefs>();
+    if (mode == ContentMode.manga ||
+        (mode == ContentMode.anime &&
+            ZModePrefs.streamKind == StreamKind.anime)) {
+      return 'meta:anime:${prefs.anime.name}';
+    }
+    if (mode == ContentMode.anime && ZModePrefs.streamKind == StreamKind.movie) {
+      return 'meta:video:${prefs.video.name}';
+    }
+    return 'browse';
+  }
+
+  /// home-6: hands the catalogue choices to the shell's switcher. Only
+  /// republished when ids, labels or the current one change, and after the
+  /// frame, because the switcher's listeners rebuild other widgets.
+  void _publishDesktopCatalogues(
+    List<
+      ({String id, String group, String label, String icon, VoidCallback run})
+    >
+    choices,
+  ) {
+    final mode = sl<ContentModeCubit>().state;
+    final currentId = _desktopCurrentCatalogueId(mode);
+    final signature = [
+      mode.name,
+      currentId,
+      for (final c in choices) '${c.id}=${c.label}',
+    ].join('\n');
+    if (signature == _publishedCatalogueSignature) return;
+    _publishedCatalogueSignature = signature;
+    final options = [
+      for (final c in choices)
+        DesktopCatalogueOption(
+          id: c.id,
+          label: c.label,
+          shortLabel: _desktopCatalogueShortLabel(c.id, c.label),
+          group: c.group,
+          // Fallback matches the Sources 'blocks' icon, not the puzzle.
+          icon: desktopHomeMenuIcon(c.icon) ?? Icons.widgets_outlined,
+          onSelect: c.run,
+        ),
+    ];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // A newer publish (or dispose) since this frame wins.
+      if (!mounted || _publishedCatalogueSignature != signature) return;
+      DesktopCatalogueSwitch.publish(options, currentId: currentId);
+    });
+  }
+
+  /// A fresh Windows presentation consumes the existing data owners and route
+  /// callbacks. None of the phone/previous desktop presentation is composed.
+  ///
+  /// home-10: history drives this through [DesktopContinueStore], which only
+  /// notifies when Continue entries are added, removed or reordered (not on
+  /// every player position save), and refreshes when Home is uncovered.
+  Widget _buildNewDesktopHome() => DesktopContinueRefresher(
+    store: _continue,
+    child: BlocBuilder<ContentModeCubit, ContentMode>(
+    bloc: sl<ContentModeCubit>(),
+    builder: (context, mode) => BlocBuilder<HomeCubit, HomeState>(
+      // home-10: no history listener here. Only the Continue block (and the
+      // hero's play label) listen to the store via continueListenable, so a
+      // history change does not rebuild the shelves and downloads of Home.
+      builder: (context, state) => Builder(
+        builder: (context) {
+          Widget render(
+            List<HomeSection> sections, {
+            bool loading = false,
+            String? error,
+            String? sourceVerificationUrl,
+          }) {
+            // Direct-source failures belong to their own request, not the
+            // independently loaded metadata catalogue's challenge state.
+            final verificationUrl = _sourceCatalogueSelected
+                ? sourceVerificationUrl
+                : state.cloudflareUrl;
+            // home-10: lists and lookups come precomputed from the store.
+            final store = _continue;
+            final readType = mode == ContentMode.manga
+                ? ProviderType.manga
+                : ProviderType.novel;
+            final releaseRow = context.read<HomeCubit>().desktopReleaseRow;
+            final releases = releaseRow?.items ?? const <TrackerListItem>[];
+            // home-11 A: a source catalogue's banner titles are not repeated
+            // as the first shelf (see _desktopSourceShelves).
+            final featured = _sourceCatalogueSelected
+                ? _desktopSourceFeatured(sections)
+                : state.heroItems;
+            void open(MediaItem item) => _sourceCatalogueSelected
+                ? _openSourceCatalogueDetail(item)
+                : _openDetail(item);
+            // Map reads by show id / URL instead of a search per poster.
+            HistoryEntry? historyFor(MediaItem item) => store.historyFor(item);
+            ReadEntry? readingFor(MediaItem item) => store.readingFor(item);
+            void play(MediaItem item) {
+              final readingEntry = mode.isReading ? readingFor(item) : null;
+              final videoEntry = mode.isReading ? null : historyFor(item);
+              if (readingEntry != null) {
+                unawaited(_resumeReading(readingEntry));
+                return;
+              }
+              if (videoEntry != null) {
+                unawaited(_resume(videoEntry));
+                return;
+              }
+              if (_sourceCatalogueSelected) {
+                unawaited(_withSourceCatalogueItem(item, _playFeatured));
+              } else {
+                unawaited(_playFeatured(item));
+              }
+            }
+
+            void menu(MediaItem item) => unawaited(
+              showDesktopHomeMenu(
+                context,
+                title: item.title,
+                actions: [
+                  (
+                    label: mode.isReading ? 'Read' : 'Play',
+                    icon: mode.isReading ? 'book-open' : 'play',
+                    run: () => play(item),
+                  ),
+                  (label: 'Details', icon: 'info', run: () => open(item)),
+                  (
+                    label: _myList.contains(item)
+                        ? 'Remove from My List'
+                        : 'Add to My List',
+                    icon: 'bookmark',
+                    run: () => unawaited(_myList.toggle(item)),
+                  ),
+                ],
+              ),
+            );
+            // Catalogue choices for the hero's "Choose catalogue" menu; the
+            // same list feeds the shell's catalogue switch (home-6).
+            final catalogues = _desktopCatalogueChoices(mode);
+            _publishDesktopCatalogues(catalogues);
+            // Rebuilds when the saved-shows shelf changes or the offline state
+            // flips, so the shelf appears and disappears by itself. Download
+            // progress alone never rebuilds Home.
+            final feed = _downloadsFeed;
+            return ListenableBuilder(
+              listenable: Listenable.merge([
+                feed,
+                BootConnectivity.instance.offline,
+              ]),
+              builder: (context, _) => DesktopHomePage(
+              key: ValueKey(
+                'desktop-home:${mode.name}:${ZModePrefs.streamKind.name}:${_sourceCatalogueSelected ? _sourceCatalogueSourceId : 'catalogue'}',
+              ),
+              offline: BootConnectivity.instance.offline.value,
+              onDownloads: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const DownloadsScreen()),
+              ),
+              downloads: feed.cards(
+                // The shelf is only drawn then (see DesktopHomePage).
+                needed:
+                    BootConnectivity.instance.offline.value ||
+                    (featured.isEmpty && !loading),
+                reading: mode.isReading,
+                open: (collection) => Navigator.of(
+                  context,
+                ).push(desktopDownloadCollectionRoute(collection)),
+              ),
+              // Reauthentication preserves the cached account and library. Capture
+              // the data owner before awaiting a dialog that may outlive Home.
+              onReconnect:
+                  context.watch<AuthCubit>().state.isLoggedIn &&
+                      context.watch<AuthCubit>().state.needsReconnect
+                  ? () async {
+                      final cubit = context.read<HomeCubit>();
+                      final ok = await showReconnectDialog(context) ?? false;
+                      if (ok && mounted && !cubit.isClosed) {
+                        await cubit.load();
+                      }
+                    }
+                  : null,
+              reconnectLabel: context.l10n.reconnectToSync,
+              featured: featured,
+              // Windows: a banner title without a wide picture of its own
+              // borrows the same show's from catalogue data already held.
+              wideArt: (item) => _heldCatalogueTitles().wideArtFor(item),
+              sections: sections,
+              // Settings > Home rows: order, visibility and reset.
+              rows: _desktopHomeRows(state.rows, sections, mode),
+              reading: mode.isReading,
+              loading: loading,
+              onVerify: verificationUrl == null
+                  ? null
+                  : () async {
+                      final cubit = context.read<HomeCubit>();
+                      final sourceKey = _sourceCatalogueSelected
+                          ? _newDesktopSourceKey
+                          : null;
+                      await MihonExtensionService.solveCloudflare(
+                        verificationUrl,
+                      );
+                      if (!mounted) return;
+                      if (sourceKey != null) {
+                        // A user can switch source while verification is open.
+                        // Never invalidate or reload a different selection.
+                        if (_sourceCatalogueSelected &&
+                            _newDesktopSourceKey == sourceKey) {
+                          setState(() => _newDesktopSourceKey = null);
+                        }
+                      } else if (!_sourceCatalogueSelected && !cubit.isClosed) {
+                        await cubit.load(reset: true);
+                      }
+                    },
+              error: error,
+              meta: _heroMeta,
+              playLabel: (item) {
+                final video = historyFor(item);
+                final reading = readingFor(item);
+                if (mode.isReading) {
+                  return reading?.chapterNumber == null
+                      ? 'Read now'
+                      : 'Continue Ch. ${reading!.chapterNumber}';
+                }
+                return video?.episodeNumber == null
+                    ? 'Watch now'
+                    : 'Continue E${video!.episodeNumber!.toInt()}';
+              },
+              onOpen: open,
+              onPlay: play,
+              onMenu: menu,
+              onSection: (section) => _openSeeAll(
+                section,
+                sourceCatalogue: _sourceCatalogueSelected,
+              ),
+              onHistory: _openHistory,
+              onReleases: () => _openNewEpisodes(releases),
+              onRefresh: () async {
+                if (_sourceCatalogueSelected) {
+                  setState(() {
+                    _newDesktopSourceKey = null;
+                  });
+                } else {
+                  // No reset: a refresh keeps the rows on screen while it
+                  // fetches, and keeps them if the fetch fails (offline).
+                  await context.read<HomeCubit>().load();
+                }
+              },
+              // home-10: the Continue block rebuilds on its own when the
+              // store notifies and reads the fresh lists via resumeItems.
+              resume: const [],
+              continueListenable: store,
+              resumeItems: () => mode.isReading
+                  ? [
+                      for (final e in store.reading(readType))
+                        DesktopHomeResume(
+                          title: e.title,
+                          subtitle: e.chapterNumber == null
+                              ? 'Resume chapter'
+                              : 'Chapter ${e.chapterNumber}',
+                          image: e.cover,
+                          headers: e.coverHeaders,
+                          progress: e.total > 0 ? e.pos / e.total : 0,
+                          open: () => unawaited(_resumeReading(e)),
+                          menu: () => unawaited(
+                            showDesktopHomeMenu(
+                              context,
+                              title: e.title,
+                              actions: [
+                                (
+                                  label: 'Continue reading',
+                                  icon: 'book-open',
+                                  run: () => unawaited(_resumeReading(e)),
+                                ),
+                                // home-8 B: the same handy actions as video.
+                                (
+                                  label: context.l10n.details,
+                                  icon: 'info',
+                                  run: () => _openDetail(_continueReadItem(e)),
+                                ),
+                                (
+                                  label: context.l10n.readChapterFromStart,
+                                  icon: 'rotate-cw',
+                                  run: () => unawaited(_restartReading(e)),
+                                ),
+                                (
+                                  label: context.l10n.markChapterRead,
+                                  icon: 'check',
+                                  run: () => unawaited(_markReadingDone(e)),
+                                ),
+                                (
+                                  label: 'Remove from Continue',
+                                  icon: 'history',
+                                  // home-8 A: undoable.
+                                  run: () => unawaited(
+                                    _removeReadingFromContinue(e),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ]
+                  : [
+                      for (final e in store.watched)
+                        DesktopHomeResume(
+                          title: e.showTitle,
+                          subtitle: e.episodeNumber == null
+                              ? 'Resume playback'
+                              : 'Episode ${e.episodeNumber!.toInt()}',
+                          // The wide card picks the episode still first,
+                          // then the show's backdrop, then this poster.
+                          image: e.cover,
+                          still: e.thumbnail,
+                          backdrop: _heldBackdropFor(e),
+                          sourceId: e.sourceId,
+                          showId: e.showId,
+                          malId: e.malId,
+                          // Windows: lets the card find the TMDB backdrop.
+                          showUrl: e.showUrl,
+                          headers: e.coverHeaders,
+                          progress: e.progress,
+                          remaining: e.duration > e.position
+                              ? '${(e.duration - e.position).inMinutes}m left'
+                              : null,
+                          open: () => unawaited(_resume(e)),
+                          menu: () => unawaited(
+                            showDesktopHomeMenu(
+                              context,
+                              title: e.showTitle,
+                              actions: [
+                                (
+                                  label: 'Continue watching',
+                                  icon: 'play',
+                                  run: () => unawaited(_resume(e)),
+                                ),
+                                // home-8 B: Details, Restart and Mark watched.
+                                (
+                                  label: context.l10n.details,
+                                  icon: 'info',
+                                  run: () =>
+                                      _openDetail(_continueWatchItem(e)),
+                                ),
+                                (
+                                  label: context.l10n.restartEpisode,
+                                  icon: 'rotate-cw',
+                                  run: () => unawaited(_restartEpisode(e)),
+                                ),
+                                (
+                                  label: context.l10n.markEpisodeWatched,
+                                  icon: 'check',
+                                  run: () => unawaited(_markEpisodeWatched(e)),
+                                ),
+                                (
+                                  label: 'Remove from Continue',
+                                  icon: 'history',
+                                  // home-8 A: undoable.
+                                  run: () => unawaited(
+                                    _removeWatchFromContinue(e),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+              // home-7: every fresh release is passed (the page shows five
+              // plus "+N more"), worded for the mode, with the poster menu.
+              releases: [
+                for (final entry in releases)
+                  DesktopHomeRelease(
+                    title: entry.item.title,
+                    subtitle: mode.isReading
+                        ? context.l10n.chapterNAvailable('${releasedCount(entry)}')
+                        : context.l10n.episodeNAvailable('${releasedCount(entry)}'),
+                    image: entry.item.cover,
+                    headers: entry.item.coverHeaders,
+                    open: () => _openTrackerEntry(entry),
+                    menu: () => unawaited(
+                      showDesktopHomeMenu(
+                        context,
+                        title: entry.item.title,
+                        actions: [
+                          (
+                            label: context.l10n.details,
+                            icon: 'info',
+                            run: () => _openTrackerEntry(entry),
+                          ),
+                          if (releaseRow != null)
+                            (
+                              label: context.l10n.openTrackerList(releaseRow.trackerName),
+                              icon: 'bookmark',
+                              run: () => _openTrackerList(
+                                releaseRow.trackerName,
+                                WatchStatus.watching,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+              // Catalogue choice is accessed from the small hero overline.
+              onCatalogue: () => unawaited(
+                showDesktopHomeMenu(
+                  context,
+                  title: 'Choose catalogue',
+                  actions: [
+                    for (final choice in catalogues)
+                      (
+                        label: choice.label,
+                        icon: choice.icon,
+                        run: choice.run,
+                      ),
+                  ],
+                ),
+              ),
+              ),
+            );
+          }
+
+          if (_sourceCatalogueSelected) {
+            final future = _newDesktopSourceRows(mode);
+            return FutureBuilder<List<HomeSection>>(
+              future: future,
+              builder: (context, snap) => render(
+                // home-11 B: while a refresh of the same source loads, keep
+                // its last rows on screen (with the thin progress bar)
+                // instead of emptying the page.
+                snap.connectionState == ConnectionState.done
+                    ? (snap.data ?? const [])
+                    : (_lastDesktopSourceRows?.key == _newDesktopSourceKey
+                          ? _lastDesktopSourceRows!.sections
+                          : const []),
+                loading: snap.connectionState != ConnectionState.done,
+                sourceVerificationUrl: snap.error is CloudflareRequiredException
+                    ? (snap.error as CloudflareRequiredException).url
+                    : null,
+                error: snap.error is CloudflareRequiredException
+                    ? 'This source needs website verification.'
+                    : snap.hasError
+                    ? 'This source could not load. Refresh to try again.'
+                    : null,
+              ),
+            );
+          }
+          return render(
+            state.sections ?? const [],
+            loading: state.loading,
+            error: state.offline
+                ? 'You appear to be offline.'
+                : state.cloudflareUrl != null
+                ? 'This source needs website verification.'
+                : null,
+          );
+        },
+      ),
+    ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    // Local Continue Watching/Reading stays visible signed out; cloud sync
+    // still needs an account.
+    // Rebuild Home when the sign-in state changes.
+    context.watch<AuthCubit>();
+
+    return BlocListener<ActiveSourceCubit, String>(
+      listenWhen: (prev, curr) => prev != curr,
+      listener: (context, _) {
+        if (!mounted) return;
+        _metaCache.clear();
+        _bannerMeta.clear();
+        // reset:true clears the old source's rows so the switch is visible
+        // immediately (skeletons), even if the new source's home is slow.
+        context.read<HomeCubit>().load(reset: true);
+      },
+      // Windows: the desktop Home layout.
+      child: _buildNewDesktopHome(),
+    );
+  }
+}
+
+/// Header download shortcut → [DownloadsScreen]. Hidden while Downloads is
+/// a dock tab, so the bar and the header never offer it twice — same rule
+/// as [HomeSearchAction].
+class HomeDownloadsAction extends StatelessWidget {
+  const HomeDownloadsAction({super.key, this.edgeBanner = false});
+
+  final bool edgeBanner;
+
+  @override
+  Widget build(BuildContext context) {
+    // Bare NavPrefs reads no Hive box and returns the default dock (no
+    // Downloads) — the same guard the shell uses for widget tests.
+    final prefs = sl.isRegistered<NavPrefs>() ? sl<NavPrefs>() : NavPrefs();
+    return ListenableBuilder(
+      listenable: prefs,
+      builder: (context, _) => prefs.tabs.contains(DockTab.downloads)
+          ? const SizedBox.shrink()
+          : IconButton(
+              icon: DockIcon(
+                DockGlyph.download,
+                color: edgeBanner ? Colors.white : AppColors.textSecondary,
+                size: 22,
+              ),
+              tooltip: context.l10n.downloads,
+              style: edgeBanner ? _edgeHeaderButtonStyle() : null,
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const DownloadsScreen(),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+/// Opens [SearchScreen] — the Home header way in. Hidden while Search is a
+/// dock tab, so the bar and the header never offer it twice. Normally Search
+/// follows Z Mode; Home passes [fixedSourceId] when its Source Catalogue is
+/// selected so the query stays on that source.
+class HomeSearchAction extends StatelessWidget {
+  const HomeSearchAction({
+    super.key,
+    this.edgeBanner = false,
+    this.fixedSourceId,
+  });
+
+  final bool edgeBanner;
+  final String? fixedSourceId;
+
+  @override
+  Widget build(BuildContext context) {
+    // Bare NavPrefs reads no Hive box and returns the default dock (no
+    // Search) — the same guard the shell uses for widget tests.
+    final prefs = sl.isRegistered<NavPrefs>() ? sl<NavPrefs>() : NavPrefs();
+    return ListenableBuilder(
+      listenable: prefs,
+      builder: (context, _) => prefs.tabs.contains(DockTab.search)
+          ? const SizedBox.shrink()
+          : IconButton(
+              icon: DockIcon(
+                DockGlyph.search,
+                color: edgeBanner ? Colors.white : AppColors.textSecondary,
+                size: 22,
+              ),
+              tooltip: context.l10n.search,
+              style: edgeBanner ? _edgeHeaderButtonStyle() : null,
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SearchScreen(fixedSourceId: fixedSourceId),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+ButtonStyle _edgeHeaderButtonStyle() => IconButton.styleFrom(
+  backgroundColor: Colors.black.withValues(alpha: 0.5),
+  // Windows keeps its plain dark circle (no hairline border).
+  side: null,
+  shape: const CircleBorder(),
+);
+
+/// The header's source switcher. Hidden while Z Mode is on — the active
+/// source doesn't affect anything on screen there (Home is metadata-driven)
+/// and the control would be misleading. Shown with Z Mode off, where Home is
+/// source-driven and this is how you change which one.
+///
+/// Reactive to [ZModePrefs.revision] (a [ValueListenableBuilder], not a
+/// listener on [_HomeViewState]) so flipping the toggle updates this
+/// immediately without needing the rest of Home to rebuild.
+///
+/// Extracted as its own widget — rather than inlined in [_HomeViewState]'s
+/// build — so this is testable without pumping the real [HomeScreen], whose
+/// `initState` fires a real network call.
+class HomeSourceSwitcherSlot extends StatelessWidget {
+  const HomeSourceSwitcherSlot({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: ZModePrefs.revision,
+      builder: (context, _, _) => !ZModePrefs.enabled
+          ? BlocBuilder<ActiveSourceCubit, String>(
+              builder: (context, id) => SourceSwitcher(
+                currentId: id,
+                onChanged: (newId) =>
+                    context.read<ActiveSourceCubit>().setSource(newId),
+                trailingBuilder: (sourceId) => SourcePickerRowActions(
+                  sourceId: sourceId,
+                  onCloudflareSolved: (solvedId) async {
+                    if (!context.mounted ||
+                        context.read<ActiveSourceCubit>().state != solvedId) {
+                      return;
+                    }
+                    await context.read<HomeCubit>().load(reset: true);
+                  },
+                ),
+                onInstallSources: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        const ZangetsuSourcesScreen(openToRepos: true),
+                  ),
+                ),
+              ),
+            )
+          : const SizedBox.shrink(),
+    );
+  }
+}
+
+/// Home's "provider returned no sections" branch. A reading mode with
+/// literally nothing installed for it gets a message that says so, with an
+/// action into the install flow — today's [_SourceUnavailable] ("couldn't
+/// load, try again") is flat wrong there, since nothing failed, there's just
+/// nothing set up. Anime mode (and a reading mode whose installed source
+/// failed to load) keeps [_SourceUnavailable] exactly as before.
+///
+/// Extracted as its own widget — rather than inlined in [_HomeViewState]'s
+/// build — so this decision is testable without pumping the real
+/// [HomeScreen], whose `initState` fires a real network call.
+class HomeLoadedEmptyView extends StatelessWidget {
+  const HomeLoadedEmptyView({
+    super.key,
+    required this.mode,
+    required this.sourceName,
+    required this.onRetry,
+    required this.onInstallSources,
+    this.cloudflareUrl,
+    this.onSolveCloudflare,
+    this.cloudflareUnsupported = false,
+    this.offline = false,
+    this.isMetadataProvider = false,
+    this.rateLimitedSeconds,
+  });
+
+  final ContentMode mode;
+  final String sourceName;
+
+  /// Whether [sourceName] is a metadata catalogue (AniList, TMDB…) rather than
+  /// an installed source. They fail the same way but the remedy differs, and
+  /// telling someone to "switch source at the top" when the catalogue is down
+  /// points at a control that has nothing to do with it.
+  final bool isMetadataProvider;
+
+  /// Seconds until it will answer again, when the failure was a rate limit.
+  final int? rateLimitedSeconds;
+  final VoidCallback onRetry;
+
+  /// Nothing reached the network. Takes priority over the no-sources guide:
+  /// offering to install extensions is useless advice when the problem is the
+  /// connection, and it is the wrong thing to blame.
+  final bool offline;
+  final VoidCallback onInstallSources;
+
+  /// Non-null when the active source is blocked by a Cloudflare challenge;
+  /// [onSolveCloudflare] opens the visible solve WebView and reloads after.
+  final String? cloudflareUrl;
+  final Future<void> Function()? onSolveCloudflare;
+  final bool cloudflareUnsupported;
+
+  @override
+  Widget build(BuildContext context) {
+    // A Cloudflare block takes priority over the no-sources guide: the source
+    // IS installed, it's just gated behind a challenge the user can solve.
+    if (cloudflareUrl != null &&
+        (onSolveCloudflare != null || cloudflareUnsupported)) {
+      return _SourceUnavailable(
+        sourceName: sourceName,
+        onRetry: onRetry,
+        onSolveCloudflare: onSolveCloudflare,
+        cloudflareUnsupported: cloudflareUnsupported,
+      );
+    }
+    if (offline) {
+      return _SourceUnavailable(
+        sourceName: sourceName,
+        onRetry: onRetry,
+        offline: true,
+      );
+    }
+    // Metadata catalogue (Z Mode) browses AniList/TMDB/MAL — installed
+    // streaming extensions are only needed at play time, so an empty home
+    // here means the catalogue fetch failed, not "nothing installed". His
+    // guard, kept on top of this screen.
+    if (!ZModePrefs.enabled && !hasSourcesFor(mode)) {
+      return _NoSourcesGuide(mode: mode, onBrowse: onInstallSources);
+    }
+    return _SourceUnavailable(
+      sourceName: sourceName,
+      onRetry: onRetry,
+      offline: offline,
+      isMetadataProvider: isMetadataProvider,
+      rateLimitedSeconds: rateLimitedSeconds,
+    );
+  }
+}
+
+/// Friendly "nothing installed for this mode yet" state — a mode-aware icon in
+/// a soft accent circle, a warm one-liner, and a single rounded button into
+/// Providers. Replaces the bare [EmptyState] so an empty manga/novel/streaming
+/// home reads as "let's set this up" rather than an error.
+class _NoSourcesGuide extends StatelessWidget {
+  const _NoSourcesGuide({required this.mode, required this.onBrowse});
+
+  final ContentMode mode;
+  final VoidCallback onBrowse;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = mode.label; // Streaming / Manga / Novel
+    final (icon, noun) = switch (mode) {
+      ContentMode.anime => (Icons.live_tv_rounded, 'shows'),
+      ContentMode.manga => (Icons.auto_stories_rounded, 'manga'),
+      ContentMode.novel => (Icons.menu_book_rounded, 'novels'),
+    };
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(40, 24, 40, 48),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 104,
+              height: 104,
+              decoration: BoxDecoration(
+                color: AppColors.accent.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 46, color: AppColors.accent),
+            ),
+            const SizedBox(height: 22),
+            Text(
+              'No $label sources yet',
+              textAlign: TextAlign.center,
+              style: AppText.headline.copyWith(fontSize: 20),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Add a source from Providers and your $noun will show up here.',
+              textAlign: TextAlign.center,
+              style: AppText.body.copyWith(
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 26),
+            FilledButton.icon(
+              onPressed: onBrowse,
+              icon: const Icon(Icons.add_rounded, size: 20),
+              label: Text(context.l10n.browseSources),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 26,
+                  vertical: 13,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(28),
+                ),
+                textStyle: AppText.button.copyWith(color: Colors.white),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown on Home when the active source finished loading but returned no rows —
+/// typically a dead/blocked site. Offers a retry and points to the source
+/// switcher. Continue Watching (app-side) still renders above this.
+class _SourceUnavailable extends StatelessWidget {
+  const _SourceUnavailable({
+    required this.sourceName,
+    required this.onRetry,
+    this.onSolveCloudflare,
+    this.cloudflareUnsupported = false,
+    this.offline = false,
+    this.isMetadataProvider = false,
+    this.rateLimitedSeconds,
+  });
+
+  final String sourceName;
+  final VoidCallback onRetry;
+
+  /// See [HomeLoadedEmptyView.isMetadataProvider].
+  final bool isMetadataProvider;
+
+  /// See [HomeLoadedEmptyView.rateLimitedSeconds].
+  final int? rateLimitedSeconds;
+
+  /// The request never left the device. Says so instead of blaming the source
+  /// — telling someone in a tunnel that their extension is down is how people
+  /// end up reinstalling working extensions.
+  final bool offline;
+
+  /// When set, this is a Cloudflare block (not a generic outage): show a shield
+  /// + a primary "Solve Cloudflare" action that opens the visible solve WebView.
+  final Future<void> Function()? onSolveCloudflare;
+  final bool cloudflareUnsupported;
+
+  static const Color _cloudflareOrange = Color(0xFFF48120);
+
+  @override
+  Widget build(BuildContext context) {
+    final isCloudflare = onSolveCloudflare != null || cloudflareUnsupported;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(36, 40, 36, 56),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 88,
+            height: 88,
+            decoration: BoxDecoration(
+              color: isCloudflare
+                  ? _cloudflareOrange.withValues(alpha: 0.14)
+                  : AppColors.surface,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              isCloudflare
+                  ? Icons.shield_rounded
+                  : offline
+                  ? Icons.wifi_off_rounded
+                  : Icons.cloud_off_rounded,
+              size: 40,
+              color: isCloudflare ? _cloudflareOrange : AppColors.textTertiary,
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            isCloudflare
+                ? '$sourceName is protected by Cloudflare'
+                : offline
+                ? context.l10n.offlineTitle
+                : rateLimitedSeconds != null
+                ? context.l10n.providerNeedsBreather(sourceName)
+                : isMetadataProvider
+                ? context.l10n.providerHavingAMoment(sourceName)
+                : context.l10n.sourceNotAnswering(sourceName),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            isCloudflare
+                ? cloudflareUnsupported
+                      ? 'Cloudflare verification for Mangayomi sources is not '
+                            'available on iOS yet. Unprotected sources still work.'
+                      : 'Complete the Cloudflare check once and this source will '
+                            'load normally from then on.'
+                : offline
+                ? "Nothing could reach the network. Check your connection "
+                      "and try again — $sourceName is probably fine."
+                : rateLimitedSeconds != null
+                ? context.l10n.providerNeedsBreatherBody(rateLimitedSeconds!)
+                : isMetadataProvider
+                ? context.l10n.providerHavingAMomentBody
+                : context.l10n.sourceNotAnsweringBody,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 14,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 24),
+          if (isCloudflare) ...[
+            if (!cloudflareUnsupported) ...[
+              ElevatedButton.icon(
+                onPressed: () => onSolveCloudflare!(),
+                icon: const Icon(Icons.shield_rounded, size: 20),
+                label: Text(context.l10n.solveCloudflare),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _cloudflareOrange,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 30,
+                    vertical: 13,
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(26),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(context.l10n.retry),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ] else
+            ElevatedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 20),
+              label: Text(context.l10n.retry),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 30,
+                  vertical: 13,
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(26),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The reader `_resumeReading` pushes for a resumed
+/// [ReadEntry]: [MangaReaderScreen] for [ProviderType.manga], otherwise
+/// [NovelReaderScreen] (novel, and [ReadEntry.type]'s legacy-row default).
+/// Pulled out as a plain top-level function so the routing decision is
+/// testable without pumping the whole [HomeScreen] (whose initState makes a
+/// real update-check network call and opens community/announcement Hive
+/// boxes).
+Widget readerFor(ReadEntry e, Episode chapter) {
+  if (e.type == ProviderType.manga) {
+    return MangaReaderScreen(
+      sourceId: e.sourceId,
+      showId: e.showId,
+      showUrl: e.detailUrl,
+      showTitle: e.title,
+      cover: e.cover,
+      chapters: [chapter],
+      startIndex: 0,
+      resolveChapters: true,
+    );
+  }
+  return NovelReaderScreen(
+    sourceId: e.sourceId,
+    showId: e.showId,
+    showUrl: e.detailUrl,
+    showTitle: e.title,
+    cover: e.cover,
+    chapters: [chapter],
+    startIndex: 0,
+    resolveChapters: true,
+  );
+}
