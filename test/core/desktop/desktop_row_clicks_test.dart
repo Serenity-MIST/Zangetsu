@@ -107,10 +107,12 @@ void main() {
       expect(c.offset, greaterThan(50));
     });
 
-    _windowsTest('cards take clicks while an arrow page is still sliding', (
+    _windowsTest('Home shelf cards take clicks while an arrow page slides', (
       tester,
     ) async {
-      final c = ScrollController();
+      // Home shelves use the smooth controller, whose animation keeps the
+      // cards taking clicks.
+      final c = DesktopSmoothScrollController();
       addTearDown(c.dispose);
       final taps = <int>[];
       await tester.pumpWidget(row(c, taps));

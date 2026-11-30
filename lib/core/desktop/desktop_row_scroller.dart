@@ -169,8 +169,8 @@ class _DesktopRowMouseDragState extends State<DesktopRowMouseDrag> {
 /// the row is already at that end) and scroll one page; Shift+wheel and a
 /// horizontal trackpad/tilt wheel scroll the row; the mouse can drag it
 /// once it has moved [kDesktopRowMouseDragSlop] pixels, so a click with a
-/// shaky hand is never lost to a drag. Arrow pages keep taking clicks while
-/// they move. Elsewhere the child is returned untouched.
+/// shaky hand is never lost to a drag. Elsewhere the child is returned
+/// untouched.
 class DesktopRowScroller extends StatefulWidget {
   /// Wraps [child], a horizontal scroll view driven by [controller].
   const DesktopRowScroller({
@@ -355,9 +355,10 @@ class _DesktopRowScrollerState extends State<DesktopRowScroller> {
           (p.pixels + direction * p.viewportDimension * widget.pageFraction)
               .clamp(p.minScrollExtent, p.maxScrollExtent);
     }
-    // Cards keep taking clicks and hover while the page slides.
-    desktopAnimateScrollTo(
-      p,
+    // Same as before the drag slop was added: the row's own controller
+    // animates the page (a Home shelf's smooth controller keeps its cards
+    // taking hover and clicks while it slides).
+    c.animateTo(
       target,
       duration: MediaQuery.disableAnimationsOf(context)
           ? const Duration(milliseconds: 1)

@@ -718,6 +718,37 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     ]);
   }
 
+  /// Windows: what [_requestShelfBackdrops] last asked for (the shelves, the
+  /// card shape and the appearance revisions), so a rebuild does not ask
+  /// again.
+  Object? _shelfBackdropsAsked;
+
+  /// Windows, landscape cards ([wide]): queues the TMDB backdrop lookup of
+  /// every shelf title, so lookups start before the cards are drawn. Asked
+  /// last to first, because the newest ask is looked up first, so the first
+  /// cards of the first shelves come back first. Asked again when the shelves
+  /// change or the card style changes (a switch to Landscape, see
+  /// [revisions]). Titles TMDB cannot map are skipped by the service.
+  void _requestShelfBackdrops(bool wide, Object revisions) {
+    if (!wide || widget.offline) {
+      _shelfBackdropsAsked = null;
+      return;
+    }
+    final asked = (widget.sections, widget.rows, revisions);
+    if (_shelfBackdropsAsked == asked) return;
+    _shelfBackdropsAsked = asked;
+    final service = desktopTmdbPictures();
+    if (service == null) return;
+    final items = [
+      for (final row in _layout())
+        if (row.section case final section?) ...section.items,
+    ];
+    for (final item in items.reversed) {
+      if (item.sourceId == 'stremio') continue;
+      service.requestBackdrop(item);
+    }
+  }
+
   /// The picture a shelf card shows for [item], exactly as the card asks for
   /// it, so it is decoded once and shared.
   ImageProvider? _posterPicture(
@@ -1120,6 +1151,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         _keptRevisions = revisions;
         _keptShelves = {};
       }
+      _requestShelfBackdrops(sizes.shelf.wide, revisions);
     }
     final rows = <Widget>[];
     var shelfIndex = 0, newShelves = 0, customRows = 0;
@@ -2434,7 +2466,7 @@ class _RankedPosterShelf extends StatelessWidget {
             gap: 12,
             builder: (index) {
               final item = section.items[index];
-              return desktopPosterCardForItem(
+              Widget card(BuildContext context) => desktopPosterCardForItem(
                 context,
                 item,
                 cellWidth: geometry.width,
@@ -2446,6 +2478,15 @@ class _RankedPosterShelf extends StatelessWidget {
                 progressBadge: progressFor?.call(item),
                 onTap: () => onOpen(item),
                 onMenu: () => onMenu(item),
+              );
+              // Windows landscape cards still on the portrait poster take
+              // their TMDB backdrop as soon as it is found.
+              if (!_windows || !geometry.wide) return card(context);
+              return DesktopBackdropWatch(
+                item: item,
+                headers: item.coverHeaders,
+                waiting: desktopShelfCardAwaitsBackdrop(item, wide: true),
+                builder: card,
               );
             },
           );

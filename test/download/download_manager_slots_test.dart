@@ -1457,17 +1457,28 @@ void main() {
         await queued.timeout(const Duration(seconds: 5));
         final completed = manager.all.singleWhere((r) => r.id == base.id);
         expect(completed.status, DownloadStatus.done);
-        expect(completed.subtitles, hasLength(1));
-        expect(completed.subtitles.single.lang, 'en');
+        // Every download saves the offered tracks (a source with only a few
+        // tracks has all of them saved), whatever the subtitle preference.
+        expect(completed.subtitles, hasLength(2));
         expect(
-          await File(completed.subtitles.single.path).readAsString(),
-          contains('English'),
+          completed.subtitles.map((s) => s.lang),
+          unorderedEquals(['en', 'ja']),
         );
+        for (final subtitle in completed.subtitles) {
+          expect(
+            await File(subtitle.path).readAsString(),
+            contains('English'),
+          );
+        }
         final stored = DownloadRecord.fromMap(
           Hive.box<Map>(DownloadManager.boxName).get(base.id)!,
         );
-        expect(stored.subtitles, hasLength(1));
-        expect(host.requested, ['/en.vtt']);
+        expect(stored.subtitles, hasLength(2));
+        expect(
+          stored.subtitles.map((s) => s.lang),
+          unorderedEquals(['en', 'ja']),
+        );
+        expect(host.requested, unorderedEquals(['/en.vtt', '/ja.vtt']));
       },
       skip: !Platform.isWindows,
     );

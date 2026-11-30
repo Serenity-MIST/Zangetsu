@@ -129,6 +129,14 @@ void main() {
   }
 
   testWidgets('results are a 3-up poster grid, not one row each', (t) async {
+    // Pin a phone surface: the default 800x600 test view has a 600dp short
+    // side, which is a tablet since the tablet layout landed, and a tablet
+    // grid fits more columns at phone card size (posterGridColumns). The
+    // phone's 3-up grid is what this test is about.
+    t.view.physicalSize = const Size(360, 800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
     src.results = [_hit('a'), _hit('b')];
     await open(t);
 

@@ -78,10 +78,17 @@ void main() {
     final pubspec = await File('pubspec.yaml').readAsString();
     for (final f in AppFontPrefs.fonts.where((f) => f.bundled)) {
       expect(
-        pubspec.contains('- family: ${f.family}\n'),
+        _declaresFamily(pubspec, f.family),
         isTrue,
         reason: '"${f.family}" claims bundled but pubspec never declares it',
       );
+      // Declared is not enough: a missing .ttf fails the asset bundle, so
+      // every file listed under the family must really be in the repo.
+      final assets = _familyAssets(pubspec, f.family);
+      expect(assets, isNotEmpty, reason: '"${f.family}" lists no font file');
+      for (final a in assets) {
+        expect(File(a).existsSync(), isTrue, reason: '"$a" is missing');
+      }
     }
   });
 
@@ -109,7 +116,7 @@ void main() {
       );
       for (final f in fetchable) {
         expect(
-          pubspec.contains('- family: ${f.family}\n'),
+          _declaresFamily(pubspec, f.family),
           isFalse,
           reason: '"${f.family}" is meant to download but is in the APK',
         );
@@ -132,4 +139,34 @@ void main() {
       expect(f.family, isNot('Lato'));
     }
   });
+}
+
+/// Whether [pubspec] declares a `- family: [family]` entry under `fonts:`.
+///
+/// Matched per line rather than with a trailing `\n`, because a Windows
+/// checkout (git core.autocrlf, the default on CI's windows-latest) gives the
+/// file CRLF endings and a literal `\n` match would never hit.
+bool _declaresFamily(String pubspec, String family) => RegExp(
+  r'^\s*- family: ' + RegExp.escape(family) + r'\s*$',
+  multiLine: true,
+).hasMatch(pubspec);
+
+/// The `asset:` paths pubspec lists under the `- family: [family]` entry,
+/// read up to the next family; empty when the family is not declared.
+List<String> _familyAssets(String pubspec, String family) {
+  final lines = pubspec.split(RegExp(r'\r?\n'));
+  final familyLine = RegExp(r'^\s*- family:\s*(.+?)\s*$');
+  final assetLine = RegExp(r'^\s*- asset:\s*(.+?)\s*$');
+  final out = <String>[];
+  var inFamily = false;
+  for (final line in lines) {
+    final f = familyLine.firstMatch(line);
+    if (f != null) {
+      inFamily = f.group(1) == family;
+      continue;
+    }
+    final a = assetLine.firstMatch(line);
+    if (inFamily && a != null) out.add(a.group(1)!);
+  }
+  return out;
 }

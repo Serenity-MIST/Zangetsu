@@ -6,6 +6,7 @@ import '../desktop/desktop_chrome_colors.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import 'desktop_docked_panel.dart' show DesktopPanelColors;
+import 'desktop_hover.dart';
 import 'desktop_settings_row_target.dart';
 import '../../l10n/l10n.dart';
 
@@ -199,14 +200,45 @@ class _GraphiteSettingsControlState extends State<GraphiteSettingsControl> {
       // names its title (scroll into view, accent flash, keyboard focus).
       DesktopSettingsRowTarget(title: widget.title, child: _buildRow(context));
 
-  Widget _buildRow(BuildContext context) {
-    final active = _hovered || _focused;
+  /// The row itself. On Windows (see desktop_hover.dart) hover switches on
+  /// and off at once and is painted by one layer only: the row fill, with the
+  /// InkWell's own hover/focus shade folded into it so the lit colour stays
+  /// the same. Before, the fill and the 1.008 lift faded out over 160 ms while
+  /// the InkWell shade faded over 50 ms, so the row the mouse had just left
+  /// stayed lit next to the new one (the trail on the Providers hub). The
+  /// lift is dropped on Windows: it grew the fill to about 0.4 px from the
+  /// panel's own border, which showed as a lighter edge. Focus is drawn on
+  /// Windows only after keyboard use, so a row that once got focus does not
+  /// stay lit with an accent edge while the mouse lights another row.
+  /// Phone, TV and iOS keep the 160 ms fade, the lift and their focus look.
+  Widget _buildRow(BuildContext context) => DesktopFocusVisibilityBuilder(
+    builder: (context, showFocus) => _row(context, showFocus),
+  );
+
+  /// Paints the row for the current hover state; [showFocus] is false while
+  /// Windows hides focus marks after mouse use.
+  Widget _row(BuildContext context, bool showFocus) {
+    final focusLit = _focused && showFocus;
+    final active = _hovered || focusLit;
     final reduced = MediaQuery.disableAnimationsOf(context);
-    final duration = reduced
-        ? Duration.zero
-        : const Duration(milliseconds: 160);
+    final instant = desktopHoverInstant;
+    final duration = desktopHoverDuration(
+      context,
+      const Duration(milliseconds: 160),
+    );
+    final enabled = widget.onTap != null;
+    final Color fill = !active
+        ? Colors.transparent
+        : instant
+        ? desktopFoldedHoverFill(
+            context,
+            GraphiteSettingsColors.rowHover,
+            hovered: _hovered && enabled,
+            focused: focusLit && enabled,
+          )
+        : GraphiteSettingsColors.rowHover;
     return AnimatedScale(
-      scale: active && !reduced ? 1.008 : 1,
+      scale: active && !reduced && !instant ? 1.008 : 1,
       duration: duration,
       curve: Curves.easeOutCubic,
       child: AnimatedContainer(
@@ -214,10 +246,10 @@ class _GraphiteSettingsControlState extends State<GraphiteSettingsControl> {
         margin: const EdgeInsets.all(4),
         decoration: BoxDecoration(
           // set-9: hover follows the accent and frame colour.
-          color: active ? GraphiteSettingsColors.rowHover : Colors.transparent,
+          color: fill,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: _focused ? AppColors.accent : Colors.transparent,
+            color: focusLit ? AppColors.accent : Colors.transparent,
           ),
         ),
         child: Material(
@@ -228,6 +260,11 @@ class _GraphiteSettingsControlState extends State<GraphiteSettingsControl> {
             onTap: widget.onTap,
             onHover: (value) => setState(() => _hovered = value),
             onFocusChange: (value) => setState(() => _focused = value),
+            // Windows: the row fill above is the only hover/focus layer,
+            // and the InkWell's leftover shade is gone on the exit frame.
+            hoverColor: desktopInkHoverColor,
+            focusColor: desktopInkFocusColor,
+            hoverDuration: desktopInkHoverDuration,
             child: LayoutBuilder(
               builder: (context, constraints) => Padding(
                 padding: const EdgeInsets.symmetric(

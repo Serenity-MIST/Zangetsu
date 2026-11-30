@@ -557,8 +557,12 @@ class _CsScreenSourceRowState extends State<_CsScreenSourceRow> {
 Future<void> _uninstallCsPlugin(
   BuildContext context,
   CsPluginMeta plugin,
-  String repoUrl,
-) async {
+  String repoUrl, {
+  // Runs once the user confirmed and the row is still mounted, just before
+  // the uninstall starts. The Windows catalog row uses it to show its
+  // spinner only after confirmation (not while the dialog is open).
+  VoidCallback? onConfirmed,
+}) async {
   final messenger = ScaffoldMessenger.of(context);
   final l10n = context.l10n;
   final ok = await AppDialog.confirm(
@@ -569,6 +573,7 @@ Future<void> _uninstallCsPlugin(
     destructive: true,
   );
   if (ok != true || !context.mounted) return;
+  onConfirmed?.call();
   final successMessage = l10n.uninstalledName(plugin.name);
   try {
     await sl<CloudStreamManager>().uninstallPlugin(plugin, repoUrl: repoUrl);
@@ -1052,10 +1057,23 @@ class _CsScreenPluginRowState extends State<_CsScreenPluginRow> {
     }
   }
 
+  /// Uninstalls this plugin after the confirm dialog. On Windows the
+  /// spinner shows only after the user confirms; elsewhere it shows while
+  /// the dialog is open.
   Future<void> _uninstall() async {
-    setState(() => _busy = true);
+    final desktop = desktopPanelsEnabled;
+    if (!desktop) setState(() => _busy = true);
     try {
-      await _uninstallCsPlugin(context, widget.plugin, widget.repoUrl);
+      await _uninstallCsPlugin(
+        context,
+        widget.plugin,
+        widget.repoUrl,
+        onConfirmed: desktop
+            ? () {
+                if (mounted) setState(() => _busy = true);
+              }
+            : null,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }

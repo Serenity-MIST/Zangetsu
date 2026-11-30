@@ -18,6 +18,7 @@ import '../../core/desktop/desktop_context_menu.dart';
 import '../../core/desktop/extension_load_failures.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/ui/desktop_hover.dart';
 import '../../core/ui/source_icon_tile.dart';
 import '../../l10n/l10n.dart';
 import 'desktop_add_repo_dialog.dart' show DesktopEngineMissingNotice;
@@ -42,7 +43,7 @@ class DesktopSourcesListPane extends StatelessWidget {
     required this.onSelectSource,
     required this.onBrowseSource,
     required this.sourceMenu,
-    required this.onAllEcosystems,
+    required this.onManageInSettings,
     required this.onContentSearch,
     required this.onMove,
     required this.onSubmit,
@@ -75,8 +76,8 @@ class DesktopSourcesListPane extends StatelessWidget {
   /// Right-click items for a source row.
   final List<DesktopMenuItem<Object?>> Function(DesktopSourceEntry) sourceMenu;
 
-  /// Opens the 'All ecosystems' hub (offered when this kind has no sources).
-  final VoidCallback onAllEcosystems;
+  /// Opens Settings > Sources (offered when this kind has no sources).
+  final VoidCallback onManageInSettings;
 
   /// Opens the content search across sources (the old app-bar search).
   final VoidCallback onContentSearch;
@@ -255,16 +256,16 @@ class DesktopSourcesListPane extends StatelessWidget {
                     ),
                   ),
                 // Nothing of this kind installed (not just a search miss):
-                // point to the 'All ecosystems' hub, where repositories are
-                // browsed and sources installed.
+                // point to Settings > Sources, where repositories are managed,
+                // instead of offering an Add repository button here.
                 if (sources.isEmpty && searchController.text.trim().isEmpty)
                   Center(
                     child: FilledButton.tonalIcon(
-                      key: const ValueKey('desktop-sources-all-ecosystems'),
-                      onPressed: onAllEcosystems,
-                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      key: const ValueKey('desktop-sources-manage-settings'),
+                      onPressed: onManageInSettings,
+                      icon: const Icon(Icons.settings_outlined, size: 18),
                       // Translated label (English fallback in app_en.arb).
-                      label: Text(context.l10n.desktopAllEcosystemsMenu),
+                      label: Text(context.l10n.desktopManageSourcesInSettings),
                     ),
                   ),
                 for (final s in sources)
@@ -329,6 +330,8 @@ class _Chip extends StatelessWidget {
     child: InkWell(
       onTap: onTap,
       hoverColor: AppColors.hairline,
+      // Windows: the hover shade goes on the frame the mouse leaves.
+      hoverDuration: desktopInkHoverDuration,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
         child: Text(
@@ -403,7 +406,12 @@ class _RowShellState extends State<_RowShell> {
         behavior: HitTestBehavior.opaque,
         onTap: _onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
+          // Windows: hover switches at once, so the row the mouse left is
+          // not still lit next to the new one (desktop_hover.dart).
+          duration: desktopHoverDuration(
+            context,
+            const Duration(milliseconds: 110),
+          ),
           height: widget.height,
           margin: const EdgeInsets.only(bottom: 4),
           padding: const EdgeInsets.symmetric(horizontal: 10),

@@ -21,6 +21,11 @@ import 'package:watch_app/core/playback/series_groups.dart';
 import 'package:watch_app/core/supabase/auth_user.dart';
 import 'package:watch_app/core/tracker/tracker_hub.dart';
 import 'package:watch_app/features/auth/auth_cubit.dart';
+import 'package:watch_app/core/ui/disintegrating_poster.dart';
+import 'package:watch_app/core/ui/placement_slide.dart';
+import 'package:watch_app/features/home/animated_library_grid.dart';
+import 'package:watch_app/features/home/cubit/my_list_cubit.dart'
+    show MyListEntry;
 import 'package:watch_app/features/home/my_list_screen.dart';
 
 class _ModeCubit extends Cubit<ContentMode> implements ContentModeCubit {
@@ -180,6 +185,19 @@ void main() {
     expect(find.text('Delete category'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('Windows: the library is a plain grid, no glide or dissolve', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    await pump(tester);
+    expect(find.byType(GridView), findsWidgets);
+    expect(find.byType(AnimatedLibraryGrid<MyListEntry>), findsNothing);
+    expect(find.byType(PlacementSlide), findsNothing);
+    expect(find.byType(DisintegratingPoster), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });

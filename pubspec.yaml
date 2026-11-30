@@ -185,6 +185,9 @@ dependencies:
   local_auth: ^3.0.2
   http: ^1.6.0
   shared_preferences: ^2.5.5
+  # Windows torrent playback: pure-Dart BitTorrent engine (magnet metadata,
+  # sequential download). Android keeps its native libtorrent4j engine.
+  dtorrent_task_v2: 0.5.4
 dev_dependencies:
   # The settings inventory parses controls and callback wiring from Dart ASTs.
   analyzer: ^10.0.1

@@ -12,6 +12,21 @@ import 'package:watch_app/core/profiles/viewer_profile_avatar.dart';
 void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
+  group('viewerProfileAvatarColor', () {
+    test('Windows gives each icon avatar its own colour', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      expect(viewerProfileAvatarColor(1), const Color(0xFF408CFF));
+      expect(viewerProfileAvatarColor(2), const Color(0xFF8D63D6));
+      expect(viewerProfileAvatarColor(6), const Color(0xFF408CFF));
+    });
+
+    test('phone keeps the flat avatar fill', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      expect(viewerProfileAvatarColor(1), viewerProfileAvatarFill);
+      expect(viewerProfileAvatarColor(3), viewerProfileAvatarFill);
+    });
+  });
+
   group('avatarCoverTargetSize', () {
     test('a wide photo keeps its short side at the circle size', () {
       final size = avatarCoverTargetSize(1200, 600, 96);
@@ -163,17 +178,19 @@ void main() {
       );
     });
 
-    testWidgets('Windows avatar face loads md with the stored URL as fallback', (
-      tester,
-    ) async {
-      await tester.pumpWidget(face('https://static.klipy.com/zoro-sm.gif'));
-      final urls = tester
-          .widgetList<Image>(find.byType(Image))
-          .map((i) => (i.image as AvatarCoverImage).imageProvider)
-          .cast<CachedNetworkImageProvider>()
-          .map((p) => p.url);
-      expect(urls.first, 'https://static.klipy.com/zoro-md.gif');
-    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+    testWidgets(
+      'Windows avatar face loads md with the stored URL as fallback',
+      (tester) async {
+        await tester.pumpWidget(face('https://static.klipy.com/zoro-sm.gif'));
+        final urls = tester
+            .widgetList<Image>(find.byType(Image))
+            .map((i) => (i.image as AvatarCoverImage).imageProvider)
+            .cast<CachedNetworkImageProvider>()
+            .map((p) => p.url);
+        expect(urls.first, 'https://static.klipy.com/zoro-md.gif');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
 
     testWidgets('phone avatar face loads the stored sm URL', (tester) async {
       await tester.pumpWidget(face('https://static.klipy.com/zoro-sm.gif'));

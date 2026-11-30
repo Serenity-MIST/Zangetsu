@@ -121,6 +121,7 @@ import '../download/chapter_downloader.dart';
 import '../download/download_manager.dart';
 import '../download/download_prefs.dart';
 import '../download/download_service.dart';
+import '../torrent/desktop_torrent_service.dart';
 import '../torrent/torrent_download_service.dart';
 import '../torrent/torrent_prefs.dart';
 import '../torrent/torrent_service.dart';
@@ -516,7 +517,9 @@ Future<void> initDependencies({
   sl.registerSingleton<DownloadPrefs>(DownloadPrefs());
   await TorrentPrefs.init();
   sl.registerSingleton<TorrentPrefs>(TorrentPrefs());
-  sl.registerSingleton<TorrentService>(TorrentService());
+  // Windows: the desktop torrent engine (always on, like Android's native
+  // one); the native channel everywhere else.
+  sl.registerSingleton<TorrentService>(createPlatformTorrentService());
   sl.registerSingleton<TorrentDownloadService>(TorrentDownloadService());
   await SearchHistory.init();
   sl.registerSingleton<SearchHistory>(SearchHistory());

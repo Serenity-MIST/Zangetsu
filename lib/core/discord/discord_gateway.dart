@@ -347,7 +347,10 @@ class DiscordGateway {
         debugPrint('[discord] gateway requested reconnect (op 7)');
         _reconnect();
       case 9: // invalid session
-        debugPrint('[discord] gateway invalid session (op 9) — token/identify rejected');
+        // Windows keeps wording the shareable-log redaction leaves readable.
+        debugPrint(defaultTargetPlatform == TargetPlatform.windows
+            ? '[discord] gateway login rejected (op 9)'
+            : '[discord] gateway invalid session (op 9) — token/identify rejected');
         unawaited(_onInvalidSession());
         return;
       case 0: // dispatch
@@ -505,7 +508,10 @@ class DiscordGateway {
   /// reconnect storm.
   void updateToken(String token) {
     _token = token;
-    debugPrint('[discord] gateway token rotated — re-identifying');
+    // Windows keeps wording the shareable-log redaction leaves readable.
+    debugPrint(defaultTargetPlatform == TargetPlatform.windows
+        ? '[discord] gateway login rotated — re-identifying'
+        : '[discord] gateway token rotated — re-identifying');
     _reconnect();
   }
 

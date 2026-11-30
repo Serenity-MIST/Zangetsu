@@ -6,6 +6,7 @@ import 'package:zangetsu_source_bridge/zangetsu_source_bridge.dart';
 
 import '../aniyomi/aniyomi_extension_service.dart';
 import '../aniyomi/aniyomi_repo.dart';
+import '../desktop/desktop_engine_warmup.dart';
 import '../lnreader/lnreader_extension_service.dart';
 import '../mangayomi/mangayomi_manager.dart';
 import '../mihon/mihon_extension_service.dart';
@@ -606,6 +607,10 @@ class SourcesBackup {
     final tasks = <SourceInstallTask>[];
     final failures = <String>[];
     bool cancelled() => cancel?.isCancelled ?? false;
+    // Windows only (a no-op elsewhere): start the engines these installs
+    // need while the repos are looked up, so the first install does not
+    // wait for Java.
+    DesktopEngineWarmup.beforeRestoreInstalls(data);
 
     // CloudStream plugins: their catalogs were loaded by addRepo.
     final cs = _cs;

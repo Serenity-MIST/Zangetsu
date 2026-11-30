@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/ui/desktop_hover.dart';
+
 /// Shared desktop hover/focus motion without changing surrounding layout.
 ///
 /// A transform keeps neighboring controls stationary. Focus mirrors hover so
@@ -20,12 +22,22 @@ class _DesktopSettingsMotionState extends State<DesktopSettingsMotion> {
   bool _focused = false;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DesktopFocusVisibilityBuilder(
+    builder: (context, showFocus) => _motion(context, showFocus),
+  );
+
+  /// The lift. On Windows (desktop_hover.dart) it switches at once, so the
+  /// card the mouse left does not keep sinking back for 180 ms next to the
+  /// one being lifted, and focus lifts it only after keyboard use (a card
+  /// focused once no longer stays lifted while the mouse is elsewhere).
+  /// Phone, TV and iOS keep the 180 ms motion.
+  Widget _motion(BuildContext context, bool showFocus) {
     final reduced = MediaQuery.disableAnimationsOf(context);
-    final highlighted = !reduced && (_hovered || _focused);
-    final duration = reduced
-        ? Duration.zero
-        : const Duration(milliseconds: 180);
+    final highlighted = !reduced && (_hovered || (_focused && showFocus));
+    final duration = desktopHoverDuration(
+      context,
+      const Duration(milliseconds: 180),
+    );
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),

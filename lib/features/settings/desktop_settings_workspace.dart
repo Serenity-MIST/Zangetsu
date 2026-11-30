@@ -5,6 +5,7 @@ import '../../core/desktop/desktop_shortcut_catalog.dart';
 import '../../core/desktop/desktop_shortcuts.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/ui/desktop_hover.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import 'desktop_settings_icon.dart';
 
@@ -330,19 +331,40 @@ class _WorkspaceDestinationState extends State<_WorkspaceDestination> {
   bool _focused = false;
 
   @override
-  Widget build(BuildContext context) {
-    final active = widget.selected || _hovered || _focused;
+  Widget build(BuildContext context) => DesktopFocusVisibilityBuilder(
+    builder: (context, showFocus) => _item(context, showFocus),
+  );
+
+  /// The sidebar item. On Windows (desktop_hover.dart) hover switches at once
+  /// and the fill is the only hover layer, with the InkWell's shade folded
+  /// in so the lit colour stays the same; before, the 180 ms fill fade plus
+  /// the InkWell's 50 ms shade left the item the mouse had left still lit.
+  /// A clicked item keeps keyboard focus (for Up / Down) but no longer
+  /// stays lit from that focus after mouse use, which showed two lit items
+  /// once another page was opened some other way. Elsewhere it is unchanged.
+  Widget _item(BuildContext context, bool showFocus) {
+    final focusLit = _focused && showFocus;
+    final active = widget.selected || _hovered || focusLit;
     final destination = widget.destination;
+    final base = DesktopChrome.selectedFill(AppColors.accent, strength: .1);
     final content = AnimatedContainer(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 180),
+      duration: desktopHoverDuration(
+        context,
+        const Duration(milliseconds: 180),
+      ),
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         // Accent-tinted over the frame, so it follows accent and background.
-        color: active
-            ? DesktopChrome.selectedFill(AppColors.accent, strength: .1)
-            : Colors.transparent,
+        color: !active
+            ? Colors.transparent
+            : desktopHoverInstant
+            ? desktopFoldedHoverFill(
+                context,
+                base,
+                hovered: _hovered,
+                focused: focusLit,
+              )
+            : base,
         borderRadius: BorderRadius.circular(14),
         border: Border(
           left: BorderSide(
@@ -366,6 +388,10 @@ class _WorkspaceDestinationState extends State<_WorkspaceDestination> {
           },
           onHover: (value) => setState(() => _hovered = value),
           onFocusChange: (value) => setState(() => _focused = value),
+          // Windows: the item fill is the only hover/focus layer.
+          hoverColor: desktopInkHoverColor,
+          focusColor: desktopInkFocusColor,
+          hoverDuration: desktopInkHoverDuration,
           borderRadius: BorderRadius.circular(14),
           child: Padding(
             padding: EdgeInsets.symmetric(

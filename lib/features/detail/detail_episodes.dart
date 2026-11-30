@@ -1412,6 +1412,61 @@ class _MountedRowState extends State<_MountedRow> {
 // Episodes header with a season picker for multi-season titles.
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Square icon button for the Windows Episodes toolbar (grid / list toggle,
+/// jump, chapter download and the more button). Exactly
+/// [EpisodeFilterField.toolbarHeight] tall with the toolbar's
+/// [EpisodeFilterField.toolbarRadius] corners, so it lines up with the Select
+/// button and the search box on the same line.
+class EpisodeToolbarIconButton extends StatelessWidget {
+  /// Creates a toolbar icon button; [onPressed] gets the button's own
+  /// [BuildContext] so a menu can anchor to it.
+  const EpisodeToolbarIconButton({
+    super.key,
+    required this.icon,
+    required this.onPressed,
+    this.tooltip,
+    this.semanticLabel,
+  });
+
+  /// The glyph shown in the middle of the button.
+  final IconData icon;
+
+  /// Called on click with the button's own context.
+  final ValueChanged<BuildContext> onPressed;
+
+  /// Hover text; null shows none.
+  final String? tooltip;
+
+  /// Screen reader label; falls back to [tooltip].
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(EpisodeFilterField.toolbarRadius);
+    Widget button = Semantics(
+      button: true,
+      label: semanticLabel ?? tooltip,
+      child: SizedBox.square(
+        dimension: EpisodeFilterField.toolbarHeight,
+        child: Material(
+          color: AppColors.surface2,
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: () => onPressed(context),
+            child: Center(
+              child: Icon(icon, color: AppColors.textPrimary, size: 20),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (tooltip != null) button = Tooltip(message: tooltip, child: button);
+    return button;
+  }
+}
+
 class _EpisodesHeader extends StatelessWidget {
   const _EpisodesHeader({
     this.movieLabel,
@@ -1467,8 +1522,16 @@ class _EpisodesHeader extends StatelessWidget {
   /// a 200-chapter manga one tap at a time isn't a feature.
   final VoidCallback? onBulkDownload;
 
+  /// Round icon button on the right of the header. Windows uses the
+  /// toolbar button instead, so it matches the Select button and search box.
   Widget _circle(IconData icon, VoidCallback onTap, {String? semanticLabel}) =>
-      Semantics(
+      _windowsDesktopUi
+      ? EpisodeToolbarIconButton(
+          icon: icon,
+          onPressed: (_) => onTap(),
+          semanticLabel: semanticLabel,
+        )
+      : Semantics(
         button: true,
         label: semanticLabel,
         child: Material(
@@ -1526,21 +1589,11 @@ class _EpisodesHeader extends StatelessWidget {
     String? keyHint(String id) => DesktopShortcuts.spec(id) == null
         ? null
         : DesktopShortcuts.describeAll(id);
-    return Builder(
-      builder: (buttonContext) => IconButton(
+    // Same size and corners as the other toolbar controls on its line.
+    return EpisodeToolbarIconButton(
         tooltip: l10n.more,
-        icon: const Icon(Icons.more_vert_rounded, size: 20),
-        padding: EdgeInsets.zero,
-        style: IconButton.styleFrom(
-          backgroundColor: AppColors.surface2,
-          fixedSize: const Size.square(36),
-          minimumSize: const Size.square(36),
-          maximumSize: const Size.square(36),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: const CircleBorder(),
-        ),
-        onPressed: () => unawaited(
+        icon: Icons.more_vert_rounded,
+        onPressed: (buttonContext) => unawaited(
           showDesktopContextMenu<void>(
             buttonContext,
             anchor: buttonContext,
@@ -1573,7 +1626,6 @@ class _EpisodesHeader extends StatelessWidget {
             ],
           ),
         ),
-      ),
     );
   }
 
@@ -1887,21 +1939,19 @@ class _RangeChips extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final bool episodeRanges;
 
+  /// Pill shape only off Windows; Windows keeps its 42px, 9px-corner chips.
+  bool get _pill => episodeRanges && !_windowsDesktopUi;
+
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: episodeRanges ? 40 : 42,
-      // Windows: the desktop row controls (arrows, Shift+wheel and a mouse
-      // drag that only starts after a few pixels, so a chip clicked with a
-      // slightly moving mouse still selects). Elsewhere the upstream list.
+      height: _pill ? 40 : 42,
+      // Windows: the plain chip row it always had (no arrows), dragged by
+      // mouse and trackpad, with Shift+wheel from Flutter. The mouse drag
+      // only starts after a few pixels, so a chip clicked with a slightly
+      // moving mouse still selects. Elsewhere the upstream list.
       child: _windowsDesktopUi
-          ? DesktopSmoothScroll(
-              builder: (context, controller) => DesktopRowScroller(
-                controller: controller!,
-                arrowSize: 28,
-                child: _list(controller),
-              ),
-            )
+          ? WindowsRangeChipsDrag(builder: _list)
           : _list(null),
     );
   }
@@ -1917,13 +1967,13 @@ class _RangeChips extends StatelessWidget {
       final sel = i == selected;
       return Material(
         color: sel ? AppColors.accent : AppColors.surface2,
-        borderRadius: BorderRadius.circular(episodeRanges ? 999 : 9),
+        borderRadius: BorderRadius.circular(_pill ? 999 : 9),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => onSelect(i),
           child: Padding(
             padding: EdgeInsets.symmetric(
-              horizontal: episodeRanges ? 12 : 14,
+              horizontal: _pill ? 12 : 14,
             ),
             child: Center(
               child: Text(
@@ -1939,6 +1989,49 @@ class _RangeChips extends StatelessWidget {
       );
     },
   );
+}
+
+/// Windows range-chip row: owns the row's scroll controller, lets touch,
+/// pen and trackpad drag it as before, and leaves the mouse to
+/// [DesktopRowMouseDrag], which waits for a few pixels of movement so a
+/// click with a slightly moving mouse stays a click.
+@visibleForTesting
+class WindowsRangeChipsDrag extends StatefulWidget {
+  /// Builds the chip row with [builder], handing it the row's controller.
+  const WindowsRangeChipsDrag({super.key, required this.builder});
+
+  /// Builds the horizontal chip list driven by the given controller.
+  final Widget Function(ScrollController controller) builder;
+
+  @override
+  State<WindowsRangeChipsDrag> createState() => _WindowsRangeChipsDragState();
+}
+
+/// Holds the controller of [WindowsRangeChipsDrag]'s row.
+class _WindowsRangeChipsDragState extends State<WindowsRangeChipsDrag> {
+  /// The chip row's scroll controller.
+  final ScrollController _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Same scroll behaviour as before (scrollbars, overscroll); only the
+    // drag devices change: every device but the mouse, trackpad included.
+    return DesktopRowMouseDrag(
+      controller: _controller,
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(
+          dragDevices: const DesktopDragScrollBehavior().dragDevices,
+        ),
+        child: widget.builder(_controller),
+      ),
+    );
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

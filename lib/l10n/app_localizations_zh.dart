@@ -8249,6 +8249,81 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get desktopApproveInBrowserHint =>
       'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.';
+
+  @override
+  String get authSignUpAlreadyRegistered => '此邮箱已有账户 - 请直接登录';
+
+  @override
+  String get authSignUpConfirmEmail => '请查收邮件完成确认，然后登录';
+
+  @override
+  String get authLoginEmailNotConfirmed => '请先确认邮箱 - 查看收件箱，然后登录';
+
+  @override
+  String get restoreMadeOnWindowsPc => '在 Windows 电脑上创建';
+
+  @override
+  String get restoreMadeOnPhoneOrTv => '在手机或电视上创建（或来自旧版 Zangetsu）';
+
+  @override
+  String restoreMadeOnDevice(String device) {
+    return '创建设备：$device';
+  }
+
+  @override
+  String get restoreAppearanceSubtitle => '主题、字体、海报样式、首页行、标签页和当前来源';
+
+  @override
+  String get restoreAppearanceNotFromPc =>
+      '主题、字体、海报样式、首页行、标签页和当前来源。此备份不是在电脑上创建的，因此已关闭。';
+
+  @override
+  String restoreInstalledSources(int installed, int total) {
+    return '已安装 $installed/$total 个来源。';
+  }
+
+  @override
+  String restoreInstalledSourcesCancelled(int installed, int total) {
+    return '取消前已安装 $installed/$total 个来源。';
+  }
+
+  @override
+  String get sourceInstallTitle => '正在安装来源';
+
+  @override
+  String get sourceInstallIntro =>
+      '你的媒体库和设置已恢复。备份中的来源正在安装；每个来源都有时间限制，避免一个慢的来源拖住其他来源。';
+
+  @override
+  String get sourceInstallLookingUp => '正在查找你的来源...';
+
+  @override
+  String get sourceInstallFinishing => '正在完成...';
+
+  @override
+  String sourceInstallProgress(int current, int total, String name) {
+    return '正在安装来源：第 $current/$total 个 - $name';
+  }
+
+  @override
+  String get sourceInstallCancelling => '正在取消...';
+
+  @override
+  String get sourceInstallCancelledFailure => '备份中的来源（已取消）';
+
+  @override
+  String get sourceInstallLookupFailed => '无法查找来源';
+
+  @override
+  String get playerNoPictureOrSound => '所有服务器都没有传来画面或声音。';
+
+  @override
+  String get playerDeadHostUnreachable => '无法从你的网络访问此来源的视频主机。';
+
+  @override
+  String zSrcInstalledOfTotal(int installed, int total) {
+    return '已安装 $installed 个，共 $total 个';
+  }
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -12994,4 +13069,79 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get closeConfirmExitImmediatelyLabel => '直接關閉－立即出口';
+
+  @override
+  String get authSignUpAlreadyRegistered => '此電子郵件已有帳戶 - 請直接登入';
+
+  @override
+  String get authSignUpConfirmEmail => '請查看電子郵件完成確認，然後登入';
+
+  @override
+  String get authLoginEmailNotConfirmed => '請先確認電子郵件 - 查看收件匣，然後登入';
+
+  @override
+  String get restoreMadeOnWindowsPc => '在 Windows 電腦上建立';
+
+  @override
+  String get restoreMadeOnPhoneOrTv => '在手機或電視上建立（或來自舊版 Zangetsu）';
+
+  @override
+  String restoreMadeOnDevice(String device) {
+    return '建立裝置：$device';
+  }
+
+  @override
+  String get restoreAppearanceSubtitle => '主題、字型、海報樣式、首頁列、分頁和目前來源';
+
+  @override
+  String get restoreAppearanceNotFromPc =>
+      '主題、字型、海報樣式、首頁列、分頁和目前來源。此備份不是在電腦上建立的，因此已關閉。';
+
+  @override
+  String restoreInstalledSources(int installed, int total) {
+    return '已安裝 $installed/$total 個來源。';
+  }
+
+  @override
+  String restoreInstalledSourcesCancelled(int installed, int total) {
+    return '取消前已安裝 $installed/$total 個來源。';
+  }
+
+  @override
+  String get sourceInstallTitle => '正在安裝來源';
+
+  @override
+  String get sourceInstallIntro =>
+      '你的媒體庫和設定已還原。備份中的來源正在安裝；每個來源都有時間限制，避免一個慢的來源拖住其他來源。';
+
+  @override
+  String get sourceInstallLookingUp => '正在尋找你的來源...';
+
+  @override
+  String get sourceInstallFinishing => '正在完成...';
+
+  @override
+  String sourceInstallProgress(int current, int total, String name) {
+    return '正在安裝來源：第 $current/$total 個 - $name';
+  }
+
+  @override
+  String get sourceInstallCancelling => '正在取消...';
+
+  @override
+  String get sourceInstallCancelledFailure => '備份中的來源（已取消）';
+
+  @override
+  String get sourceInstallLookupFailed => '無法尋找來源';
+
+  @override
+  String get playerNoPictureOrSound => '所有伺服器都沒有傳來畫面或聲音。';
+
+  @override
+  String get playerDeadHostUnreachable => '無法從你的網路連線到此來源的影片主機。';
+
+  @override
+  String zSrcInstalledOfTotal(int installed, int total) {
+    return '已安裝 $installed 個，共 $total 個';
+  }
 }

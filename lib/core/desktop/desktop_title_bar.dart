@@ -8,6 +8,7 @@ import '../theme/theme_controller.dart';
 import 'desktop_chrome_colors.dart';
 import 'desktop_close_guard.dart';
 import 'desktop_window.dart';
+import '../ui/desktop_hover.dart';
 import '../ui/desktop_svg.dart';
 import '../../l10n/l10n.dart';
 
@@ -391,6 +392,9 @@ class _CaptionButton extends StatelessWidget {
       // Close keeps the Windows red; the others lift off the themed frame
       // (set-9) so they follow Pure black and custom backgrounds.
       hoverColor: close ? const Color(0xFFC42B1C) : _captionHover,
+      // Windows: the hover fill switches at once, like the native caption
+      // buttons, with no fade left on the button the mouse moved off.
+      hoverDuration: desktopInkHoverDuration,
       child: Container(
         width: 46,
         height: 46,

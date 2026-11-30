@@ -92,6 +92,9 @@ class _SeekRowState extends State<PlayerSeekBar> {
   }
 
   bool get _previewEnabled {
+    // Windows has no seek-preview channel, so it keeps the plain time bubble
+    // instead of a frame box that would spin for the whole drag.
+    if (defaultTargetPlatform == TargetPlatform.windows) return false;
     final c = widget.controller;
     if (c.previewUri == null) return false;
     return c.isLocalMedia || _supportsOnlinePreview;

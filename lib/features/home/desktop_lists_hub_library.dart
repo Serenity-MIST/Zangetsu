@@ -8,6 +8,7 @@ import '../../core/tracker/tracker.dart';
 import '../../core/tracker/tracker_hub.dart';
 import '../../core/tracker/tracker_sync_queue.dart';
 import '../../core/ui/desktop_media_card.dart';
+import '../../core/ui/desktop_hover.dart';
 import '../../l10n/l10n.dart';
 import 'lists_hub_models.dart';
 
@@ -82,10 +83,11 @@ List<BoxShadow> _focusRing(Color accent) => [
   BoxShadow(color: accent.withValues(alpha: .45), spreadRadius: 2),
 ];
 
+/// Hover / focus motion of the tracker tabs and list tiles: 160 ms, or none
+/// on Windows (desktop_hover.dart), where a fade kept the tile the mouse had
+/// left lit next to the new one, and none with reduced motion.
 Duration _motion(BuildContext context) =>
-    MediaQuery.disableAnimationsOf(context)
-    ? Duration.zero
-    : const Duration(milliseconds: 160);
+    desktopHoverDuration(context, const Duration(milliseconds: 160));
 
 /// Right column of the Windows "Schedule and lists" page: a tab per tracker
 /// and, for the selected one, a tile per list kind with real covers and
@@ -212,9 +214,17 @@ class _TrackerTabState extends State<_TrackerTab> {
   bool _hover = false, _focus = false;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DesktopFocusVisibilityBuilder(
+    builder: (context, showFocus) => _tab(context, showFocus),
+  );
+
+  /// The tab. On Windows focus is drawn only after keyboard use
+  /// (desktop_hover.dart), so a tab focused once does not stay lit while the
+  /// mouse lights another. Elsewhere [showFocus] is always true.
+  Widget _tab(BuildContext context, bool showFocus) {
     final accent = AppColors.accent;
-    final active = _hover || _focus;
+    final focus = _focus && showFocus;
+    final active = _hover || focus;
     final fill = widget.selected
         ? DesktopChrome.selectedFill(accent)
         : active
@@ -236,7 +246,7 @@ class _TrackerTabState extends State<_TrackerTab> {
             color: fill,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: border),
-            boxShadow: _focus ? _focusRing(accent) : const [],
+            boxShadow: focus ? _focusRing(accent) : const [],
           ),
           child: Material(
             color: Colors.transparent,
@@ -448,10 +458,18 @@ class _ListTileState extends State<_ListTile> {
   bool _hover = false, _focus = false;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DesktopFocusVisibilityBuilder(
+    builder: (context, showFocus) => _tile(context, showFocus),
+  );
+
+  /// The tile. On Windows focus is drawn only after keyboard use
+  /// (desktop_hover.dart), so a tile focused once does not stay lit while the
+  /// mouse lights another. Elsewhere [showFocus] is always true.
+  Widget _tile(BuildContext context, bool showFocus) {
     final tint = HubListKinds.tintFor(widget.tracker);
     final s = widget.summary;
-    final active = _hover || _focus;
+    final focus = _focus && showFocus;
+    final active = _hover || focus;
     return AnimatedContainer(
       duration: _motion(context),
       transform: Matrix4.translationValues(0, active ? -2 : 0, 0),
@@ -460,7 +478,7 @@ class _ListTileState extends State<_ListTile> {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: active ? AppColors.accent : _tileLine),
         boxShadow: [
-          if (_focus) ..._focusRing(AppColors.accent),
+          if (focus) ..._focusRing(AppColors.accent),
           if (active)
             const BoxShadow(
               color: Color(0x55000000),

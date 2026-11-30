@@ -50,6 +50,7 @@ import 'package:watch_app/core/supabase/supabase_service.dart';
 import 'package:watch_app/core/tracker/tracker_hub.dart';
 import 'package:watch_app/core/trailer/trailer_service.dart';
 import 'package:watch_app/features/detail/detail_screen.dart';
+import 'package:watch_app/features/player/episode_player_route.dart';
 import 'package:watch_app/features/player/player_screen.dart';
 import 'package:watch_app/features/player/mpv_player_pool.dart';
 import 'package:watch_app/features/reader/novel_reader_screen.dart';
@@ -1351,10 +1352,18 @@ void main() {
       // widget (never its State — see the class doc above) and assert it's
       // actually PlayerScreen, so a refactor that pushed some other route
       // would fail this test.
-      final pushedRoute = observer.pushed.last as MaterialPageRoute;
-      final pushedWidget = pushedRoute.builder(
+      // The watch page uses its own EpisodePlayerRoute (upstream mini-player
+      // and drag-to-dock work) instead of a MaterialPageRoute. Its
+      // buildContent wraps the page in a KeyedSubtree so the same page can
+      // move into the mini player; unwrap it and check the page itself.
+      final pushedRoute = observer.pushed.last;
+      expect(pushedRoute, isA<EpisodePlayerRoute>());
+      final pushedContent = (pushedRoute as EpisodePlayerRoute).buildContent(
         tester.element(find.byType(DetailScreen)),
       );
+      final pushedWidget = pushedContent is KeyedSubtree
+          ? pushedContent.child
+          : pushedContent;
       expect(pushedWidget, isA<PlayerScreen>());
       expect(sourceRepository.sourceCalls, isEmpty);
     });

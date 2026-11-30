@@ -1,4 +1,8 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:watch_app/core/download/download_record.dart';
 import 'package:watch_app/core/models/episode.dart';
 import 'package:watch_app/core/models/video_source.dart';
@@ -52,6 +56,43 @@ void main() {
     expect(source.url, '/downloads/e2.mp4');
     expect(source.container, SourceContainer.mp4);
   });
+
+  test(
+    'Windows offline source leaves out header-only subtitle files',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('zg_offline_subs');
+      addTearDown(() => dir.delete(recursive: true));
+      final video = File(p.join(dir.path, 'Show_E1_1080p_abc.ts'));
+      await video.writeAsBytes([1]);
+      final subs = Directory(p.join(dir.path, 'Subtitles'))..createSync();
+      final empty = File(p.join(subs.path, 'Show_E1_1080p_abc_English_1.vtt'))
+        ..writeAsStringSync('WEBVTT\n\n');
+      final real = File(p.join(subs.path, 'Show_E1_1080p_abc_Japanese_1.vtt'))
+        ..writeAsStringSync('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHi\n');
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      final withEmpty = downloadedVideoSource(
+        record.copyWith(
+          filePath: () => video.path,
+          subtitles: [
+            OfflineSubtitle(path: empty.path, lang: 'English'),
+            OfflineSubtitle(path: real.path, lang: 'Japanese'),
+          ],
+        ),
+      );
+      expect(withEmpty.subtitles.map((s) => s.url), [real.path]);
+
+      real.deleteSync();
+      final onlyEmpty = downloadedVideoSource(
+        record.copyWith(
+          filePath: () => video.path,
+          subtitles: [OfflineSubtitle(path: empty.path, lang: 'English')],
+        ),
+      );
+      expect(onlyEmpty.subtitles, isEmpty);
+    },
+  );
 
   group('downloaded sibling queue', () {
     DownloadRecord rec(
@@ -284,8 +325,8 @@ void main() {
       final tapped = rec('a', 1, title: 'S1 E1 - First');
       final queue = await downloadedSiblingQueue(
         showRecords: [
-          rec('d', 2, title: 'S2 · E2'),
-          rec('c', 1, title: 'S2 · E1'),
+          rec('d', 2, title: 'S2 Â· E2'),
+          rec('c', 1, title: 'S2 Â· E1'),
           rec('b', 2, title: 'S1 E2 - Second'),
           tapped,
         ],
