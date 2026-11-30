@@ -2911,6 +2911,13 @@ class AppLocalizationsFr extends AppLocalizations {
   String get playMirror => 'Lire le miroir';
 
   @override
+  String get chooseLinkFirst => 'Choisir le lien avant la lecture';
+
+  @override
+  String get chooseLinkFirstSubtitle =>
+      'Afficher la liste des liens à chaque lecture d\'un épisode';
+
+  @override
   String get chooseTheSourceBeforeItStarts =>
       'Choisis la source avant le lancement';
 
@@ -4129,6 +4136,13 @@ class AppLocalizationsFr extends AppLocalizations {
   String get appSettingsBundle => 'Paramètres de l\'application';
 
   @override
+  String get notificationsBundle => 'Notifications';
+
+  @override
+  String get subscribedShowsAndNotifications =>
+      'Séries suivies et ta liste de notifications';
+
+  @override
   String get playerSubtitlesQualityPreferences =>
       'Lecteur, sous-titres, qualité et préférences';
 
@@ -4438,6 +4452,9 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get repoUrlHint => 'https://.../repo.json';
+
+  @override
+  String get repoUrlOrShortcodeHint => 'URL du dépôt ou code court';
 
   @override
   String get customNameOptional => 'Nom personnalisé (facultatif)';
@@ -5806,22 +5823,23 @@ class AppLocalizationsFr extends AppLocalizations {
       'Normal buffering is automatic; extra cache is separate. Applies to direct video streams in the experimental Android player. HLS/DASH keep their current buffering. Changes apply when you open the player again.';
 
   @override
-  String get androidNativeCache => 'Extra memory cache';
+  String get androidNativeCache =>
+      'Android Player Native Memory (Experimental)';
 
   @override
   String get androidNativeCacheDescription =>
-      'Extra read-ahead memory outside the Java heap. Limited by available device memory.';
+      'Keep playback buffers in native memory instead of the Java heap, so large files can buffer further without memory pressure. Use more RAM.';
 
   @override
   String get androidNativeCacheUnavailable =>
       'Native memory caching is unavailable on this device.';
 
   @override
-  String get androidDiskCache => 'Storage cache';
+  String get androidDiskCache => 'VOD Disk Cache';
 
   @override
   String get androidDiskCacheDescription =>
-      'Reuse video data on phone storage. Old cached data is removed when the limit is reached. At least 512 MB of free storage is kept.';
+      'Save the current progressive stream to disk. Seek-back stays instant past the memory buffer and short network drops keep playing. HLS and DASH are not cached.';
 
   @override
   String get androidCacheClear => 'Clear playback cache';
@@ -5850,6 +5868,128 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get portraitVideoEdgeToEdge => 'Edge-to-edge portrait video';
+
+  @override
+  String get customPosterSection => 'Source d\'affiches personnalisée';
+
+  @override
+  String get customPosterUse => 'Utiliser des affiches personnalisées';
+
+  @override
+  String get customPosterUseSub =>
+      'Remplacer les affiches par des visuels d\'un service externe';
+
+  @override
+  String get customPosterHideLabels =>
+      'Masquer les étiquettes sur les affiches personnalisées';
+
+  @override
+  String get customPosterHideLabelsSub =>
+      'Les visuels personnalisés incluent souvent leurs propres notes : masque nos badges pour éviter qu\'ils se chevauchent';
+
+  @override
+  String customPosterHelp(String examples) {
+    return 'Saisis un modèle d\'URL d\'affiche d\'un service externe (par ex. RPDB, PostersPlus). Les variables comme $examples sont remplacées pour chaque titre. Si une variable n\'a pas de valeur, l\'affiche d\'origine est conservée.';
+  }
+
+  @override
+  String get customPosterUrlLabel => 'Modèle d\'URL';
+
+  @override
+  String get customPosterActive =>
+      'La source d\'affiches personnalisée est active';
+
+  @override
+  String get customPosterApplyTo => 'Appliquer les affiches personnalisées à';
+
+  @override
+  String customPosterPlaceholders(String list, String optional, String pipe) {
+    return 'Variables prises en charge : $list. Forme facultative : $optional. Syntaxe avec barre : $pipe.';
+  }
+
+  @override
+  String get customPosterSurfaceHome => 'Rangées de l\'accueil';
+
+  @override
+  String get customPosterSurfaceContinue => 'Reprendre la lecture';
+
+  @override
+  String get customPosterSurfaceCollections => 'Collections';
+
+  @override
+  String get customPosterSurfaceLibrary => 'Ma liste / Bibliothèque';
+
+  @override
+  String get customPosterSurfaceSearch => 'Résultats de recherche';
+
+  @override
+  String get customPosterSurfaceDetails =>
+      'Page de détails (Recommandations, Relations)';
+
+  @override
+  String get customBuffer => 'Tampons de lecture personnalisés';
+
+  @override
+  String get customBufferSummaryOn => 'Activé : tes propres valeurs';
+
+  @override
+  String get customBufferSummaryOff => 'Désactivé : tampon par défaut';
+
+  @override
+  String get customBufferDescription =>
+      'Remplacer le tampon du lecteur. Désactivé, le lecteur utilise son tampon habituel.';
+
+  @override
+  String get customBufferWarning =>
+      'Ces valeurs changent la quantité mise en tampon avant et pendant la lecture. Une valeur trop petite peut provoquer des coupures, et une valeur trop grande peut utiliser plus de mémoire.';
+
+  @override
+  String get customBufMin => 'Tampon minimum';
+
+  @override
+  String get customBufMax => 'Tampon maximum';
+
+  @override
+  String get customBufStart => 'Tampon de démarrage';
+
+  @override
+  String get customBufRebuffer => 'Tampon après une coupure';
+
+  @override
+  String get customBufBack => 'Tampon arrière';
+
+  @override
+  String get customBufMemory => 'Taille cible du tampon';
+
+  @override
+  String get customBufNote =>
+      'Le tampon de démarrage et le tampon après une coupure s\'appliquent au lecteur Android. Le lecteur mpv utilise le tampon maximum et la limite de mémoire.';
+
+  @override
+  String get bufferAndCache => 'Tampon et cache';
+
+  @override
+  String get bufferAndCacheSummary => 'Mémoire, mise en tampon et cache disque';
+
+  @override
+  String get bufferSectionMemory => 'Cache mémoire';
+
+  @override
+  String get bufferSectionBuffer => 'Tampon';
+
+  @override
+  String get bufferSectionDisk => 'Cache disque';
+
+  @override
+  String bufferMemoryInfo(String gb, String mb) {
+    return 'Mémoire de l\'appareil : $gb Go. Limite de tampon sûre : $mb Mo.';
+  }
+
+  @override
+  String get bufferCacheSize => 'Taille du cache';
+
+  @override
+  String get bufferResetDefaults => 'Rétablir les valeurs par défaut';
 
   @override
   String get noChaptersAvailableFromThisSource =>
@@ -6102,6 +6242,29 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get undo => 'Undo';
+
+  @override
+  String get notificationDeleted => 'Notification supprimée';
+
+  @override
+  String get notificationsCleared => 'Notifications effacées';
+
+  @override
+  String get clearAllNotificationsQuestion =>
+      'Effacer toutes les notifications ?';
+
+  @override
+  String get clearAllNotificationsMessage =>
+      'Cela supprime définitivement toutes les notifications de cette liste. Les séries que tu suis sont conservées.';
+
+  @override
+  String installSourceForAlerts(String source) {
+    return 'Installe $source pour recevoir les alertes';
+  }
+
+  @override
+  String get installShowSourceForAlerts =>
+      'Installe la source de cette série pour recevoir les alertes';
 
   @override
   String get catalogue => 'Catalogue';
@@ -7465,6 +7628,9 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get moveDown => 'Move down';
+
+  @override
+  String get arrangeTabs => 'Arrange tabs';
 
   @override
   String get moveToBottom => 'Move to bottom';

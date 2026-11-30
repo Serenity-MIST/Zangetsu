@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/download/download_link_label.dart';
 import '../../core/download/download_manager.dart';
+import '../../core/download/download_size_estimate.dart';
 import '../../core/download/download_source_search.dart';
 import '../../core/models/episode.dart';
 import '../../core/models/video_source.dart';
@@ -83,6 +84,20 @@ class _DesktopSingleDownloadDialogState extends State<DesktopSingleDownloadDialo
   bool _searching = false;
   int _request = 0;
   StreamSubscription<List<DownloadSourceStatus>>? _sub;
+
+  /// Approximate download size of each listed link, by URL (null = unknown),
+  /// shown on its row like the phone sheet does.
+  final Map<String, SizeEstimate?> _sizes = {};
+
+  /// URLs already queued for a size probe in this cut.
+  final Set<String> _sizeQueued = {};
+
+  /// Links waiting for a size probe, in list order.
+  final List<VideoSource> _sizeQueue = [];
+
+  /// Size probes running now (at most three at a time).
+  int _sizeWorkers = 0;
+
   @override void initState() { super.initState(); _category = widget.initialCategory; _load(_category); }
   @override void dispose() { _request++; _sub?.cancel(); _doubleTapTimer?.cancel(); super.dispose(); }
 
@@ -112,6 +127,8 @@ class _DesktopSingleDownloadDialogState extends State<DesktopSingleDownloadDialo
       _category = category; _loading = true; _searching = false; _rows = const [];
       _selected = null; _selectedSourceId = null; _userPicked = false;
       _episode = null; _error = null;
+      // Sizes belong to the previous cut's links.
+      _sizes.clear(); _sizeQueued.clear(); _sizeQueue.clear(); _sizeWorkers = 0;
     });
     try {
       final episode = category == widget.initialCategory ? widget.episode
@@ -130,6 +147,7 @@ class _DesktopSingleDownloadDialogState extends State<DesktopSingleDownloadDialo
       _sub = stream.listen((rows) {
         if (!mounted || request != _request) return;
         setState(() { _rows = rows; _autoSelect(); });
+        _probeSizes(request, episode);
       }, onError: (Object _) {
         // show-13: a source search that throws ends the search here. Links
         // already listed stay pickable; with none, _failed shows Retry.
@@ -144,6 +162,47 @@ class _DesktopSingleDownloadDialogState extends State<DesktopSingleDownloadDialo
     } catch (_) {
       if (!mounted || request != _request) return;
       setState(() { _loading = false; _error = context.l10n.couldntLoadDownloadOptions; });
+    }
+  }
+
+  /// Queues a size probe for every newly listed http link and keeps up to
+  /// three probes running (like EpisodeDownloadSourceSheet._probeSizes).
+  /// Torrents and other non-http links have no cheap size and are skipped.
+  /// A dialog with a stubbed size preview ([DesktopSingleDownloadDialog.
+  /// previewBuilder], tests) skips the probes too.
+  void _probeSizes(int request, Episode episode) {
+    if (widget.previewBuilder != null) return;
+    for (final o in _options) {
+      for (final s in o.links) {
+        if (s.url.startsWith('http') && _sizeQueued.add(s.url)) {
+          _sizeQueue.add(s);
+        }
+      }
+    }
+    while (_sizeWorkers < 3 && _sizeQueue.isNotEmpty) {
+      _sizeWorkers++;
+      unawaited(_sizeWorker(request, episode));
+    }
+  }
+
+  /// One size probe worker: estimates queued links until the queue is empty
+  /// or the cut changes.
+  Future<void> _sizeWorker(int request, Episode episode) async {
+    try {
+      while (mounted && request == _request && _sizeQueue.isNotEmpty) {
+        final s = _sizeQueue.removeAt(0);
+        SizeEstimate? est;
+        try {
+          est = await estimateEpisodeBytes(s,
+              runtimeMinutes: episode.runtimeMinutes);
+        } catch (_) {
+          est = null; // an unknown size just shows nothing
+        }
+        if (!mounted || request != _request) return;
+        setState(() => _sizes[s.url] = est);
+      }
+    } finally {
+      if (request == _request) _sizeWorkers--;
     }
   }
 
@@ -333,7 +392,10 @@ class _DesktopSingleDownloadDialogState extends State<DesktopSingleDownloadDialo
       child: ListTile(title: Text(label),
         // Quality is already in the title; the subtitle adds what is not.
         subtitle: Text([if (source.audioLang != null) source.audioLang!,
-          source.container.name, if (_multi) row.name].join(' - ')),
+          source.container.name, if (_multi) row.name,
+          // The link's approximate size, once its probe answers.
+          if (_sizes[source.url] != null) formatApproxBytes(_sizes[source.url]!.bytes),
+        ].join(' - ')),
         trailing: Icon(chosen ? Icons.radio_button_checked : Icons.radio_button_unchecked,
           color: chosen ? AppColors.accent : AppColors.textSecondary),
         onTap: () => _onLinkTap(row, source)));

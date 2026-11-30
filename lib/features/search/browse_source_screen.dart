@@ -25,6 +25,7 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/content_row.dart';
 import '../../core/ui/states.dart';
 import '../../core/ui/poster_card.dart';
+import '../../core/poster_source/custom_poster_prefs.dart';
 import '../../core/ui/source_icon_tile.dart';
 import '../../core/ui/source_switcher.dart'
     show sourceTypeOf, categorizedSources, cloudStreamIconUrls;
@@ -878,6 +879,7 @@ class _BrowseSourceViewState extends State<_BrowseSourceView> {
                     itemBuilder: (c, j) => PosterCard(
                       title: items[j].title,
                       logoItem: items[j],
+                      surface: CustomPosterSurface.collections,
                       imageUrl: items[j].cover,
                       headers: items[j].coverHeaders,
                       cellWidth: posterRowWidth(c),
@@ -983,6 +985,7 @@ class _BrowseSourceViewState extends State<_BrowseSourceView> {
           return PosterCard(
             title: item.title,
             logoItem: item,
+            surface: CustomPosterSurface.collections,
             imageUrl: item.cover,
             wideImageUrl: item.banner,
             genres: item.genres,

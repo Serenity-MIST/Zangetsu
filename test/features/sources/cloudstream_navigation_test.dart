@@ -21,7 +21,8 @@ class _Manager extends CloudStreamManager {
   List<CsRepoGroup> get repoGroups => [CsRepoGroup(url: 'https://example.test/repo',
     name: 'Test Repo', owner: 'test', catalog: [plugin], sources: [])];
   @override
-  bool isPluginInstalled(String name, {String? repoUrl}) => installed;
+  bool isPluginInstalled(String name, {String? repoUrl, bool anyProfile = false}) =>
+      installed;
   @override
   Future<void> installPlugin(CsPluginMeta plugin, {String repoUrl = ''}) async {
     await installGate.future;

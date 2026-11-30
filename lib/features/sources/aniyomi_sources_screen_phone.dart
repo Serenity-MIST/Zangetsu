@@ -105,7 +105,7 @@ class _AniScreenPhoneViewState extends State<_AniScreenPhoneView> {
       return DesktopProviderScope(child: Builder(builder: _desktop));
     }
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         backgroundColor: AppColors.bg,
         appBar: AppBar(
@@ -124,29 +124,15 @@ class _AniScreenPhoneViewState extends State<_AniScreenPhoneView> {
               ),
             ),
           ],
-          bottom: TabBar(
-            indicatorColor: AppColors.accent,
-            indicatorSize: TabBarIndicatorSize.label,
-            labelColor: AppColors.textPrimary,
-            unselectedLabelColor: AppColors.textSecondary,
-            labelStyle: AppText.headline,
-            unselectedLabelStyle: AppText.headline,
-            dividerHeight: 0,
-            tabs: [
-              Tab(text: context.l10n.installed),
-              Tab(text: context.l10n.repositories),
-            ],
-          ),
+          bottom: sourcesTabBar([
+            context.l10n.installed,
+            context.l10n.repositories,
+            'Updates',
+          ]),
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          backgroundColor: AppColors.accent,
-          foregroundColor: Colors.white,
+        floatingActionButton: sourcesFab(
           onPressed: widget.onAddRepo,
-          icon: const Icon(Icons.add),
-          label: Text(
-            context.l10n.addAniyomiRepo,
-            style: AppText.button.copyWith(color: Colors.white),
-          ),
+          label: context.l10n.addAniyomiRepo,
         ),
         body: Column(
           children: [
@@ -157,6 +143,7 @@ class _AniScreenPhoneViewState extends State<_AniScreenPhoneView> {
                 onChanged: (q) => setState(() => _query = q),
               ),
             ),
+            const LockedSourcesBanner(),
             Expanded(
               child: TabBarView(
                 children: [
@@ -173,11 +160,45 @@ class _AniScreenPhoneViewState extends State<_AniScreenPhoneView> {
                     onRemoveRepo: widget.onRemoveRepo,
                     query: _query,
                   ),
+                  _AniyomiUpdatesTab(repoUrls: widget.repoUrls),
                 ],
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Updates tab: installed extensions with a newer version in their repo.
+class _AniyomiUpdatesTab extends StatelessWidget {
+  const _AniyomiUpdatesTab({required this.repoUrls});
+  final List<String> repoUrls;
+
+  @override
+  Widget build(BuildContext context) {
+    final mgr = sl<AniyomiManager>();
+    return ListenableBuilder(
+      listenable: mgr,
+      builder: (context, _) => SourceUpdatesTab(
+        items: [
+          for (final url in repoUrls)
+            for (final u in mgr.updatesFor(url))
+              SourceUpdateItem(
+                id: '$url|${u.pkg}',
+                name: u.name,
+                detail: 'Update to v${u.availableVersion}',
+                apply: () async {
+                  final done = await AniyomiExtensionService().installFromRepo(
+                    u.entry,
+                    manager: mgr,
+                  );
+                  if (done.isEmpty) throw Exception('install failed');
+                  mgr.clearUpdatesForPkg(u.pkg);
+                },
+              ),
+        ],
       ),
     );
   }
@@ -397,6 +418,10 @@ class _AniSourceRowState extends State<_AniSourceRow> {
         ? widget.source as AniyomiProvider
         : null;
     final pkg = aniProvider?.info.pkg;
+    // Another profile may still have it: then only this profile's copy goes.
+    if (pkg != null && !await sl<AniyomiManager>().releaseExtension(pkg)) {
+      return;
+    }
 
     if (pkg != null) {
       final failure = await AniyomiExtensionService.uninstall(pkg);
@@ -458,6 +483,7 @@ class _AniSourceRowState extends State<_AniSourceRow> {
     final providers = await AniyomiExtensionService().installFromRepo(
       update.entry,
       manager: sl<AniyomiManager>(),
+      claim: false,
     );
     if (providers.isEmpty) throw Exception('Update failed to install');
     sl<AniyomiManager>().clearUpdatesForPkg(update.pkg);

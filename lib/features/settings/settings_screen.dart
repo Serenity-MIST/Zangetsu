@@ -7,6 +7,7 @@ import 'desktop_settings_navigation.dart';
 import 'desktop_settings_search.dart';
 import 'desktop_settings_profile.dart';
 import 'desktop_settings_workspace.dart';
+import 'buffer_cache_screen.dart';
 import 'dart:async';
 import '../../core/theme/theme_controller.dart';
 import 'dart:io';
@@ -64,6 +65,7 @@ import '../../core/aniyomi/aniyomi_provider.dart';
 import '../../core/provider/cloudstream_provider.dart';
 import '../../core/provider/cs_dns.dart';
 import '../../core/provider/provider_manager.dart';
+import '../companion/companion_settings_screen.dart';
 import '../downloads/downloads_screen.dart';
 import '../history/history_screen.dart';
 import 'app_face_screen.dart';
@@ -121,7 +123,6 @@ import '../sources/sources_screen.dart';
 import 'source_priority_screen.dart';
 import 'desktop_settings_slider.dart'; // shared Windows slider row (Playback)
 import 'player_controls_screen.dart';
-import 'native_player_cache_screen.dart';
 import 'connected_services_screen.dart';
 import 'settings_search_index.dart';
 import 'cubit/settings_cubit.dart';
@@ -178,6 +179,11 @@ class SettingsScreen extends StatefulWidget {
   /// tests set false because the test host itself runs on Windows.
   @visibleForTesting
   static bool? debugDesktopWorkspaceOverride;
+
+  /// Test hook: forces the Android/iOS-only "TV remote" entry on or off.
+  /// [Platform] cannot be faked in widget tests. Null uses the real platform.
+  @visibleForTesting
+  static bool? debugShowTvRemoteEntry;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -1255,7 +1261,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: 'Watching as ${profile.name}',
                 ),
                 _accountTile(auth),
-                services.single.toTile(),
+                // Build every account entry; .single would throw if the
+                // section ever holds more than one.
+                for (final entry in services) entry.toTile(),
               ],
             ),
           );
@@ -1496,6 +1504,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required int enabledCount,
     required int connectedCount,
   }) => [
+    // Phone remote pairing: on TVs it lets a phone control this TV, on
+    // phones it connects to a TV. Only Android and iOS have the native side.
+    if (SettingsScreen.debugShowTvRemoteEntry ??
+        (Platform.isAndroid || Platform.isIOS))
+      _SettingsEntry(
+        section: SettingsSection.account,
+        icon: Icons.connected_tv_rounded,
+        title: 'TV remote',
+        subtitle: _isTv
+            ? 'Control this TV with your phone'
+            : 'Connect to your TV',
+        keywords: 'remote companion pairing bluetooth wifi tv',
+        onTap: () => _push(const CompanionSettingsScreen()),
+      ),
     // Windows workspace: the Account section keeps its own rows.
     if (_desktopWorkspace)
       ..._desktopAccountEntries(l10n: l10n, connectedCount: connectedCount)
@@ -1991,6 +2013,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'customize player reader help',
         onTap: () => _push(const KeyboardShortcutsScreen()),
       ),
+    _SettingsEntry(
+      section: SettingsSection.advanced,
+      icon: Icons.list_alt_rounded,
+      title: l10n.chooseLinkFirst,
+      subtitle: l10n.chooseLinkFirstSubtitle,
+      keywords: 'link mirror server choose pick sheet before play source list',
+      trailing: Switch.adaptive(
+        value: sl<PlaybackPrefs>().chooseLinkFirst,
+        activeThumbColor: AppColors.accent,
+        // Windows: the same row height as the other pages' switches.
+        materialTapTargetSize: _desktopWorkspace
+            ? MaterialTapTargetSize.shrinkWrap
+            : null,
+        onChanged: (v) async {
+          await sl<PlaybackPrefs>().setChooseLinkFirst(v);
+          if (mounted) setState(() {});
+        },
+      ),
+      // The desktop row toggles on click, like every other switch row.
+      onTap: _windowsDesktop
+          ? () async {
+              await sl<PlaybackPrefs>().setChooseLinkFirst(
+                !sl<PlaybackPrefs>().chooseLinkFirst,
+              );
+              if (mounted) setState(() {});
+            }
+          : null,
+    ),
     _SettingsEntry(
       section: SettingsSection.advanced,
       id: LeafParent.privacy,

@@ -27,6 +27,8 @@ const _sourcesBundle = <String>{
   'mihon_repos',
   'lnreader_plugins',
   'lnreader_repos',
+  // Every profile's source lists (SourcesBackup 'profileSources').
+  'profile_sources',
 };
 
 /// Boxes deliberately left out of every backup, each with its reason.
@@ -36,6 +38,9 @@ const _excluded = <String, String>{
   'subtitle_backfill': 'cache: sources with no subtitles, expires on its own',
   // Windows cache, rebuilt on its own; not user data.
   'klipy_avatar_sizes': 'cache: KLIPY avatar picture sizes',
+  // Poster-service URL pattern; usually carries a private API key, so
+  // upstream keeps it out of backup files on purpose.
+  'custom_poster_source': 'secret: poster-service URL with a private key',
   // Windows cache, rebuilt on its own; not user data.
   'zmode_source_reach': 'cache: recently unreachable sources, expires on its own',
   // Secrets / tokens: must never leave the device in a backup file.

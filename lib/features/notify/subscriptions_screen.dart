@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../core/ui/app_dialog.dart';
 import '../../core/ui/settings_widgets.dart';
 
 import '../../core/announce/announcement.dart';
@@ -12,6 +13,7 @@ import '../../core/mode/content_mode.dart';
 import '../../core/notify/cs_notify.dart';
 import '../../core/notify/new_episode_inbox.dart';
 import '../../core/notify/notification_router.dart';
+import '../../core/repository/catalogue_repository.dart';
 import '../../core/notify/subscription_checker.dart';
 import '../../core/notify/subscription_store.dart';
 import '../../core/theme/app_colors.dart';
@@ -19,6 +21,8 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/states.dart';
 import '../announce/announcement_sheet.dart';
 import '../detail/detail_screen.dart';
+import '../sources/providers_hub_screen.dart';
+import '../sources/sources_desktop_kit.dart' show DesktopProviderScope;
 import 'subscriptions_screen_tv.dart';
 import '../../l10n/l10n.dart';
 
@@ -39,6 +43,11 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
   /// Windows shows the in-app "New episodes" inbox on this page (track-1);
   /// phone keeps today's page.
   bool get _showInbox => defaultTargetPlatform == TargetPlatform.windows;
+
+  /// Ids hidden from the list right now. A swiped Dismissible has to leave the
+  /// tree on the very next frame, but the store write below is async, so the row
+  /// is hidden here first.
+  final Set<String> _hidden = {};
 
   @override
   void initState() {
@@ -117,6 +126,66 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     if (mounted) setState(() {});
   }
 
+  /// Deletes one notification for good, with Undo. It stays deleted: the feed
+  /// and push code ask the store before adding anything back.
+  Future<void> _deleteAnnouncement(Announcement a) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    setState(() => _hidden.add(a.id));
+    final removed = await _announcements.remove(a.id);
+    if (mounted) setState(() => _hidden.remove(a.id));
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(l10n.notificationDeleted),
+          action: removed == null
+              ? null
+              : SnackBarAction(
+                  label: l10n.undo,
+                  onPressed: () async {
+                    await _announcements.putBack(removed);
+                    if (mounted) setState(() {});
+                  },
+                ),
+        ),
+      );
+  }
+
+  Future<void> _clearAnnouncements() async {
+    final ok = await AppDialog.confirm(
+      context,
+      title: context.l10n.clearAllNotificationsQuestion,
+      message: context.l10n.clearAllNotificationsMessage,
+      confirmLabel: context.l10n.clearAll,
+      destructive: true,
+    );
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    setState(() => _hidden.addAll(_announcements.all().map((a) => a.id)));
+    final removed = await _announcements.clearAll();
+    if (mounted) setState(_hidden.clear);
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(l10n.notificationsCleared),
+          action: removed.isEmpty
+              ? null
+              : SnackBarAction(
+                  label: l10n.undo,
+                  onPressed: () async {
+                    for (final raw in removed) {
+                      await _announcements.putBack(raw);
+                    }
+                    if (mounted) setState(() {});
+                  },
+                ),
+        ),
+      );
+  }
+
   Future<void> _checkNow() async {
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(
@@ -136,14 +205,52 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     }
   }
 
-  String _sourceLabel(String sourceId) =>
+  /// What to call the source of [s]: its saved name, else something readable.
+  String _sourceLabel(Subscription s) =>
+      s.sourceName ?? _sourceIdLabel(s.sourceId);
+
+  /// A readable label from a bare source id (a `cs:` prefix dropped). The
+  /// Windows inbox entries only carry the id.
+  String _sourceIdLabel(String sourceId) =>
       sourceId.startsWith('cs:') ? sourceId.substring(3) : sourceId;
+
+  /// True when the source this show belongs to isn't installed on this phone
+  /// (a show restored from the account onto a fresh install, say). Its alerts
+  /// can't run until the source is added.
+  ///
+  /// Not on Windows: its CloudStream / Aniyomi / Mihon registries fill in
+  /// lazily, so a valid source could look missing; a tap there keeps opening
+  /// the show.
+  bool _sourceMissing(Subscription s) =>
+      defaultTargetPlatform != TargetPlatform.windows &&
+      sl.isRegistered<CatalogueRepository>() &&
+      !sl<CatalogueRepository>().hasSource(s.sourceId);
+
+  String _installHint(Subscription s) => s.sourceName != null
+      ? context.l10n.installSourceForAlerts(s.sourceName!)
+      : context.l10n.installShowSourceForAlerts;
+
+  /// Without its source the show can't be opened, so a tap goes to where
+  /// sources are added; coming back re-checks.
+  Future<void> _openSources() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        // Keeps the Windows settings look; passes straight through elsewhere.
+        builder: (_) => const DesktopProviderScope(child: ProvidersHubScreen()),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
     if (sl<AppMode>().isTv) return const SubscriptionsScreenTv();
     final subs = _store.all();
-    final announcements = _announcements.all();
+    // Rows being deleted are hidden at once (see [_hidden]).
+    final announcements = [
+      for (final a in _announcements.all())
+        if (!_hidden.contains(a.id)) a,
+    ];
     // Windows inbox of new episodes/chapters, newest first (empty elsewhere).
     final inbox = _showInbox
         ? NewEpisodeInbox.entries
@@ -160,6 +267,12 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
               icon: const Icon(Icons.done_all_rounded),
               tooltip: context.l10n.markAllRead,
               onPressed: () => NewEpisodeInbox.markAllRead(),
+            ),
+          if (announcements.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.delete_sweep_outlined),
+              tooltip: context.l10n.clearAll,
+              onPressed: _clearAnnouncements,
             ),
           if (subs.isNotEmpty)
             IconButton(
@@ -214,6 +327,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     final (icon, tint) = switch (a.type) {
       'warning' => (Icons.warning_amber_rounded, const Color(0xFFF2B01E)),
       'update' => (Icons.system_update_rounded, AppColors.accent),
+      'episode' => (Icons.play_circle_outline_rounded, AppColors.accent),
       _ => (Icons.campaign_rounded, AppColors.accent),
     };
     final iconAvatar = CircleAvatar(
@@ -222,19 +336,24 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
       child: Icon(icon, color: tint, size: 20),
     );
     final hasImage = a.imageUrl != null && a.imageUrl!.isNotEmpty;
-    return ListTile(
-      // Re-open the full message (with its action button) in the sheet.
-      onTap: () => showAnnouncementSheet(context, a),
+    final tile = ListTile(
+      // A new-episode alert opens that show; anything else re-opens the full
+      // message (with its action button) in the sheet.
+      onTap: a.isEpisodeAlert
+          ? () => openShowFromNotification('${a.sourceId}|${a.showUrl}')
+          : () => showAnnouncementSheet(context, a),
       leading: hasImage
           ? ClipRRect(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(a.isEpisodeAlert ? 6 : 8),
               child: SizedBox(
                 width: 44,
-                height: 44,
+                // A show's cover is a portrait poster; a news image is square.
+                height: a.isEpisodeAlert ? 62 : 44,
                 child: CachedNetworkImage(
                   imageUrl: a.imageUrl!,
+                  httpHeaders: a.imageHeaders,
                   fit: BoxFit.cover,
-                  // 44x44 icon: decode small.
+                  // 44px icon: decode small.
                   memCacheWidth: 132,
                   errorWidget: (_, _, _) => iconAvatar,
                 ),
@@ -258,6 +377,19 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
               overflow: TextOverflow.ellipsis,
               style: AppText.caption,
             ),
+      // The same action, for anyone who doesn't know to swipe.
+      trailing: IconButton(
+        icon: Icon(Icons.close_rounded, color: AppColors.textSecondary),
+        tooltip: context.l10n.delete,
+        onPressed: () => _deleteAnnouncement(a),
+      ),
+    );
+    return Dismissible(
+      key: ValueKey('announcement-${a.id}'),
+      onDismissed: (_) => _deleteAnnouncement(a),
+      background: _swipeBackground(Alignment.centerLeft),
+      secondaryBackground: _swipeBackground(Alignment.centerRight),
+      child: tile,
     );
   }
 
@@ -324,7 +456,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
         ),
       ),
       subtitle: Text(
-        '${_inboxCountLabel(e)} · ${_sourceLabel(e.sourceId)}',
+        '${_inboxCountLabel(e)} · ${_sourceIdLabel(e.sourceId)}',
         style: AppText.caption.copyWith(
           color: unread ? AppColors.accent : AppColors.textSecondary,
         ),
@@ -354,39 +486,63 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     );
   }
 
-  Widget _subscriptionTile(Subscription s) => ListTile(
-    onTap: () => _openDetail(s),
-    leading: ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: SizedBox(
-        width: 44,
-        height: 62,
-        child: (s.cover != null && s.cover!.isNotEmpty)
-            ? CachedNetworkImage(
-                imageUrl: s.cover!,
-                httpHeaders: s.coverHeaders,
-                fit: BoxFit.cover,
-                // 44x62 thumb: decode small, not full poster.
-                memCacheWidth: 132,
-                errorWidget: (_, _, _) => ColoredBox(color: AppColors.surface2),
-              )
-            : ColoredBox(color: AppColors.surface2),
-      ),
-    ),
-    title: Text(
-      s.title,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: AppText.body.copyWith(color: AppColors.textPrimary),
-    ),
-    subtitle: Text(_sourceLabel(s.sourceId), style: AppText.caption),
-    trailing: IconButton(
-      icon: const Icon(
-        Icons.notifications_off_outlined,
-        color: AppColors.textSecondary,
-      ),
-      tooltip: context.l10n.turnOff,
-      onPressed: () => _remove(s),
-    ),
+  Widget _swipeBackground(Alignment alignment) => Container(
+    alignment: alignment,
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    color: Colors.red.withValues(alpha: 0.85),
+    child: const Icon(Icons.delete_outline_rounded, color: Colors.white),
   );
+
+  Widget _subscriptionTile(Subscription s) {
+    final missing = _sourceMissing(s);
+    return ListTile(
+      onTap: missing ? _openSources : () => _openDetail(s),
+      leading: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: SizedBox(
+          width: 44,
+          height: 62,
+          child: (s.cover != null && s.cover!.isNotEmpty)
+              ? CachedNetworkImage(
+                  imageUrl: s.cover!,
+                  httpHeaders: s.coverHeaders,
+                  fit: BoxFit.cover,
+                  // 44x62 thumb: decode small, not full poster.
+                  memCacheWidth: 132,
+                  errorWidget: (_, _, _) =>
+                      ColoredBox(color: AppColors.surface2),
+                )
+              : ColoredBox(color: AppColors.surface2),
+        ),
+      ),
+      title: Text(
+        s.title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: AppText.body.copyWith(color: AppColors.textPrimary),
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(_sourceLabel(s), style: AppText.caption),
+          if (missing)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                _installHint(s),
+                style: AppText.caption.copyWith(color: AppColors.accent),
+              ),
+            ),
+        ],
+      ),
+      trailing: IconButton(
+        icon: const Icon(
+          Icons.notifications_off_outlined,
+          color: AppColors.textSecondary,
+        ),
+        tooltip: context.l10n.turnOff,
+        onPressed: () => _remove(s),
+      ),
+    );
+  }
 }

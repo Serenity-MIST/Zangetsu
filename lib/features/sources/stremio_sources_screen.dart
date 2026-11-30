@@ -1,3 +1,4 @@
+import 'locked_sources_banner.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -289,6 +290,8 @@ class _StremioSourcesScreenState extends State<StremioSourcesScreen> {
                 ? kDesktopSourcesListPadding
                 : const EdgeInsets.fromLTRB(20, 12, 20, 40),
             children: [
+              // Phone/TV only; the Windows page keeps its HEAD look.
+              if (!desktop) const LockedSourcesBanner(),
               if (sl.isRegistered<StremioSync>())
                 ListenableBuilder(
                   listenable: sl<StremioSync>(),

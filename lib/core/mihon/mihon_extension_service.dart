@@ -1,5 +1,7 @@
 import '../desktop/extension_runtime.dart';
 import '../desktop/desktop_storage.dart';
+import '../profiles/profile_sources.dart';
+import '../ui/global_messenger.dart';
 import '../models/source_pref.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -17,7 +19,6 @@ import '../aniyomi/aniyomi_repo.dart';
 import '../logging/app_logger.dart';
 import '../provider/cf_solve_needed.dart';
 import '../provider/extension_install_failure.dart';
-import '../ui/global_messenger.dart' show rootMessengerKey;
 import '../../l10n/l10n.dart' show appL10n;
 import 'mihon_manager.dart';
 import 'mihon_provider.dart';
@@ -407,6 +408,10 @@ class MihonExtensionService {
     Directory? apkDirectory,
     Future<void> Function(String url, String savePath)? downloader,
     MihonManager? manager,
+
+    /// Add it to the active profile's list. Updates of an extension someone
+    /// already has pass false, so they can't hand it to the wrong profile.
+    bool claim = true,
   }) async {
     try {
       return await installFromRepoOrThrow(
@@ -415,6 +420,7 @@ class MihonExtensionService {
         apkDirectory: apkDirectory,
         downloader: downloader,
         manager: manager,
+        claim: claim,
       );
     } on ExtensionInstallFailure {
       // Already logged by installFromRepoOrThrow; this path keeps the old
@@ -426,7 +432,8 @@ class MihonExtensionService {
   /// Same steps as [installFromRepo], but a failure throws an
   /// [ExtensionInstallFailure] with a readable reason and the raw error
   /// (src-2 A). [onProgress] reports the APK (then jar) download and
-  /// [cancelToken] lets the row's Cancel button stop it (src-2 B).
+  /// [cancelToken] lets the row's Cancel button stop it (src-2 B). [claim]
+  /// works as on [installFromRepo].
   Future<List<MihonProvider>> installFromRepoOrThrow(
     AniyomiRepoEntry entry, {
     Dio? dio,
@@ -435,8 +442,42 @@ class MihonExtensionService {
     MihonManager? manager,
     ExtensionInstallProgress? onProgress,
     CancelToken? cancelToken,
+    bool claim = true,
   }) async {
     try {
+      // Profiles: the APK is installed once for the whole device.
+      final owners = GetIt.instance.isRegistered<ProfileSources>()
+          ? GetIt.instance.get<ProfileSources>()
+          : null;
+      final deviceHas =
+          Hive.isBoxOpen(installedBoxName) &&
+          Hive.box<dynamic>(installedBoxName).containsKey(entry.pkg);
+      if (claim && owners != null) {
+        if (owners.isLocked) {
+          showGlobalSnack("This profile uses the main profile's sources.");
+          return [];
+        }
+        final mgr =
+            manager ??
+            (GetIt.instance.isRegistered<MihonManager>()
+                ? GetIt.instance.get<MihonManager>()
+                : null);
+        if (deviceHas &&
+            mgr != null &&
+            !owners.isVisible(ProfileSources.nsMihon, entry.pkg)) {
+          // Already on the device for another profile: turning it on here needs
+          // no download.
+          await owners.addOwner(
+            ProfileSources.nsMihon,
+            entry.pkg,
+            alreadyOnDevice: true,
+          );
+          return mgr.allInstalled
+              .whereType<MihonProvider>()
+              .where((p) => p.pkg == entry.pkg)
+              .toList();
+        }
+      }
       // 1. Resolve the APK save directory.
       final Directory apkDir;
       if (apkDirectory != null) {
@@ -513,6 +554,13 @@ class MihonExtensionService {
               ? GetIt.instance.get<MihonManager>()
               : null);
       effectiveManager?.registerAll(providers);
+      if (claim && owners != null) {
+        await owners.addOwner(
+          ProfileSources.nsMihon,
+          entry.pkg,
+          alreadyOnDevice: deviceHas,
+        );
+      }
 
       // Nothing registered: say so instead of a silent empty success. Thrown
       // after steps 4-5 so the stored state matches what the never-throws

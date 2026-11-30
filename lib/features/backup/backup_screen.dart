@@ -665,6 +665,7 @@ class _BackupScreenState extends State<BackupScreen> {
             BackupBundle.sources => context.l10n.sourcesAndRepos,
             BackupBundle.library => context.l10n.libraryBundle,
             BackupBundle.settings => context.l10n.appSettingsBundle,
+            BackupBundle.notifications => context.l10n.notificationsBundle,
           },
         )
         .join(', ');
@@ -718,6 +719,8 @@ class _BackupScreenState extends State<BackupScreen> {
           BackupBundle.sources => Icons.extension_outlined,
           BackupBundle.library => Icons.video_library_outlined,
           BackupBundle.settings => Icons.tune_rounded,
+          // Subscriptions and notifications bundle, merged from upstream.
+          BackupBundle.notifications => Icons.notifications_outlined,
         },
         title: label,
         subtitle: subtitle,
@@ -881,6 +884,11 @@ class _BackupScreenState extends State<BackupScreen> {
                     BackupBundle.settings,
                     context.l10n.appSettingsBundle,
                     context.l10n.playerSubtitlesQualityPreferences,
+                  ),
+                  _bundleRow(
+                    BackupBundle.notifications,
+                    context.l10n.notificationsBundle,
+                    context.l10n.subscribedShowsAndNotifications,
                   ),
                 ],
               ),

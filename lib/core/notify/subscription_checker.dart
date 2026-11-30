@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../logging/app_logger.dart';
 import '../repository/catalogue_repository.dart';
+import 'episode_alert_log.dart';
 import 'new_episode_inbox.dart';
 import 'notification_service.dart';
 import 'subscription_store.dart';
@@ -18,8 +19,17 @@ typedef NewEpisodeDelivery = Future<bool> Function(Subscription sub, int count);
 /// list from the same method. Best-effort — a per-show failure is swallowed so one dead
 /// source can't block the rest.
 class SubscriptionChecker {
-  SubscriptionChecker(this._repo, this._store, {NewEpisodeDelivery? deliver})
-    : _deliver = deliver ?? deliverNewEpisode;
+  SubscriptionChecker(
+    this._repo,
+    this._store, {
+    EpisodeAlertLog? log,
+    NewEpisodeDelivery? deliver,
+  }) : _log = log,
+       _deliver = deliver ?? deliverNewEpisode;
+
+  /// Where alerts are also written so they outlive the tray notification.
+  /// Not used on Windows, whose "New episodes" inbox already keeps them.
+  final EpisodeAlertLog? _log;
 
   /// The ROUTER, not the source repository.
   ///
@@ -75,7 +85,23 @@ class SubscriptionChecker {
           // Only remember the new count once someone was actually told.
           // Recording it without an alert (e.g. where alerts do not
           // exist) used the new episode up silently (track-6).
-          if (await _deliver(sub, count)) {
+          var told = await _deliver(sub, count);
+          // Phone: the alert is also kept in the Notifications list, which
+          // counts as telling the user. Windows keeps it in its inbox instead.
+          final log = _log;
+          if (log != null && defaultTargetPlatform != TargetPlatform.windows) {
+            await log.record(
+              sourceId: sub.sourceId,
+              url: sub.url,
+              title: sub.title,
+              number: count,
+              mode: sub.mode,
+              cover: sub.cover,
+              coverHeaders: sub.coverHeaders,
+            );
+            told = true;
+          }
+          if (told) {
             announced++;
             await _store.setCount(sub.sourceId, sub.url, count);
           }

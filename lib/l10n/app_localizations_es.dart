@@ -2902,6 +2902,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get playMirror => 'Reproducir espejo';
 
   @override
+  String get chooseLinkFirst => 'Elegir enlace antes de reproducir';
+
+  @override
+  String get chooseLinkFirstSubtitle =>
+      'Mostrar la lista de enlaces cada vez que reproduces un episodio';
+
+  @override
   String get chooseTheSourceBeforeItStarts =>
       'Elige la fuente antes de que empiece';
 
@@ -4119,6 +4126,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get appSettingsBundle => 'Ajustes de Aplicacion';
 
   @override
+  String get notificationsBundle => 'Notificaciones';
+
+  @override
+  String get subscribedShowsAndNotifications =>
+      'Series suscritas y tu lista de notificaciones';
+
+  @override
   String get playerSubtitlesQualityPreferences =>
       'Reproductor, subtítulos, calidad y preferencias';
 
@@ -4428,6 +4442,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get repoUrlHint => 'https://.../repo.json';
+
+  @override
+  String get repoUrlOrShortcodeHint => 'URL del repositorio o código corto';
 
   @override
   String get customNameOptional => 'Nombre personalizado (opcional)';
@@ -5797,22 +5814,23 @@ class AppLocalizationsEs extends AppLocalizations {
       'Normal buffering is automatic; extra cache is separate. Applies to direct video streams in the experimental Android player. HLS/DASH keep their current buffering. Changes apply when you open the player again.';
 
   @override
-  String get androidNativeCache => 'Extra memory cache';
+  String get androidNativeCache =>
+      'Android Player Native Memory (Experimental)';
 
   @override
   String get androidNativeCacheDescription =>
-      'Extra read-ahead memory outside the Java heap. Limited by available device memory.';
+      'Keep playback buffers in native memory instead of the Java heap, so large files can buffer further without memory pressure. Use more RAM.';
 
   @override
   String get androidNativeCacheUnavailable =>
       'Native memory caching is unavailable on this device.';
 
   @override
-  String get androidDiskCache => 'Storage cache';
+  String get androidDiskCache => 'VOD Disk Cache';
 
   @override
   String get androidDiskCacheDescription =>
-      'Reuse video data on phone storage. Old cached data is removed when the limit is reached. At least 512 MB of free storage is kept.';
+      'Save the current progressive stream to disk. Seek-back stays instant past the memory buffer and short network drops keep playing. HLS and DASH are not cached.';
 
   @override
   String get androidCacheClear => 'Clear playback cache';
@@ -5841,6 +5859,129 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get portraitVideoEdgeToEdge => 'Edge-to-edge portrait video';
+
+  @override
+  String get customPosterSection => 'Fuente de pósteres personalizada';
+
+  @override
+  String get customPosterUse => 'Usar pósteres personalizados';
+
+  @override
+  String get customPosterUseSub =>
+      'Reemplazar los pósteres con arte de un servicio externo';
+
+  @override
+  String get customPosterHideLabels =>
+      'Ocultar etiquetas en pósteres personalizados';
+
+  @override
+  String get customPosterHideLabelsSub =>
+      'El arte personalizado suele incluir sus propias puntuaciones: oculta nuestras insignias para que no se superpongan';
+
+  @override
+  String customPosterHelp(String examples) {
+    return 'Introduce un patrón de URL de pósteres de un servicio externo (p. ej., RPDB, PostersPlus). Los marcadores como $examples se reemplazan para cada título. Si un marcador no tiene valor, se mantiene el póster original.';
+  }
+
+  @override
+  String get customPosterUrlLabel => 'Patrón de URL';
+
+  @override
+  String get customPosterActive =>
+      'La fuente de pósteres personalizada está activa';
+
+  @override
+  String get customPosterApplyTo => 'Aplicar pósteres personalizados a';
+
+  @override
+  String customPosterPlaceholders(String list, String optional, String pipe) {
+    return 'Marcadores admitidos: $list. Forma opcional: $optional. Sintaxis con barra: $pipe.';
+  }
+
+  @override
+  String get customPosterSurfaceHome => 'Filas de inicio';
+
+  @override
+  String get customPosterSurfaceContinue => 'Seguir viendo';
+
+  @override
+  String get customPosterSurfaceCollections => 'Colecciones';
+
+  @override
+  String get customPosterSurfaceLibrary => 'Mi lista / Biblioteca';
+
+  @override
+  String get customPosterSurfaceSearch => 'Resultados de búsqueda';
+
+  @override
+  String get customPosterSurfaceDetails =>
+      'Pantalla de detalles (Recomendaciones, Relaciones)';
+
+  @override
+  String get customBuffer => 'Búferes de reproducción personalizados';
+
+  @override
+  String get customBufferSummaryOn => 'Activado: tus propios valores';
+
+  @override
+  String get customBufferSummaryOff => 'Desactivado: búfer predeterminado';
+
+  @override
+  String get customBufferDescription =>
+      'Sustituye el búfer del reproductor. Si está desactivado, el reproductor usa su búfer normal.';
+
+  @override
+  String get customBufferWarning =>
+      'Estos valores cambian cuánto se almacena en búfer antes y durante la reproducción. Un valor demasiado pequeño puede provocar cortes, y uno demasiado grande puede usar más memoria.';
+
+  @override
+  String get customBufMin => 'Búfer mínimo';
+
+  @override
+  String get customBufMax => 'Búfer máximo';
+
+  @override
+  String get customBufStart => 'Búfer de inicio';
+
+  @override
+  String get customBufRebuffer => 'Búfer tras un corte';
+
+  @override
+  String get customBufBack => 'Búfer hacia atrás';
+
+  @override
+  String get customBufMemory => 'Tamaño objetivo del búfer';
+
+  @override
+  String get customBufNote =>
+      'El búfer de inicio y el búfer tras un corte se aplican al reproductor de Android. El reproductor mpv usa el búfer máximo y el límite de memoria.';
+
+  @override
+  String get bufferAndCache => 'Búfer y caché';
+
+  @override
+  String get bufferAndCacheSummary =>
+      'Memoria, almacenamiento en búfer y caché en disco';
+
+  @override
+  String get bufferSectionMemory => 'Caché en memoria';
+
+  @override
+  String get bufferSectionBuffer => 'Búfer';
+
+  @override
+  String get bufferSectionDisk => 'Caché en disco';
+
+  @override
+  String bufferMemoryInfo(String gb, String mb) {
+    return 'Memoria del dispositivo: $gb GB. Límite de búfer seguro: $mb MB.';
+  }
+
+  @override
+  String get bufferCacheSize => 'Tamaño de la caché';
+
+  @override
+  String get bufferResetDefaults => 'Restablecer valores predeterminados';
 
   @override
   String get noChaptersAvailableFromThisSource =>
@@ -6093,6 +6234,29 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get undo => 'Undo';
+
+  @override
+  String get notificationDeleted => 'Notificación eliminada';
+
+  @override
+  String get notificationsCleared => 'Notificaciones borradas';
+
+  @override
+  String get clearAllNotificationsQuestion =>
+      '¿Borrar todas las notificaciones?';
+
+  @override
+  String get clearAllNotificationsMessage =>
+      'Esto elimina definitivamente todas las notificaciones de esta lista. Las series a las que te suscribiste se mantienen.';
+
+  @override
+  String installSourceForAlerts(String source) {
+    return 'Instala $source para recibir avisos';
+  }
+
+  @override
+  String get installShowSourceForAlerts =>
+      'Instala la fuente de esta serie para recibir avisos';
 
   @override
   String get catalogue => 'Catalogue';
@@ -7456,6 +7620,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get moveDown => 'Move down';
+
+  @override
+  String get arrangeTabs => 'Arrange tabs';
 
   @override
   String get moveToBottom => 'Move to bottom';

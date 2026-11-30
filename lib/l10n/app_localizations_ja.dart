@@ -2820,6 +2820,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get playMirror => 'ミラーで再生';
 
   @override
+  String get chooseLinkFirst => '再生前にリンクを選ぶ';
+
+  @override
+  String get chooseLinkFirstSubtitle => 'エピソードを再生するたびにリンク一覧を表示します';
+
+  @override
   String get chooseTheSourceBeforeItStarts => '開始前にソースを選ぶ';
 
   @override
@@ -4013,6 +4019,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get appSettingsBundle => 'アプリ設定';
 
   @override
+  String get notificationsBundle => '通知';
+
+  @override
+  String get subscribedShowsAndNotifications => '登録した番組と通知リスト';
+
+  @override
   String get playerSubtitlesQualityPreferences => 'プレーヤー、字幕、画質、設定';
 
   @override
@@ -4313,6 +4325,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get repoUrlHint => 'https://.../repo.json';
+
+  @override
+  String get repoUrlOrShortcodeHint => 'リポジトリの URL またはショートコード';
 
   @override
   String get customNameOptional => 'カスタム名（任意）';
@@ -5661,22 +5676,23 @@ class AppLocalizationsJa extends AppLocalizations {
       'Normal buffering is automatic; extra cache is separate. Applies to direct video streams in the experimental Android player. HLS/DASH keep their current buffering. Changes apply when you open the player again.';
 
   @override
-  String get androidNativeCache => 'Extra memory cache';
+  String get androidNativeCache =>
+      'Android Player Native Memory (Experimental)';
 
   @override
   String get androidNativeCacheDescription =>
-      'Extra read-ahead memory outside the Java heap. Limited by available device memory.';
+      'Keep playback buffers in native memory instead of the Java heap, so large files can buffer further without memory pressure. Use more RAM.';
 
   @override
   String get androidNativeCacheUnavailable =>
       'Native memory caching is unavailable on this device.';
 
   @override
-  String get androidDiskCache => 'Storage cache';
+  String get androidDiskCache => 'VOD Disk Cache';
 
   @override
   String get androidDiskCacheDescription =>
-      'Reuse video data on phone storage. Old cached data is removed when the limit is reached. At least 512 MB of free storage is kept.';
+      'Save the current progressive stream to disk. Seek-back stays instant past the memory buffer and short network drops keep playing. HLS and DASH are not cached.';
 
   @override
   String get androidCacheClear => 'Clear playback cache';
@@ -5705,6 +5721,124 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get portraitVideoEdgeToEdge => 'Edge-to-edge portrait video';
+
+  @override
+  String get customPosterSection => 'カスタムポスターソース';
+
+  @override
+  String get customPosterUse => 'カスタムポスターを使う';
+
+  @override
+  String get customPosterUseSub => 'ポスターを外部サービスの画像に置き換えます';
+
+  @override
+  String get customPosterHideLabels => 'カスタムポスターのラベルを隠す';
+
+  @override
+  String get customPosterHideLabelsSub =>
+      'カスタム画像には独自の評価が含まれることが多いため、重ならないようにバッジを隠します';
+
+  @override
+  String customPosterHelp(String examples) {
+    return '外部サービス（RPDB、PostersPlus など）のポスター URL パターンを入力してください。$examples のようなプレースホルダーは作品ごとに置き換えられます。値のないプレースホルダーがある場合は元のポスターのままになります。';
+  }
+
+  @override
+  String get customPosterUrlLabel => 'URL パターン';
+
+  @override
+  String get customPosterActive => 'カスタムポスターソースが有効です';
+
+  @override
+  String get customPosterApplyTo => 'カスタムポスターの適用先';
+
+  @override
+  String customPosterPlaceholders(String list, String optional, String pipe) {
+    return '使用できるプレースホルダー: $list。省略可能な形式: $optional。パイプ構文: $pipe。';
+  }
+
+  @override
+  String get customPosterSurfaceHome => 'ホームの行';
+
+  @override
+  String get customPosterSurfaceContinue => '視聴を続ける';
+
+  @override
+  String get customPosterSurfaceCollections => 'コレクション';
+
+  @override
+  String get customPosterSurfaceLibrary => 'マイリスト / ライブラリ';
+
+  @override
+  String get customPosterSurfaceSearch => '検索結果';
+
+  @override
+  String get customPosterSurfaceDetails => '詳細画面（おすすめ、関連作品）';
+
+  @override
+  String get customBuffer => 'カスタム再生バッファー';
+
+  @override
+  String get customBufferSummaryOn => 'オン — 独自の値';
+
+  @override
+  String get customBufferSummaryOff => 'オフ — 標準のバッファー';
+
+  @override
+  String get customBufferDescription =>
+      'プレーヤーのバッファーを上書きします。オフのときは通常のバッファーを使います。';
+
+  @override
+  String get customBufferWarning =>
+      'これらの値は再生前と再生中にどれだけバッファーするかを変えます。小さすぎると止まることがあり、大きすぎるとメモリを多く使うことがあります。';
+
+  @override
+  String get customBufMin => '最小バッファー';
+
+  @override
+  String get customBufMax => '最大バッファー';
+
+  @override
+  String get customBufStart => '開始バッファー';
+
+  @override
+  String get customBufRebuffer => '停止後のバッファー';
+
+  @override
+  String get customBufBack => 'バックバッファー';
+
+  @override
+  String get customBufMemory => '目標バッファーサイズ';
+
+  @override
+  String get customBufNote =>
+      '開始バッファーと停止後のバッファーは Android プレーヤーに適用されます。mpv プレーヤーは最大バッファーとメモリ上限を使います。';
+
+  @override
+  String get bufferAndCache => 'バッファーとキャッシュ';
+
+  @override
+  String get bufferAndCacheSummary => 'メモリ、バッファリング、ディスクキャッシュ';
+
+  @override
+  String get bufferSectionMemory => 'メモリキャッシュ';
+
+  @override
+  String get bufferSectionBuffer => 'バッファー';
+
+  @override
+  String get bufferSectionDisk => 'ディスクキャッシュ';
+
+  @override
+  String bufferMemoryInfo(String gb, String mb) {
+    return '端末のメモリ: $gb GB。安全なバッファー上限: $mb MB。';
+  }
+
+  @override
+  String get bufferCacheSize => 'キャッシュサイズ';
+
+  @override
+  String get bufferResetDefaults => '初期値に戻す';
 
   @override
   String get noChaptersAvailableFromThisSource =>
@@ -5957,6 +6091,27 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get undo => 'Undo';
+
+  @override
+  String get notificationDeleted => '通知を削除しました';
+
+  @override
+  String get notificationsCleared => '通知を消去しました';
+
+  @override
+  String get clearAllNotificationsQuestion => 'すべての通知を消去しますか？';
+
+  @override
+  String get clearAllNotificationsMessage =>
+      'このリストからすべての通知を完全に削除します。登録した番組はそのまま残ります。';
+
+  @override
+  String installSourceForAlerts(String source) {
+    return '通知を受け取るには $source をインストールしてください';
+  }
+
+  @override
+  String get installShowSourceForAlerts => '通知を受け取るにはこの番組のソースをインストールしてください';
 
   @override
   String get catalogue => 'Catalogue';
@@ -7320,6 +7475,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get moveDown => 'Move down';
+
+  @override
+  String get arrangeTabs => 'Arrange tabs';
 
   @override
   String get moveToBottom => 'Move to bottom';

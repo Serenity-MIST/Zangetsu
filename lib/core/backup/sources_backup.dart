@@ -5,9 +5,12 @@ import 'package:watch_app/core/hive/safe_box.dart';
 import 'package:zangetsu_source_bridge/zangetsu_source_bridge.dart';
 
 import '../aniyomi/aniyomi_extension_service.dart';
+import '../di/injector.dart' show sl;
+import '../profiles/profile_sources.dart';
 import '../aniyomi/aniyomi_repo.dart';
 import '../desktop/desktop_engine_warmup.dart';
 import '../lnreader/lnreader_extension_service.dart';
+import '../lnreader/lnreader_manager.dart';
 import '../mangayomi/mangayomi_manager.dart';
 import '../mihon/mihon_extension_service.dart';
 import '../mihon/mihon_repo.dart';
@@ -119,23 +122,28 @@ class SourcesBackup {
   /// - `mangayomiSourceKeys` — installed Mangayomi source identities.
   /// - `settings`   — contents of the `provider_settings` Hive box, or `{}`.
   Map<String, dynamic> build() => {
-    'jsRepoUrls': _repos.getAll().map((r) => r.url).toList(),
+    // The whole device, not one profile's view: the lists below say who has
+    // what, and a profile with its own list needs its sources in here too.
+    'jsRepoUrls': _repos.getAllRaw().map((r) => r.url).toList(),
     'csRepoUrls': _readCsRepoUrls(),
     'csPlugins': _installedCsPlugins(),
-    'providers': _registry.getAll().map((e) => e.toJson()).toList(),
-    'aniyomiRepoUrls': _readAniyomiRepoUrls(),
-    'aniyomiPkgs': _readAniyomiPkgs(),
-    'mihonRepoUrls': _readMihonRepoUrls(),
-    'mihonPkgs': _readMihonPkgs(),
-    'lnreaderRepoUrls': _readLnReaderRepoUrls(),
-    'lnreaderPkgs': _readLnReaderPkgs(),
+    'providers': _registry.getAllInstalled().map((e) => e.toJson()).toList(),
+    'aniyomiRepoUrls': _readAniyomiRepoUrls(all: true),
+    'aniyomiPkgs': _readAniyomiPkgs(all: true),
+    'mihonRepoUrls': _readMihonRepoUrls(all: true),
+    'mihonPkgs': _readMihonPkgs(all: true),
+    'lnreaderRepoUrls': _readLnReaderRepoUrls(all: true),
+    'lnreaderPkgs': _readLnReaderPkgs(all: true),
     'mangayomiRepoUrls':
-        _mangayomi?.repositories.map((url) => url.toString()).toList() ??
+        _mangayomi?.allRepositories.map((url) => url.toString()).toList() ??
         const <String>[],
     'mangayomiSourceKeys':
-        _mangayomi?.installed.map((item) => item.source.key).toList() ??
+        _mangayomi?.allInstalled.map((item) => item.source.key).toList() ??
         const <String>[],
     'settings': _readProviderSettings(),
+    // Which profiles keep their own list, and who owns what. Ids only.
+    if (sl.isRegistered<ProfileSources>())
+      'profileSources': sl<ProfileSources>().exportLists(),
   };
 
   // ── merge ──────────────────────────────────────────────────────────────────
@@ -146,6 +154,32 @@ class SourcesBackup {
   /// does not abort the rest. Returns a list of human-readable failure
   /// strings (empty on full success).
   Future<List<String>> merge(Map<String, dynamic> data) async {
+    // Restoring adds sources to the active profile's list. A profile on the main
+    // profile's list has none of its own — it would change the main profile's.
+    final profiles = sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>()
+        : null;
+    if (profiles != null && profiles.isLocked) {
+      return [SourcesLockedException.message];
+    }
+    final lists = data['profileSources'];
+    if (profiles == null || lists is! Map) {
+      // An older backup, with no per-profile lists: what it holds goes to the
+      // active profile, as it always did.
+      return _mergeSources(data);
+    }
+    // A newer backup carries every profile's lists. Install the sources without
+    // handing them to whoever is restoring, then apply the lists themselves.
+    final failures = await profiles.restoring(() => _mergeSources(data));
+    try {
+      await profiles.importLists(lists);
+    } catch (_) {
+      failures.add('Profile source lists');
+    }
+    return failures;
+  }
+
+  Future<List<String>> _mergeSources(Map<String, dynamic> data) async {
     final failures = <String>[];
 
     // JS provider repos -------------------------------------------------------
@@ -254,7 +288,8 @@ class SourcesBackup {
           }
           // installFromRepo never throws — [] means the install failed.
           final providers = await _ani.installFromRepo(entry);
-          if (providers.isEmpty) failures.add('Aniyomi extension: ${entry.name}');
+          if (providers.isEmpty)
+            failures.add('Aniyomi extension: ${entry.name}');
         }
       }
     }
@@ -340,7 +375,7 @@ class SourcesBackup {
     final lnreaderPkgs =
         (data['lnreaderPkgs'] as List?)?.cast<String>() ?? const <String>[];
     if (lnreaderPkgs.isNotEmpty && _lnr != null) {
-      final installedIds = _lnr.installed().map((m) => m.id).toSet();
+      final installedIds = _readLnReaderPkgs().toSet();
       final missing = lnreaderPkgs
           .where((id) => !installedIds.contains(id))
           .toList();
@@ -368,7 +403,13 @@ class SourcesBackup {
             continue;
           }
           try {
-            await _lnr.install(meta);
+            // Through the manager so the active profile gets it (and one already
+            // on the device is just switched on, with no download).
+            if (sl.isRegistered<LnReaderManager>()) {
+              await sl<LnReaderManager>().install(meta);
+            } else {
+              await _lnr.install(meta);
+            }
           } catch (_) {
             failures.add('Novel source: ${meta.name}');
           }
@@ -439,7 +480,9 @@ class SourcesBackup {
       final j = Map<String, dynamic>.from(raw);
       final sourceId = (j['name'] as String?) ?? '';
       if (sourceId.isEmpty) continue;
-      if (_registry.entryFor(sourceId) != null) continue; // already installed
+      // Already installed for this profile (a source another profile has is
+      // not skipped: installing it here just turns it on).
+      if (_registry.getAll().any((e) => e.name == sourceId)) continue;
       try {
         await _registry.install(
           sourceId: sourceId,
@@ -492,10 +535,43 @@ class SourcesBackup {
   /// provider install) is limited to [stepTimeout], so a dead repo or a
   /// stuck CloudStream runtime is recorded as a failure instead of holding
   /// up the rest of the restore.
+  ///
+  /// Per-profile sources work as in [merge]: a profile on the main profile's
+  /// list is refused, and a backup carrying every profile's lists adds its
+  /// sources without handing them to the restoring profile, then applies
+  /// those lists.
   Future<List<String>> mergeWithoutInstalls(
     Map<String, dynamic> data, {
     Duration stepTimeout = const Duration(seconds: 30),
   }) async {
+    final profiles = sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>()
+        : null;
+    if (profiles != null && profiles.isLocked) {
+      return [SourcesLockedException.message];
+    }
+    final lists = data['profileSources'];
+    if (profiles == null || lists is! Map) {
+      // An older backup: what it holds goes to the active profile.
+      return _mergeQuickPart(data, stepTimeout);
+    }
+    final failures = await profiles.restoring(
+      () => _mergeQuickPart(data, stepTimeout),
+    );
+    try {
+      await profiles.importLists(lists);
+    } catch (_) {
+      failures.add('Profile source lists');
+    }
+    return failures;
+  }
+
+  /// The body of [mergeWithoutInstalls]: repos, JS providers and per-source
+  /// settings, each network step limited to [stepTimeout].
+  Future<List<String>> _mergeQuickPart(
+    Map<String, dynamic> data,
+    Duration stepTimeout,
+  ) async {
     final failures = <String>[];
 
     final jsRepoUrls =
@@ -554,7 +630,9 @@ class SourcesBackup {
       final j = Map<String, dynamic>.from(raw);
       final sourceId = (j['name'] as String?) ?? '';
       if (sourceId.isEmpty) continue;
-      if (_registry.entryFor(sourceId) != null) continue;
+      // Already installed for this profile (a source another profile has is
+      // not skipped: installing it here just turns it on), as in [merge].
+      if (_registry.getAll().any((e) => e.name == sourceId)) continue;
       try {
         await _registry.install(
           sourceId: sourceId,
@@ -698,7 +776,8 @@ class SourcesBackup {
         (data['lnreaderPkgs'] as List?)?.whereType<String>() ??
         const <String>[];
     if (lnr != null && lnreaderPkgs.isNotEmpty && !cancelled()) {
-      final installedIds = lnr.installed().map((m) => m.id).toSet();
+      // The active profile's view, as in [merge].
+      final installedIds = _readLnReaderPkgs().toSet();
       final missing = lnreaderPkgs.where((id) => !installedIds.contains(id));
       if (missing.isNotEmpty) {
         final entriesById = <String, LnReaderPluginMeta>{};
@@ -725,7 +804,13 @@ class SourcesBackup {
               name: meta.name,
               failureLabel: 'Novel source: ${meta.name}',
               run: () async {
-                await lnr.install(meta);
+                // Through the manager so the active profile gets it (and one
+                // already on the device is just switched on), as in [merge].
+                if (sl.isRegistered<LnReaderManager>()) {
+                  await sl<LnReaderManager>().install(meta);
+                } else {
+                  await lnr.install(meta);
+                }
                 return true;
               },
             ),
@@ -793,6 +878,26 @@ class SourcesBackup {
       }
     }
 
+    // A backup carrying every profile's lists already applied them in
+    // [mergeWithoutInstalls], so its installs must not hand each source to
+    // the restoring profile as well: run each one with ownership claims off.
+    final profiles = sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>()
+        : null;
+    if (profiles != null && data['profileSources'] is Map) {
+      return SourceInstallPlan(
+        tasks: [
+          for (final t in tasks)
+            SourceInstallTask(
+              kind: t.kind,
+              name: t.name,
+              failureLabel: t.failureLabel,
+              run: () => profiles.restoring(t.run),
+            ),
+        ],
+        failures: failures,
+      );
+    }
     return SourceInstallPlan(tasks: tasks, failures: failures);
   }
 
@@ -906,50 +1011,90 @@ class SourcesBackup {
     final cs = _cs;
     if (cs == null) return const [];
     return [
-      for (final g in cs.repoGroups)
+      for (final g in cs.repoGroupsAll)
         for (final m in g.catalog)
-          if (cs.isPluginInstalled(m.internalName, repoUrl: g.url))
+          if (cs.isPluginInstalled(
+            m.internalName,
+            repoUrl: g.url,
+            anyProfile: true,
+          ))
             {'internalName': m.internalName, 'repoUrl': g.url},
     ];
   }
 
+  /// What the ACTIVE profile has, or everything on the device when [all] (a
+  /// backup of the whole device). Restore uses the profile's own view to decide
+  /// what is missing for the profile restoring. Without profiles (tests)
+  /// everything counts.
+  List<String> _mine(bool all, String ns, List<String> list) =>
+      all || !sl.isRegistered<ProfileSources>()
+      ? list
+      : sl<ProfileSources>().ownedOf(ns, list);
+
   /// Tracked Aniyomi repo base URLs (empty when the box isn't open).
-  List<String> _readAniyomiRepoUrls() => Hive.isBoxOpen(_aniReposBoxName)
-      ? Hive.box<String>(_aniReposBoxName).values.toList()
+  List<String> _readAniyomiRepoUrls({bool all = false}) =>
+      Hive.isBoxOpen(_aniReposBoxName)
+      ? _mine(
+          all,
+          ProfileSources.nsAniRepo,
+          Hive.box<String>(_aniReposBoxName).values.toList(),
+        )
       : const [];
 
   /// Installed Aniyomi extension package names (empty when the box isn't open).
-  List<String> _readAniyomiPkgs() =>
+  List<String> _readAniyomiPkgs({bool all = false}) =>
       Hive.isBoxOpen(AniyomiExtensionService.installedBoxName)
-      ? Hive.box<dynamic>(
-          AniyomiExtensionService.installedBoxName,
-        ).keys.map((k) => k.toString()).toList()
+      ? _mine(
+          all,
+          ProfileSources.nsAni,
+          Hive.box<dynamic>(
+            AniyomiExtensionService.installedBoxName,
+          ).keys.map((k) => k.toString()).toList(),
+        )
       : const [];
 
   /// Tracked Mihon repo base URLs (empty when the box isn't open).
-  List<String> _readMihonRepoUrls() => Hive.isBoxOpen(_mihonReposBoxName)
-      ? Hive.box<String>(_mihonReposBoxName).values.toList()
+  List<String> _readMihonRepoUrls({bool all = false}) =>
+      Hive.isBoxOpen(_mihonReposBoxName)
+      ? _mine(
+          all,
+          ProfileSources.nsMihonRepo,
+          Hive.box<String>(_mihonReposBoxName).values.toList(),
+        )
       : const [];
 
   /// Installed Mihon extension package names (empty when the box isn't open).
-  List<String> _readMihonPkgs() =>
+  List<String> _readMihonPkgs({bool all = false}) =>
       Hive.isBoxOpen(MihonExtensionService.installedBoxName)
-      ? Hive.box<dynamic>(
-          MihonExtensionService.installedBoxName,
-        ).keys.map((k) => k.toString()).toList()
+      ? _mine(
+          all,
+          ProfileSources.nsMihon,
+          Hive.box<dynamic>(
+            MihonExtensionService.installedBoxName,
+          ).keys.map((k) => k.toString()).toList(),
+        )
       : const [];
 
   /// Tracked LNReader repo index URLs (empty when the box isn't open).
-  List<String> _readLnReaderRepoUrls() => Hive.isBoxOpen(_lnrReposBoxName)
-      ? Hive.box<String>(_lnrReposBoxName).values.toList()
+  List<String> _readLnReaderRepoUrls({bool all = false}) =>
+      Hive.isBoxOpen(_lnrReposBoxName)
+      ? _mine(
+          all,
+          ProfileSources.nsLnrRepo,
+          Hive.box<String>(_lnrReposBoxName).values.toList(),
+        )
       : const [];
 
   /// Installed LNReader plugin ids (empty when the box isn't open).
-  List<String> _readLnReaderPkgs() =>
+  List<String> _readLnReaderPkgs({bool all = false}) =>
       Hive.isBoxOpen(LnReaderExtensionService.boxName)
-      ? Hive.box<Map>(
-          LnReaderExtensionService.boxName,
-        ).keys.map((k) => k.toString()).toList()
+      ? _mine(
+          all,
+          ProfileSources.nsLnr,
+          Hive.box<Map>(
+            LnReaderExtensionService.boxName,
+          ).keys.map((k) => k.toString()).toList(),
+        )
       : const [];
 
   /// Reads the `provider_settings` Hive box as `{compositeKey: settingsMap}`.

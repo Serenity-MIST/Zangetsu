@@ -2896,6 +2896,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get playMirror => 'Aynayı oynat';
 
   @override
+  String get chooseLinkFirst => 'Oynatmadan önce bağlantı seç';
+
+  @override
+  String get chooseLinkFirstSubtitle =>
+      'Her bölüm oynattığında bağlantı listesini göster';
+
+  @override
   String get chooseTheSourceBeforeItStarts => 'Başlamadan önce kaynağı seç';
 
   @override
@@ -4106,6 +4113,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get appSettingsBundle => 'Uygulama ayarları';
 
   @override
+  String get notificationsBundle => 'Bildirimler';
+
+  @override
+  String get subscribedShowsAndNotifications =>
+      'Abone olunan diziler ve bildirim listen';
+
+  @override
   String get playerSubtitlesQualityPreferences =>
       'Oynatıcı, altyazılar, kalite ve tercihler';
 
@@ -4414,6 +4428,9 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get repoUrlHint => 'https://.../repo.json';
+
+  @override
+  String get repoUrlOrShortcodeHint => 'Depo URL\'si veya kısa kod';
 
   @override
   String get customNameOptional => 'Özel ad (isteğe bağlı)';
@@ -5776,22 +5793,23 @@ class AppLocalizationsTr extends AppLocalizations {
       'Normal buffering is automatic; extra cache is separate. Applies to direct video streams in the experimental Android player. HLS/DASH keep their current buffering. Changes apply when you open the player again.';
 
   @override
-  String get androidNativeCache => 'Extra memory cache';
+  String get androidNativeCache =>
+      'Android Player Native Memory (Experimental)';
 
   @override
   String get androidNativeCacheDescription =>
-      'Extra read-ahead memory outside the Java heap. Limited by available device memory.';
+      'Keep playback buffers in native memory instead of the Java heap, so large files can buffer further without memory pressure. Use more RAM.';
 
   @override
   String get androidNativeCacheUnavailable =>
       'Native memory caching is unavailable on this device.';
 
   @override
-  String get androidDiskCache => 'Storage cache';
+  String get androidDiskCache => 'VOD Disk Cache';
 
   @override
   String get androidDiskCacheDescription =>
-      'Reuse video data on phone storage. Old cached data is removed when the limit is reached. At least 512 MB of free storage is kept.';
+      'Save the current progressive stream to disk. Seek-back stays instant past the memory buffer and short network drops keep playing. HLS and DASH are not cached.';
 
   @override
   String get androidCacheClear => 'Clear playback cache';
@@ -5820,6 +5838,127 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get portraitVideoEdgeToEdge => 'Edge-to-edge portrait video';
+
+  @override
+  String get customPosterSection => 'Özel Afiş Kaynağı';
+
+  @override
+  String get customPosterUse => 'Özel afişler kullan';
+
+  @override
+  String get customPosterUseSub =>
+      'Afişleri harici bir hizmetten gelen görsellerle değiştir';
+
+  @override
+  String get customPosterHideLabels => 'Özel afişlerde etiketleri gizle';
+
+  @override
+  String get customPosterHideLabelsSub =>
+      'Özel görseller genellikle kendi puanlarını içerir; üst üste binmemeleri için rozetlerimizi gizle';
+
+  @override
+  String customPosterHelp(String examples) {
+    return 'Harici bir hizmetten afiş URL kalıbı gir (ör. RPDB, PostersPlus). $examples gibi yer tutucular her başlık için değiştirilir. Bir yer tutucunun değeri yoksa orijinal afiş korunur.';
+  }
+
+  @override
+  String get customPosterUrlLabel => 'URL kalıbı';
+
+  @override
+  String get customPosterActive => 'Özel afiş kaynağı etkin';
+
+  @override
+  String get customPosterApplyTo => 'Özel afişleri uygula';
+
+  @override
+  String customPosterPlaceholders(String list, String optional, String pipe) {
+    return 'Desteklenen yer tutucular: $list. İsteğe bağlı biçim: $optional. Dikey çizgi sözdizimi: $pipe.';
+  }
+
+  @override
+  String get customPosterSurfaceHome => 'Ana sayfa satırları';
+
+  @override
+  String get customPosterSurfaceContinue => 'İzlemeye Devam Et';
+
+  @override
+  String get customPosterSurfaceCollections => 'Koleksiyonlar';
+
+  @override
+  String get customPosterSurfaceLibrary => 'Listem / Kitaplık';
+
+  @override
+  String get customPosterSurfaceSearch => 'Arama sonuçları';
+
+  @override
+  String get customPosterSurfaceDetails =>
+      'Ayrıntı ekranı (Öneriler, İlişkiler)';
+
+  @override
+  String get customBuffer => 'Özel Oynatma Arabellekleri';
+
+  @override
+  String get customBufferSummaryOn => 'Açık — kendi değerlerin';
+
+  @override
+  String get customBufferSummaryOff => 'Kapalı — varsayılan arabellek';
+
+  @override
+  String get customBufferDescription =>
+      'Oynatıcı arabelleğini geçersiz kıl. Kapalıyken oynatıcı normal arabelleğini kullanır.';
+
+  @override
+  String get customBufferWarning =>
+      'Bu değerler, oynatmadan önce ve oynatma sırasında ne kadar arabelleğe alındığını değiştirir. Çok küçük bir değer takılmalara, çok büyük bir değer daha fazla bellek kullanımına yol açabilir.';
+
+  @override
+  String get customBufMin => 'En Az Arabellek';
+
+  @override
+  String get customBufMax => 'En Çok Arabellek';
+
+  @override
+  String get customBufStart => 'Başlangıç Arabelleği';
+
+  @override
+  String get customBufRebuffer => 'Takılma Sonrası Arabellek';
+
+  @override
+  String get customBufBack => 'Geri Arabellek';
+
+  @override
+  String get customBufMemory => 'Hedef Arabellek Boyutu';
+
+  @override
+  String get customBufNote =>
+      'Başlangıç arabelleği ve takılma sonrası arabellek Android oynatıcısı için geçerlidir. mpv oynatıcısı en çok arabelleği ve bellek sınırını kullanır.';
+
+  @override
+  String get bufferAndCache => 'Arabellek ve önbellek';
+
+  @override
+  String get bufferAndCacheSummary =>
+      'Bellek, arabelleğe alma ve disk önbelleği';
+
+  @override
+  String get bufferSectionMemory => 'Bellek önbelleği';
+
+  @override
+  String get bufferSectionBuffer => 'Arabellek';
+
+  @override
+  String get bufferSectionDisk => 'Disk önbelleği';
+
+  @override
+  String bufferMemoryInfo(String gb, String mb) {
+    return 'Cihaz belleği: $gb GB. Güvenli arabellek sınırı: $mb MB.';
+  }
+
+  @override
+  String get bufferCacheSize => 'Önbellek Boyutu';
+
+  @override
+  String get bufferResetDefaults => 'Varsayılanlara sıfırla';
 
   @override
   String get noChaptersAvailableFromThisSource =>
@@ -6072,6 +6211,28 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get undo => 'Undo';
+
+  @override
+  String get notificationDeleted => 'Bildirim silindi';
+
+  @override
+  String get notificationsCleared => 'Bildirimler temizlendi';
+
+  @override
+  String get clearAllNotificationsQuestion => 'Tüm bildirimler temizlensin mi?';
+
+  @override
+  String get clearAllNotificationsMessage =>
+      'Bu, bu listedeki tüm bildirimleri kalıcı olarak kaldırır. Abone olduğun diziler kalır.';
+
+  @override
+  String installSourceForAlerts(String source) {
+    return 'Uyarı almak için $source yükle';
+  }
+
+  @override
+  String get installShowSourceForAlerts =>
+      'Uyarı almak için bu dizinin kaynağını yükle';
 
   @override
   String get catalogue => 'Catalogue';
@@ -7435,6 +7596,9 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get moveDown => 'Move down';
+
+  @override
+  String get arrangeTabs => 'Arrange tabs';
 
   @override
   String get moveToBottom => 'Move to bottom';

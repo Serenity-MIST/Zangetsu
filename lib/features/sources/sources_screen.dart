@@ -216,6 +216,10 @@ class _AniSourceRowState extends State<_AniSourceRow> {
         ? widget.source as AniyomiProvider
         : null;
     final pkg = aniProvider?.info.pkg;
+    // Another profile may still have it: then only this profile's copy goes.
+    if (pkg != null && !await sl<AniyomiManager>().releaseExtension(pkg)) {
+      return;
+    }
 
     if (pkg != null) {
       final failure = await AniyomiExtensionService.uninstall(pkg);
@@ -274,9 +278,12 @@ class _AniSourceRowState extends State<_AniSourceRow> {
     // installFromRepo never throws — it returns an empty list on failure —
     // so a failed download must be surfaced here rather than silently
     // reported as a success that clears the update badge.
+    // claim: false — an update replaces the file without adding the
+    // extension to this profile's list (per-profile sources).
     final providers = await AniyomiExtensionService().installFromRepo(
       update.entry,
       manager: sl<AniyomiManager>(),
+      claim: false,
     );
     if (providers.isEmpty) throw Exception('Update failed to install');
     sl<AniyomiManager>().clearUpdatesForPkg(update.pkg);

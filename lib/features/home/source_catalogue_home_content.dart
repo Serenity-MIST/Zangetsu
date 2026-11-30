@@ -19,6 +19,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/content_row.dart';
 import '../../core/ui/poster_card.dart';
+import '../../core/poster_source/custom_poster_prefs.dart';
 import '../../core/ui/row_skeleton.dart';
 import '../detail/detail_screen.dart';
 import '../search/browse_source_screen.dart' show canonicalTargetFor;
@@ -629,6 +630,7 @@ class SourceCatalogueHomeContentState
       return PosterCard(
         title: item.title,
         logoItem: item,
+        surface: CustomPosterSurface.home,
         imageUrl: item.cover,
         headers: item.coverHeaders,
         cellWidth: posterRowWidth(context),
