@@ -32,7 +32,6 @@ import '../../core/ui/source_switcher.dart';
 import 'aniyomi_sources_screen.dart';
 import 'bloc/sources_state.dart';
 import 'cloudstream_sources_screen.dart';
-import 'desktop_sources_manager.dart';
 import 'stremio_sources_screen.dart';
 import 'lnreader_sources_screen.dart';
 import 'mangayomi_sources_screen.dart';
@@ -64,17 +63,6 @@ const Widget _kChevron = Icon(
 // keep small local tints here — same "@ ~15%" recipe as AppColors.accentSoft.
 const _csBlue = Color(0xFF4D9DFF);
 const _aniGreen = Color(0xFF4DD68C);
-
-/// The page an "add / manage sources" entry point opens (Settings >
-/// Providers, Home's no-sources prompt, a source catalogue's empty state).
-///
-/// On Windows (not the TV layout) that is the two-pane desktop Sources
-/// manager, the same page as the sidebar Sources icon, with a Back button
-/// since it is pushed. Everywhere else it is the Providers hub, exactly as
-/// before.
-Widget providersEntryScreen() => useDesktopSourcesManager
-    ? const DesktopSourcesManager(showBack: true)
-    : const ProvidersHubScreen();
 
 /// Provider ecosystem navigation with live installed/update counts.
 /// Windows settings use graphite controls; phone and TV retain their layouts.

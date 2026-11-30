@@ -134,18 +134,28 @@ VideoSource downloadedVideoSource(DownloadRecord record) {
     // Windows: the record's own list when its files exist; otherwise the
     // subtitle files saved next to the video (some downloads have them on disk
     // but an empty list in their record, which left the player with nothing
-    // to show). Other platforms use the record's list as saved.
-    subtitles: [
-      for (final subtitle
-          in defaultTargetPlatform == TargetPlatform.windows
-              ? playableSubtitlesFor(record)
-              : record.subtitles)
-        Subtitle(
-          url: subtitle.path,
-          lang: subtitle.lang,
-          label: subtitle.label,
-          isDefault: subtitle.isDefault,
-        ),
-    ],
+    // to show). Files that hold no cue (empty or header-only) are left out,
+    // so the viewer is never offered a track that shows nothing and the
+    // player's subtitle backfill sees the episode as missing subtitles.
+    // Other platforms use the record's list as saved.
+    subtitles: offlineSubtitleTracks(
+      defaultTargetPlatform == TargetPlatform.windows
+          ? usableSubtitlesFor(record)
+          : record.subtitles,
+    ),
   );
 }
+
+/// The player's subtitle tracks for saved subtitle files: each file path
+/// becomes the track's address, with its language, label and default flag.
+/// Used when a downloaded episode opens and when a subtitle backfill adds
+/// tracks to one that is already playing.
+List<Subtitle> offlineSubtitleTracks(Iterable<OfflineSubtitle> saved) => [
+  for (final subtitle in saved)
+    Subtitle(
+      url: subtitle.path,
+      lang: subtitle.lang,
+      label: subtitle.label,
+      isDefault: subtitle.isDefault,
+    ),
+];

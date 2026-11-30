@@ -1967,6 +1967,8 @@ class _DetailViewState extends State<_DetailView>
   /// leaves the rest resolving in the background, so a chooser built from it
   /// often shows one server out of several — you'd be picking from a list that
   /// isn't finished. Waiting costs a few seconds and shows the real choice.
+  /// Pass [fast] only when the caller keeps adding mirrors afterwards (the
+  /// phone/TV live mirror sheet).
   Future<List<VideoSource>> _resolveWithProgress(
     Episode ep, {
     bool fast = false,
@@ -2547,29 +2549,44 @@ class _DetailViewState extends State<_DetailView>
           await _openPlayer(episodes, index, detail, category);
           return;
         }
-        // Fast resolve: cached/prefetched links are instant, a cold one returns
-        // on the first usable link. The sheet opens with that and the rest of
-        // the mirrors are added as they land (see _pollMoreMirrors).
-        final sources = await _resolveWithProgress(ep, fast: true);
+        // Phone/TV: fast resolve; cached/prefetched links are instant, a cold
+        // one returns on the first usable link. The sheet opens with that and
+        // the rest of the mirrors are added as they land (see
+        // _pollMoreMirrors). Windows waits for the full resolve behind the
+        // progress dialog and opens the panel with the complete list, as it
+        // always did: waiting costs a few seconds and shows the real choice.
+        final sources = await _resolveWithProgress(
+          ep,
+          fast: !_windowsDesktopUi,
+        );
         if (!mounted) return;
         if (sources.isEmpty) {
           showAppToast(context, context.l10n.noSourcesFoundForThisEpisode);
           return;
         }
-        final live = ValueNotifier<List<VideoSource>>(sources);
-        final loadingMore = ValueNotifier<bool>(true);
-        var closed = false;
-        unawaited(_pollMoreMirrors(ep, live, loadingMore, () => closed));
-        final picked = await showMirrorSheet(
-          context,
-          episodeLabel: label,
-          sources: sources,
-          live: live,
-          loadingMore: loadingMore,
-        );
-        closed = true;
-        live.dispose();
-        loadingMore.dispose();
+        final VideoSource? picked;
+        if (_windowsDesktopUi) {
+          picked = await showMirrorSheet(
+            context,
+            episodeLabel: label,
+            sources: sources,
+          );
+        } else {
+          final live = ValueNotifier<List<VideoSource>>(sources);
+          final loadingMore = ValueNotifier<bool>(true);
+          var closed = false;
+          unawaited(_pollMoreMirrors(ep, live, loadingMore, () => closed));
+          picked = await showMirrorSheet(
+            context,
+            episodeLabel: label,
+            sources: sources,
+            live: live,
+            loadingMore: loadingMore,
+          );
+          closed = true;
+          live.dispose();
+          loadingMore.dispose();
+        }
         if (picked == null || !mounted) return;
         // The pick applies to this episode and nothing else — no label saved.
         // Remembering it meant re-finding the mirror by label on the next
@@ -3021,11 +3038,14 @@ class _DetailViewState extends State<_DetailView>
     final availableCategories = available.isEmpty ? [category] : available;
 
     // Titles with a picker launch the version shown in the episode list.
+    // Windows has no on-page picker, so it launches the remembered or default
+    // version as it always did.
     final preferred =
         sl<TitlePrefsStore>().category(widget.item.sourceId, widget.item.url) ??
         sl<PlaybackPrefs>().defaultCategory;
     final launchCategory =
-        !showSubDubFor(detail) && availableCategories.contains(preferred)
+        (_windowsDesktopUi || !showSubDubFor(detail)) &&
+            availableCategories.contains(preferred)
         ? preferred
         : category;
 

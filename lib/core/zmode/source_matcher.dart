@@ -7,6 +7,7 @@ import '../provider/cf_solve_needed.dart';
 import '../repository/source_repository.dart';
 import 'match_store.dart';
 import 'playback_resolver.dart' show SweepReason;
+import 'source_reachability.dart';
 import 'zmode_ids.dart';
 import 'zmode_source_prefs.dart';
 import 'video_identity.dart';
@@ -53,11 +54,21 @@ class SourceMatcher {
     required ZSourcePrefs prefs,
     required List<({String id, String name})> Function(ZKind) candidates,
     List<({String id, String name})> Function(ZKind)? sweepCandidates,
+    SourceReachability? reachability,
   }) : _sources = sources,
        _store = store,
        _prefs = prefs,
        _candidates = candidates,
-       _sweepCandidates = sweepCandidates ?? candidates;
+       _sweepCandidates = sweepCandidates ?? candidates,
+       _reach = reachability ?? SourceReachability.instance;
+
+  /// Windows: sources whose site could not be reached recently, moved to the
+  /// end of Auto Resolve sweeps (see [SourceReachability]).
+  final SourceReachability _reach;
+
+  /// The reachability marks this matcher records, shared with the playback
+  /// resolver so both sweeps reorder from the same failures.
+  SourceReachability get reachability => _reach;
 
   final SourceRepository _sources;
   final MatchStore _store;
@@ -195,6 +206,8 @@ class SourceMatcher {
       try {
         final revision = CfSolveNeeded.sourceRevision(sourceId);
         final results = await _sources.search(q, sourceId: sourceId);
+        // Windows: the site answered, so it is reachable again.
+        if (preferredIsTryFirst) _reach.markReachable(sourceId);
         if (abandoned?.call() ?? false) return null;
         if (CfSolveNeeded.sourceRevision(sourceId) != revision) {
           final url = CfSolveNeeded.urlFor(sourceId);
@@ -216,6 +229,12 @@ class SourceMatcher {
           if (host.isNotEmpty) {
             CfSolveNeeded.needsSolve(host, e.url, sourceId: sourceId);
           }
+        }
+        // Windows: a site that could not even be connected to is marked, so
+        // the next sweeps ask it last instead of waiting out its timeout
+        // first (see [SourceReachability]).
+        if (preferredIsTryFirst && SourceReachability.isUnreachableError(e)) {
+          _reach.markUnreachable(sourceId);
         }
         debugPrint('[zmode] $sourceId search THREW for "$q": $e');
         return null;
@@ -539,7 +558,22 @@ class SourceMatcher {
         abandoned: abandoned,
       );
     }
-    final sweep = _sweepCandidates(c.kind);
+    var sweep = _sweepCandidates(c.kind);
+    // Windows: sites that could not be reached recently are asked last, so a
+    // dead site no longer costs its whole connect timeout before the first
+    // live one is even asked. Order is otherwise the user's own; the marked
+    // ones are still asked, just after everything else.
+    if (preferredIsTryFirst) {
+      await _reach.ensureLoaded();
+      final reordered = _reach.deprioritize(sweep, (s) => s.id);
+      if (!identical(reordered, sweep)) {
+        debugPrint(
+          '[source-matcher] _resolve · asking last (unreachable recently): '
+          '${sweep.where((s) => _reach.isMarked(s.id)).map((s) => s.id).join(",")}',
+        );
+        sweep = reordered;
+      }
+    }
 
     // Reading first tries the last successful source as a priority hint.
     // Manga Auto Resolve also verifies that the matched title has chapters;

@@ -47,7 +47,6 @@ import 'package:watch_app/core/zmode/match_store.dart';
 import 'package:watch_app/core/zmode/zmode_ids.dart';
 import 'package:watch_app/features/auth/auth_cubit.dart';
 import 'package:watch_app/features/profiles/viewer_profiles_screen.dart';
-import 'package:watch_app/features/settings/connected_services_screen.dart';
 import 'package:watch_app/features/settings/contributors_screen.dart';
 import 'package:watch_app/features/settings/discord_settings_screen.dart';
 import 'package:watch_app/features/settings/download_location_screen.dart';
@@ -59,7 +58,6 @@ import 'package:watch_app/features/settings/reader_settings_screen.dart';
 import 'package:watch_app/features/settings/settings_screen.dart';
 import 'package:watch_app/features/settings/window_system_settings_screen.dart';
 import 'package:watch_app/l10n/app_localizations.dart';
-import 'package:watch_app/l10n/ui_strings.dart';
 
 /// Font size, weight, line height and colour of a text as it is drawn.
 typedef TextLook = ({
@@ -562,8 +560,7 @@ void main() {
       await same('Interface', title, twoLines);
     }
     for (final (section, title) in const [
-      // Upstream renamed the Account row to its section title.
-      ('account', 'Connected services'),
+      ('account', 'Connections'),
       ('sources', 'Providers'),
       ('downloads', 'Downloads'),
       ('downloads', 'Storage'),
@@ -962,21 +959,15 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Opens the connected services page (trackers and Discord) from the
-  /// Account section, tapping its row when the section shows a row list.
+  /// Opens the Connections page (trackers) from the Windows Account section.
   Future<void> openConnections(WidgetTester tester) async {
     await openSection(tester, 'account');
-    if (find.byType(ConnectedServicesScreen).evaluate().isEmpty) {
-      await openRow(
-        tester,
-        settingsSectionTitle(l10n, SettingsSection.account),
-      );
-    }
+    await openRow(tester, l10n.connections);
   }
 
   /// The pages, each with the page widget it shows and how it is opened.
   final otherPages = <(String, Type, Future<void> Function(WidgetTester))>[
-    ('Connections', ConnectedServicesScreen, openConnections),
+    ('Connections', ConnectionsScreen, openConnections),
     for (final tracker in const [
       'AniList',
       'MyAnimeList',
@@ -995,7 +986,7 @@ void main() {
       'Discord',
       DiscordSettingsScreen,
       (tester) async {
-        await openConnections(tester);
+        await openSection(tester, 'account');
         await openRow(tester, l10n.discord);
       },
     ),
@@ -1098,7 +1089,7 @@ void main() {
     final reader = await measureRow(tester, 'Click zones');
 
     await openConnections(tester);
-    expect(textRect(tester, 'Watch tracking').left, 260);
+    expect(textRect(tester, l10n.connectionsBlurb).left, 260);
     // The tracker page: the account summary right under the header, the
     // rows in the Reader columns, the note where the titles start.
     await openRow(tester, 'Simkl');
@@ -1122,7 +1113,7 @@ void main() {
     expect(connect.subtitle, reader.subtitle);
     expect(connect.subtitleLook, reader.subtitleLook);
 
-    await openConnections(tester);
+    await openSection(tester, 'account');
     await openRow(tester, l10n.discord);
     final blurb = find.text(l10n.discordPresenceBlurb);
     await tester.scrollUntilVisible(
@@ -1158,9 +1149,15 @@ void main() {
     expect(row.width, kDesktopSettingsContentMaxWidth);
 
     // Profiles & account: a settings section title instead of its own small
-    // heading, and the note in the cards' column. Upstream moved the account
-    // rows to the Account section, so this page only has the Profiles title.
+    // heading, and the note in the cards' column.
     await openProfiles(tester);
+    expect(
+      find.ancestor(
+        of: find.text('Account'),
+        matching: find.byType(SettingsSectionLabel),
+      ),
+      findsOneWidget,
+    );
     expect(
       find.ancestor(
         of: find.text('Profiles'),

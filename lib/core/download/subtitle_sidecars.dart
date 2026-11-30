@@ -105,6 +105,79 @@ List<OfflineSubtitle> discoverSubtitleSidecars(String videoPath) {
   );
 }
 
+/// Biggest subtitle file read in full by [subtitleFileHasCues]. Anything larger
+/// is a real subtitle track (an empty or header-only file is a few hundred
+/// bytes), so it is accepted without reading.
+const int _cueCheckReadLimit = 4 * 1024 * 1024;
+
+/// True when [text] (the content of a subtitle file named with extension
+/// [extension], e.g. `.vtt`) holds at least one line to show.
+///
+/// A WebVTT merged from HLS segments that carried no cues, or a reply that
+/// was only a header, is a "subtitle" that shows nothing; it must not count
+/// as the episode having subtitles. WebVTT and SRT need a `-->` timing line,
+/// ASS/SSA a `Dialogue:` line. Other formats (MicroDVD `.sub`) only need
+/// some text.
+bool subtitleTextHasCues(String text, String extension) {
+  if (text.trim().isEmpty) return false;
+  // An HTML error page saved as a subtitle is never a track.
+  final head = text.trimLeft();
+  if (head.length >= 5 &&
+      (head.substring(0, 5).toLowerCase() == '<html' ||
+          head.substring(0, 5).toLowerCase() == '<!doc')) {
+    return false;
+  }
+  switch (extension.toLowerCase()) {
+    case '.vtt':
+    case '.srt':
+      return text.contains('-->');
+    case '.ass':
+    case '.ssa':
+      return text.contains('Dialogue:');
+    default:
+      return true;
+  }
+}
+
+/// True when the subtitle file at [path] exists and holds at least one line
+/// to show (see [subtitleTextHasCues]). Unreadable files count as empty.
+bool subtitleFileHasCues(String path) {
+  if (path.isEmpty) return false;
+  final file = File(path);
+  try {
+    if (!file.existsSync()) return false;
+    final length = file.lengthSync();
+    if (length == 0) return false;
+    if (length > _cueCheckReadLimit) return true;
+    // Byte-wise: the markers are ASCII, so the file's encoding does not
+    // matter; dropping NULs also reads UTF-16 files.
+    final text = String.fromCharCodes(
+      file.readAsBytesSync(),
+    ).replaceAll('\u0000', '');
+    return subtitleTextHasCues(text, p.extension(path));
+  } on FileSystemException {
+    return false;
+  }
+}
+
+/// The subtitles of [record] that would actually show something: the same
+/// list as [playableSubtitlesFor], without files that hold no cue (empty,
+/// header-only or an error page). Empty means the episode has no usable
+/// subtitles and a backfill should fetch them.
+List<OfflineSubtitle> usableSubtitlesFor(DownloadRecord record) {
+  final saved = [
+    for (final s in record.subtitles)
+      if (subtitleFileHasCues(s.path)) s,
+  ];
+  if (saved.isNotEmpty) return saved;
+  final path = record.filePath;
+  if (path == null || path.isEmpty) return const [];
+  return [
+    for (final s in discoverSubtitleSidecars(path))
+      if (subtitleFileHasCues(s.path)) s,
+  ];
+}
+
 /// The subtitles to use for [record]: its own saved list when those files
 /// still exist, otherwise whatever [discoverSubtitleSidecars] finds next to the
 /// video. Never returns entries whose file is missing.

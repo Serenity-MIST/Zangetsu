@@ -776,6 +776,10 @@ String? desktopShapedArt(
       ? (url: usual, fallback: null)
       : (url: tmdb, fallback: usual);
   if (defaultTargetPlatform != TargetPlatform.windows) return art;
+  // Wide cards are only pinned once their TMDB backdrop is known. Pinning
+  // the first answer (taken before any lookup had finished) kept landscape
+  // cards on the portrait poster for the whole session.
+  if (wide && art.fallback == null) return art;
   // The first choice for this card in this session is kept (see
   // [DesktopArtPins]), so Home's preloader and the drawn card always ask
   // for the same picture even when a TMDB lookup finishes in between.
@@ -848,6 +852,123 @@ Object? _desktopLatchKey(
     : '${wide ? 'wide|' : ''}${item.sourceId}|${item.url}|'
           '${art.fallback ?? art.url}';
 
+/// Windows: whether a wide (landscape) card of [item] that shows [shownUrl]
+/// is still on the portrait poster while a TMDB backdrop may yet be found.
+///
+/// True only when [item] has no landscape picture of its own (no landscape
+/// poster and no banner), [shownUrl] is that portrait picture, TMDB can map
+/// the title ([TmdbPosterService.keyFor]) and no backdrop is known yet. Such
+/// a card is neither latched nor pinned, and takes its backdrop as soon as
+/// it is found (see [DesktopBackdropWatch]). Cards already on wide art,
+/// Stremio items, protected source covers, adult and id-less titles always
+/// get false, so they keep the poster over its blurred fill. Phone and TV
+/// always get false.
+bool desktopWideArtAwaitsBackdrop(
+  MediaItem? item, {
+  required String? shownUrl,
+  Map<String, String>? headers,
+}) {
+  if (defaultTargetPlatform != TargetPlatform.windows) return false;
+  if (item == null || item.sourceId == 'stremio') return false;
+  String? clean(String? url) =>
+      url == null || url.trim().isEmpty ? null : url.trim();
+  if (clean(item.landscapePoster) != null || clean(item.banner) != null) {
+    return false;
+  }
+  final shown = clean(shownUrl);
+  if (shown == null) return false;
+  // A TMDB picture or a local file is never swapped.
+  final uri = Uri.tryParse(shown);
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return false;
+  }
+  if (uri.host == 'image.tmdb.org') return false;
+  if (TmdbPosterService.keyFor(item, headers: headers) == null) return false;
+  final service = desktopTmdbPictures();
+  if (service == null) return false;
+  return service.cachedBackdropPath(item, headers: headers) == null;
+}
+
+/// Windows: rebuilds a wide (landscape) card that is still on the portrait
+/// poster once its TMDB backdrop is found, so it then shows the backdrop
+/// (see [desktopWideArtAwaitsBackdrop]). It listens to
+/// [TmdbPosterService.backdropsFound] only while [waiting] is true and stops
+/// after the rebuild, so a card already on wide art is never swapped.
+/// Elsewhere (or when [waiting] is false) it just builds [builder] once.
+class DesktopBackdropWatch extends StatefulWidget {
+  /// Watches the backdrop of [item] for the card [builder] draws.
+  const DesktopBackdropWatch({
+    super.key,
+    required this.item,
+    required this.waiting,
+    required this.builder,
+    this.headers,
+  });
+
+  /// The title whose backdrop is awaited.
+  final MediaItem item;
+
+  /// Whether the card is on its portrait poster awaiting a backdrop.
+  final bool waiting;
+
+  /// The headers the backdrop lookup is keyed with (the card's cover headers).
+  final Map<String, String>? headers;
+
+  /// Builds the card; called again once the backdrop is found.
+  final WidgetBuilder builder;
+
+  @override
+  State<DesktopBackdropWatch> createState() => _DesktopBackdropWatchState();
+}
+
+/// State of [DesktopBackdropWatch]: holds the found-backdrop listener.
+class _DesktopBackdropWatchState extends State<DesktopBackdropWatch> {
+  /// Found-backdrop counter listened to while the card waits.
+  ValueListenable<int>? _found;
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(DesktopBackdropWatch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _listen();
+  }
+
+  /// Listens for found backdrops only while the card is waiting for one.
+  void _listen() {
+    final found = widget.waiting ? desktopTmdbPictures()?.backdropsFound : null;
+    if (identical(found, _found)) return;
+    _found?.removeListener(_backdropFound);
+    _found = found?..addListener(_backdropFound);
+  }
+
+  /// A backdrop was found somewhere: rebuilds the card when it is this one's.
+  void _backdropFound() {
+    if (!mounted) return;
+    final path = desktopTmdbPictures()?.cachedBackdropPath(
+      widget.item,
+      headers: widget.headers,
+    );
+    if (path == null) return;
+    _found?.removeListener(_backdropFound);
+    _found = null;
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _found?.removeListener(_backdropFound);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context);
+}
+
 /// The artwork a desktop shelf card shows for a catalogue [item], with the
 /// usual picture it replaced (see [desktopShapedArtChoice]).
 ({String? url, String? fallback}) _desktopItemArt(
@@ -856,6 +977,30 @@ Object? _desktopLatchKey(
 }) => item.sourceId == 'stremio'
     ? (url: stremioPosterImage(item, landscape: wide), fallback: null)
     : desktopShapedArtChoice(item, wide: wide, chosen: item.cover);
+
+/// Whether a shelf card of [item] drawing [art] is a landscape card still on
+/// its portrait poster awaiting a TMDB backdrop (see
+/// [desktopWideArtAwaitsBackdrop]).
+bool _itemArtAwaitsBackdrop(
+  MediaItem item,
+  ({String? url, String? fallback}) art, {
+  required bool wide,
+}) =>
+    wide &&
+    art.fallback == null &&
+    desktopWideArtAwaitsBackdrop(
+      item,
+      shownUrl: art.url,
+      headers: item.coverHeaders,
+    );
+
+/// Windows: whether the [desktopPosterCardForItem] card of [item] is a
+/// landscape card ([wide]) still on its portrait poster while its TMDB
+/// backdrop may yet be found. Home wraps such cards in a
+/// [DesktopBackdropWatch] so they show the backdrop once it arrives.
+bool desktopShelfCardAwaitsBackdrop(MediaItem item, {required bool wide}) =>
+    wide &&
+    _itemArtAwaitsBackdrop(item, _desktopItemArt(item, wide: wide), wide: wide);
 
 /// The picture [desktopPosterCardForItem] loads for [item] and the headers it
 /// sends, so Home can load it ahead of time. Both go through
@@ -885,6 +1030,9 @@ DesktopMediaCard desktopPosterCardForItem(
 }) {
   final wide = posterLayout(context) == PosterCardLayout.wide;
   final art = _desktopItemArt(item, wide: wide);
+  // A landscape card still on its portrait poster is not latched, so it
+  // takes the TMDB backdrop once found (see [DesktopBackdropWatch]).
+  final awaiting = _itemArtAwaitsBackdrop(item, art, wide: wide);
   return desktopPosterCard(
     context,
     title: item.title,
@@ -892,7 +1040,7 @@ DesktopMediaCard desktopPosterCardForItem(
     titleInside: posterTitleInside(context, wide: wide),
     artUrl: art.url,
     fallbackArtUrl: art.fallback,
-    latchKey: _desktopLatchKey(item, art, wide: wide),
+    latchKey: awaiting ? null : _desktopLatchKey(item, art, wide: wide),
     sourceImageUrl: item.cover,
     headers: item.coverHeaders,
     logoItem: item,

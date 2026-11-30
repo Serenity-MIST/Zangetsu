@@ -53,25 +53,33 @@ class ExtensionInstallFailure implements Exception {
       final reason = switch (error.type) {
         DioExceptionType.connectionTimeout ||
         DioExceptionType.receiveTimeout ||
-        DioExceptionType.sendTimeout =>
-          l10n.installFailTimedOut,
-        DioExceptionType.connectionError =>
-          l10n.installFailBlocked,
-        DioExceptionType.badCertificate =>
-          l10n.installFailCertificate,
+        DioExceptionType.sendTimeout => l10n.installFailTimedOut,
+        DioExceptionType.connectionError => l10n.installFailBlocked,
+        DioExceptionType.badCertificate => l10n.installFailCertificate,
         DioExceptionType.badResponse when status == 404 =>
           l10n.installFailNotFound,
         DioExceptionType.badResponse when status == 403 || status == 429 =>
           l10n.installFailRefused('$status'),
-        DioExceptionType.badResponse =>
-          l10n.installFailServerError('${status ?? '?'}'),
+        DioExceptionType.badResponse => l10n.installFailServerError(
+          '${status ?? '?'}',
+        ),
         _ => l10n.downloadFailed,
       };
       return ExtensionInstallFailure(reason, details: details);
     }
     if (error is PlatformException) {
       final text = '${error.code} ${error.message ?? ''}'.toLowerCase();
-      if (error.code == 'DESKTOP_RUNTIME' || text.contains('engine')) {
+      // The engine answered but no source in the package could be built
+      // ("Extension could not create a compatible mihon source. Check
+      // extension-engine.log."). It mentions the engine's log file, yet the
+      // engine is running: the extension itself did not load.
+      if (text.contains('could not create a compatible')) {
+        return ExtensionInstallFailure(
+          appL10n.installFailNotLoaded,
+          details: details,
+        );
+      }
+      if (error.code == 'DESKTOP_RUNTIME' || _engineDown.hasMatch(text)) {
         return ExtensionInstallFailure(
           appL10n.installFailEngineNotRunning,
           details: details,
@@ -101,10 +109,7 @@ class ExtensionInstallFailure implements Exception {
       );
     }
     if (error is FileSystemException) {
-      return ExtensionInstallFailure(
-        appL10n.installFailDisk,
-        details: details,
-      );
+      return ExtensionInstallFailure(appL10n.installFailDisk, details: details);
     }
     if (error is SocketException || error is HttpException) {
       return ExtensionInstallFailure(
@@ -117,6 +122,14 @@ class ExtensionInstallFailure implements Exception {
       details: details,
     );
   }
+
+  /// Lower-case error texts that really mean the extension engine is down
+  /// (missing, not started, stopped). A bare mention of "engine", such as
+  /// the engine's log file name, is not enough.
+  static final RegExp _engineDown = RegExp(
+    r'engine (is )?(missing|not running|not started|not ready|did not start|'
+    r'failed to start|could not start|stopped|exited|crashed|unavailable)',
+  );
 
   /// Full text of [error]; Dio and platform errors carry more than toString.
   static String _describe(Object error) {

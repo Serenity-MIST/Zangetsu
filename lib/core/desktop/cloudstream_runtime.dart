@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:hive/hive.dart';
 import 'package:path/path.dart' as p;
 import '../hive/safe_box.dart';
+import '../logging/app_logger.dart';
 import '../platform/app_paths.dart';
 import 'cloudstream_catalog.dart';
 import 'cloudstream_link_sessions.dart';
@@ -59,6 +60,112 @@ class DesktopCloudStream {
   /// Settings opened by the user may remain visible; unsolicited plugin UI
   /// from a background search is still closed without stealing focus.
   final Set<String> _settingsPlugins = {};
+
+  /// Calls (and background link collections) still running, so an idle
+  /// shutdown never stops the engine under one of them.
+  int _inFlight = 0;
+
+  /// When the engine was last used (a call finished, or it finished
+  /// starting). Null before the first use.
+  DateTime? _lastUsed;
+
+  /// An idle shutdown still waiting for the old Java process to exit; a new
+  /// start waits for it so two engines never share the data folder.
+  Future<void>? _stopping;
+
+  /// True while the next start may be a cold one: the first start of the
+  /// app session, and the start after an idle shutdown (20+ minutes later
+  /// the runtime files may have left the disk cache again). Only a restart
+  /// right after a crash keeps the shorter [restartTimeout].
+  bool _coldStartNext = true;
+
+  /// True while the start in progress was begun by a quiet setup warm-up
+  /// and no real call has joined it: its failure is then only logged, so
+  /// opening the Sources page never raises the failure notice by itself.
+  bool _quietStart = false;
+
+  /// How long a cold engine start (see [_coldStartNext]) may take to answer.
+  /// A cold Java start on a slow or busy PC (antivirus scanning the runtime,
+  /// a disk still waking up) took over 20 seconds on a tester's PC, so a
+  /// cold start gets a minute while the existing loading state shows.
+  static const firstStartTimeout = Duration(seconds: 60);
+
+  /// How long a restart right after a crash may take, as before: the
+  /// runtime files are warm in the disk cache by then.
+  static const restartTimeout = Duration(seconds: 20);
+
+  /// The answer limit the next engine start will use.
+  @visibleForTesting
+  Duration get nextStartTimeout =>
+      _coldStartNext ? firstStartTimeout : restartTimeout;
+
+  /// True while a Java engine is running.
+  bool get isRunning => _engine?.isRunning == true;
+
+  /// True while a call, a background link collection or a start is running.
+  bool get isBusy => _inFlight > 0 || _starting != null;
+
+  /// When the engine was last used, or null before its first use.
+  DateTime? get lastUsed => _lastUsed;
+
+  /// Whether any CloudStream plugin is installed (reads the stored list
+  /// without starting Java).
+  Future<bool> hasInstalledPlugins() async {
+    await _store();
+    return _installed.isNotEmpty;
+  }
+
+  /// Starts the engine ahead of use (Home just appeared, the Sources page
+  /// opened, a restore is about to install plugins), so the first search or
+  /// install does not wait for Java. Joins a start already running.
+  ///
+  /// With [quiet] (a setup warm-up for a user with no CloudStream plugins
+  /// yet) a failed start is only logged, not listed in the failure notice;
+  /// the first real use still reports it as before.
+  Future<void> warmUp({bool quiet = false}) => _track(() async {
+    await _store();
+    await _mutation;
+    await _ready(quiet: quiet && _installed.isEmpty);
+  });
+
+  /// Stops the engine to free its memory when nothing used it for [idle]
+  /// and nothing is running on it. The next call starts it again, reloading
+  /// every installed plugin, exactly as after a crash. Returns true when it
+  /// stopped the engine. Waits for installs and removals in progress.
+  Future<bool> stopIfIdle(Duration idle, {DateTime? now}) => _serial(() async {
+    final engine = _engine;
+    if (engine == null || !engine.isRunning || isBusy) return false;
+    final last = _lastUsed;
+    if (last != null && (now ?? DateTime.now()).difference(last) < idle) {
+      return false;
+    }
+    _engine = null;
+    _links.clear();
+    _linkSessions.clear();
+    // The restart may be much later, with cold runtime files: give it the
+    // long first-start limit again.
+    _coldStartNext = true;
+    final stopping = engine.dispose().catchError((Object _) {});
+    _stopping = stopping;
+    try {
+      await stopping;
+    } finally {
+      if (identical(_stopping, stopping)) _stopping = null;
+    }
+    return true;
+  });
+
+  /// Runs [action] counted as engine use: an idle shutdown waits while it
+  /// runs, and the idle clock restarts when it ends.
+  Future<T> _track<T>(Future<T> Function() action) async {
+    _inFlight++;
+    try {
+      return await action();
+    } finally {
+      _inFlight--;
+      _lastUsed = DateTime.now();
+    }
+  }
 
   /// Opens installed-plugin metadata without starting the Java process.
   Future<Box<dynamic>> _store() => _openingStore ??= _openStore().catchError((
@@ -187,10 +294,26 @@ class DesktopCloudStream {
     return cleared;
   }
 
-  /// Joins concurrent startup calls and reuses a running engine.
-  Future<Cs3Engine> _ready() async {
+  /// Joins concurrent startup calls and reuses a running engine. A [quiet]
+  /// caller starting the engine marks the start quiet; any other caller
+  /// (starting or joining) makes it report failures as usual.
+  Future<Cs3Engine> _ready({bool quiet = false}) async {
     if (_engine?.isRunning == true) return _engine!;
-    return _starting ??= _start().whenComplete(() => _starting = null);
+    if (_starting == null) {
+      _quietStart = quiet;
+    } else if (!quiet) {
+      _quietStart = false;
+    }
+    return _starting ??= _startAfterStop().whenComplete(
+      () => _starting = null,
+    );
+  }
+
+  /// Lets an idle shutdown's old process exit first, then starts.
+  Future<Cs3Engine> _startAfterStop() async {
+    final stopping = _stopping;
+    if (stopping != null) await stopping;
+    return _start();
   }
 
   /// Ecosystem name used in the extension load-failure notice.
@@ -261,7 +384,8 @@ class DesktopCloudStream {
       unawaited(_event(engine, event));
     });
     try {
-      final hello = await engine.hello().timeout(const Duration(seconds: 20));
+      final hello = await engine.hello().timeout(nextStartTimeout);
+      _coldStartNext = false;
       // An older engine jar has no link events: then links are loaded
       // exactly as before (wait for every link, then answer).
       _linkEvents = hello['linkEvents'] == true;
@@ -286,11 +410,19 @@ class DesktopCloudStream {
         }
       }
       _engine = engine;
+      _lastUsed = DateTime.now();
       return engine;
     } catch (error) {
       // The engine itself did not start: every CloudStream source is gone,
       // so list that in the startup notice too (production runtime only).
-      if (engineFactory == null) {
+      // A quiet setup warm-up (no plugins installed, nothing waiting on it)
+      // only logs: the first real use reports it as before.
+      if (_quietStart) {
+        AppLogger.instance.log(
+          '[extensions] CloudStream engine warm-up failed: $error',
+          level: 'W',
+        );
+      } else if (engineFactory == null) {
         _registerRetry();
         ExtensionLoadFailures.report(
           ExtensionLoadFailure(
@@ -457,7 +589,12 @@ class DesktopCloudStream {
 
   /// Dispatches the existing Android host method names to the desktop engine.
   /// Browsing starts Java lazily; installs/removals share the mutation queue.
-  Future<dynamic> call(String method, [dynamic arguments]) async {
+  /// Every call counts as use for the idle shutdown.
+  Future<dynamic> call(String method, [dynamic arguments]) =>
+      _track(() => _call(method, arguments));
+
+  /// The dispatch behind [call].
+  Future<dynamic> _call(String method, [dynamic arguments]) async {
     await _store();
     final args = arguments is Map
         ? Map<String, dynamic>.from(arguments)
@@ -590,12 +727,16 @@ class DesktopCloudStream {
           return _linkSessions.load(
             '${args['name']}|${args['data']}',
             fast: args['fast'] == true,
-            call: (tag) => engine.loadLinks(
-              name,
-              '${args['data']}',
-              timeoutMs: 60000,
-              plugin: plugin,
-              tag: tag,
+            // Tracked: the engine keeps collecting links after this call
+            // returns, and an idle shutdown must not cut that off.
+            call: (tag) => _track(
+              () => engine.loadLinks(
+                name,
+                '${args['data']}',
+                timeoutMs: 60000,
+                plugin: plugin,
+                tag: tag,
+              ),
             ),
             cancel: engine.cancelLinks,
           );
@@ -698,24 +839,47 @@ Map<String, dynamic> adaptCloudStreamLinks(Map<String, dynamic> result) => {
   'done': true,
 };
 
+/// Largest heap the CloudStream engine may grow to, in megabytes, for a PC
+/// with [systemMemoryMb] of installed memory (0 when unknown).
+///
+/// Big plugins need far more than small ones: StreamPlay registers hundreds
+/// of extractors while it loads and ran out of a 512 MB heap ("Java heap
+/// space", engine exit code 3). The limit is a quarter of the PC's memory
+/// (Java's own default share), never below [cloudStreamMinHeapMb] so big
+/// plugins always fit and never above [cloudStreamMaxHeapMb] so one engine
+/// cannot take over a large PC. Unknown memory gets
+/// [cloudStreamUnknownHeapMb]. This is only a ceiling: the heap starts small
+/// and grows only as far as the loaded plugins really need (see
+/// [cloudStreamJvmArgs]). Examples: 4 GB -> 1024, 8 GB -> 2048,
+/// 16 GB and more -> 3072.
+int cloudStreamHeapMb(int systemMemoryMb) {
+  if (systemMemoryMb <= 0) return cloudStreamUnknownHeapMb;
+  return (systemMemoryMb ~/ 4).clamp(cloudStreamMinHeapMb, cloudStreamMaxHeapMb);
+}
+
+/// Smallest CloudStream heap limit, in megabytes (see [cloudStreamHeapMb]).
+const cloudStreamMinHeapMb = 1024;
+
+/// Largest CloudStream heap limit, in megabytes (see [cloudStreamHeapMb]).
+const cloudStreamMaxHeapMb = 3072;
+
+/// CloudStream heap limit when the PC's memory could not be read.
+const cloudStreamUnknownHeapMb = 1536;
+
 /// Java options for the Windows CloudStream engine, chosen from the PC's
 /// installed memory in megabytes (0 when unknown).
 ///
-/// Without them Java may grow to a quarter of all memory (about 2 GB on an
-/// 8 GB laptop) and rarely hands memory back. On a PC with 8 GB or less the
-/// heap is capped at 512 MB; everywhere else (and when the size is unknown)
-/// it gets 1 GB so large plugin sets still fit. The simple serial collector
-/// suits this one-request-at-a-time engine, and the free-ratio options let
-/// the heap shrink back after a busy search so Windows gets the memory again.
+/// The heap limit comes from [cloudStreamHeapMb]. The simple serial
+/// collector suits this one-request-at-a-time engine, and the free-ratio
+/// options keep the heap close to what is really in use and let it shrink
+/// back after a busy search, so a high limit does not mean high memory use.
 ///
 /// If the heap still runs out, Java normally keeps a broken engine running.
 /// ExitOnOutOfMemoryError makes it quit instead, so the next search or link
 /// request starts a fresh engine rather than failing until the app restarts.
 List<String> cloudStreamJvmArgs(int systemMemoryMb) {
-  final lowMemory =
-      systemMemoryMb > 0 && systemMemoryMb <= DesktopMemory.lowMemoryLimitMb;
   return [
-    lowMemory ? '-Xmx512m' : '-Xmx1024m',
+    '-Xmx${cloudStreamHeapMb(systemMemoryMb)}m',
     '-Xms32m',
     '-XX:+UseSerialGC',
     '-XX:MinHeapFreeRatio=10',

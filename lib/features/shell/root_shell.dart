@@ -158,6 +158,10 @@ class _RootShellState extends State<RootShell>
   /// Extra Windows destinations do not alter the shared mobile dock schema.
   String? _desktopPage;
 
+  /// Data profile the open in-frame Windows page belongs to; a change of
+  /// profile closes the page so the tab underneath shows again.
+  String? _desktopPageProfileId;
+
   /// Shows the in-frame Windows page [page] (Schedule, Genres, History, ...)
   /// over the current tab.
   void _selectDesktopPage(String page) {
@@ -341,16 +345,23 @@ class _RootShellState extends State<RootShell>
     activeDockTab: _selectedTab,
     deferStartupPrompts: true,
   );
+
+  /// The Profile tab. Windows stays on the Profile tab after a switch (the
+  /// picker is a plain page there); phone/TV jump to Home and defer the tabs.
   late final _profilePage = ViewerProfileHomeScreen(
-    onProfileSelected: () {
-      setState(() => _deferTabsForPicker = true);
-      _onTabSelected(DockTab.home);
-    },
-    onPickerClosed: () {
-      if (mounted && _deferTabsForPicker) {
-        setState(() => _deferTabsForPicker = false);
-      }
-    },
+    onProfileSelected: _windowsUi
+        ? null
+        : () {
+            setState(() => _deferTabsForPicker = true);
+            _onTabSelected(DockTab.home);
+          },
+    onPickerClosed: _windowsUi
+        ? null
+        : () {
+            if (mounted && _deferTabsForPicker) {
+              setState(() => _deferTabsForPicker = false);
+            }
+          },
   );
   SearchScreen _searchPage = const SearchScreen(showBack: false);
 
@@ -717,6 +728,11 @@ class _RootShellState extends State<RootShell>
     final profileId = sl.isRegistered<ViewerProfileStore>()
         ? sl<ViewerProfileStore>().dataProfileId
         : 'default';
+    // A profile switch closes the in-frame page (History, Schedule, ...).
+    if (_desktopPageProfileId != null && _desktopPageProfileId != profileId) {
+      _desktopPage = null;
+    }
+    _desktopPageProfileId = profileId;
     return DesktopShellWorkspace(
       active: _tab,
       activeShortcut: _desktopPage,

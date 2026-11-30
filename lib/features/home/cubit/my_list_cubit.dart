@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/models/media_item.dart';
@@ -126,7 +128,10 @@ class MyListCubit extends Cubit<List<MyListEntry>> {
     final flat = [
       for (final m in _store.all()) MyListEntry(m, _status.statusOf(m)),
     ];
-    final next = _collapseGroups(flat);
+    // Windows keeps one flat card per title (no series stacks).
+    final next = defaultTargetPlatform == TargetPlatform.windows
+        ? flat
+        : _collapseGroups(flat);
     if (_unchanged(state, next)) return;
     emit(next);
   }

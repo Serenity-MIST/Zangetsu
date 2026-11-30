@@ -1,6 +1,106 @@
 // Skip pills, round buttons, the bar capsule and the centre transport discs.
 part of 'player_screen.dart';
 
+/// The Windows skip pill (Skip / Skip Recap): a bordered rectangle with a
+/// fade-and-slide entrance that stays visible for the whole skip interval.
+/// On Windows the skip runs on the mouse press itself.
+class _SkipButton extends StatefulWidget {
+  /// Creates the pill with its [label] and the [onTap] skip action.
+  const _SkipButton({super.key, required this.label, required this.onTap});
+
+  /// The text on the pill ('Skip' or 'Skip Recap').
+  final String label;
+
+  /// Jumps past the current skip interval.
+  final VoidCallback onTap;
+
+  @override
+  State<_SkipButton> createState() => _SkipButtonState();
+}
+
+/// Runs the entrance animation and the press scale for [_SkipButton].
+class _SkipButtonState extends State<_SkipButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 340),
+  )..forward();
+  bool _pressed = false;
+
+  /// Windows: the skip runs on the mouse press itself (see [build]).
+  bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: CurvedAnimation(parent: _ctrl, curve: Curves.easeOut),
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.45),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic)),
+        child: AnimatedScale(
+          scale: _pressed ? 0.94 : 1,
+          duration: const Duration(milliseconds: 110),
+          curve: Curves.easeOut,
+          child: Material(
+            color: Colors.black.withValues(alpha: 0.38),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: BorderSide(
+                color: Colors.white.withValues(alpha: 0.6),
+                width: 1.2,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            // Windows: skip on the primary-button press, not on release.
+            // The player rebuilds often while it plays (position ticks,
+            // controls showing or hiding); a rebuild or a moved pill
+            // between press and release used to drop the tap, so a click
+            // sometimes did nothing. The InkWell stays for the hover and
+            // press look only.
+            child: Listener(
+              onPointerDown: _windows
+                  ? (e) {
+                      if (e.buttons & kPrimaryMouseButton == 0) return;
+                      AppLogger.instance.log('[skip] pressed: ${widget.label}');
+                      widget.onTap();
+                    }
+                  : null,
+              child: InkWell(
+                onTap: _windows ? () {} : widget.onTap,
+                onTapDown: (_) => setState(() => _pressed = true),
+                onTapCancel: () => setState(() => _pressed = false),
+                onTapUp: (_) => setState(() => _pressed = false),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    widget.label,
+                    style: AppText.body.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class PlayerSegmentSkipButton extends StatefulWidget {
   const PlayerSegmentSkipButton({
     super.key,
@@ -51,7 +151,10 @@ class _PlayerSegmentSkipButtonState extends State<PlayerSegmentSkipButton>
       animation: _timer,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        child: Text(widget.label, style: labelStyle.copyWith(color: Colors.white)),
+        child: Text(
+          widget.label,
+          style: labelStyle.copyWith(color: Colors.white),
+        ),
       ),
       builder: (context, label) {
         if (_timer.isCompleted && !widget.controlsVisible) {
@@ -122,10 +225,12 @@ class _SkipFillClipper extends CustomClipper<Rect> {
   final double progress;
 
   @override
-  Rect getClip(Size size) => Rect.fromLTWH(0, 0, size.width * progress, size.height);
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width * progress, size.height);
 
   @override
-  bool shouldReclip(_SkipFillClipper oldClipper) => progress != oldClipper.progress;
+  bool shouldReclip(_SkipFillClipper oldClipper) =>
+      progress != oldClipper.progress;
 }
 
 // MegaSkip — Aniyomi-style manual "jump forward N seconds" pill. A compact,

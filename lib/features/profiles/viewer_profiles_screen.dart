@@ -3,8 +3,11 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:hive/hive.dart';
 
 import '../../core/app_mode.dart';
@@ -17,6 +20,7 @@ import '../../core/profiles/profile_pin_store.dart';
 import '../../core/profiles/viewer_profile.dart';
 import '../../core/profiles/viewer_profile_avatar.dart';
 import '../../core/profiles/profile_lock_store.dart';
+import '../../core/profiles/synced_profile_lock_store.dart';
 import '../../core/ui/desktop_docked_panel.dart' show desktopPanelsEnabled;
 import '../../core/ui/desktop_settings_surface.dart';
 import '../player/desktop_floating_player.dart';
@@ -25,6 +29,7 @@ import 'profile_unlock.dart';
 import '../../core/profiles/profile_picker_artwork.dart';
 import '../../core/app_config.dart';
 import '../auth/auth_cubit.dart';
+import '../auth/auth_screens.dart' show ProfileAccountSection;
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/image_fade.dart';
@@ -58,17 +63,29 @@ String _pickerBackdropUrl(String url) {
 
 enum _RecoveryAction { dismiss, restore }
 
+/// Route that shows the "Who's watching" picker. Phone and TV open it
+/// instantly and fade it out; Windows keeps the normal page transition with
+/// a 300ms close, as it always had.
 class ProfilePickerRoute extends MaterialPageRoute<void> {
+  /// Picker route built by [builder]; [reduceMotion] drops the fade-out.
   ProfilePickerRoute({required super.builder, required this.reduceMotion});
 
+  /// True when the system asks for fewer animations.
   final bool reduceMotion;
 
-  @override
-  Duration get transitionDuration => Duration.zero;
+  /// Windows keeps the default page transition for the picker.
+  static bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
 
   @override
-  Duration get reverseTransitionDuration =>
-      reduceMotion ? Duration.zero : const Duration(milliseconds: 160);
+  Duration get transitionDuration =>
+      _windows ? super.transitionDuration : Duration.zero;
+
+  @override
+  Duration get reverseTransitionDuration => _windows
+      ? const Duration(milliseconds: 300)
+      : reduceMotion
+      ? Duration.zero
+      : const Duration(milliseconds: 160);
 
   @override
   Widget buildTransitions(
@@ -76,7 +93,9 @@ class ProfilePickerRoute extends MaterialPageRoute<void> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) => FadeTransition(opacity: animation, child: child);
+  ) => _windows
+      ? super.buildTransitions(context, animation, secondaryAnimation, child)
+      : FadeTransition(opacity: animation, child: child);
 }
 
 class ViewerProfilesScreen extends StatefulWidget {
@@ -120,6 +139,10 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
   ({ViewerProfile profile, Rect origin, double diameter})? _flyingAvatar;
   final _pickerBounds = GlobalKey();
   bool _selecting = false;
+
+  /// Windows: the "on this device only" restore prompt has been offered on
+  /// this screen, so it is not shown twice.
+  bool _recoveryPromptShown = false;
   Set<String> _lockedProfileIds = {};
   int _lockBadgeLoad = 0;
   bool _managingProfiles = false;
@@ -157,6 +180,19 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
   @override
   void initState() {
     super.initState();
+    // Windows: offer to restore a profile that is only on this PC, on every
+    // profiles screen, as it always did. Phone/TV use the Recover tiles.
+    if (desktopPanelsEnabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            _recoveryPromptShown ||
+            _profiles.recoverableProfiles.isEmpty) {
+          return;
+        }
+        _recoveryPromptShown = true;
+        unawaited(_promptForRecovery(_profiles.recoverableProfiles.first));
+      });
+    }
     _pickerEntrance = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 700),
@@ -205,7 +241,10 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
     }
   }
 
+  /// Phone/TV: loads which profiles are locked for the picker badges.
+  /// Windows skips it; its [ProfileLockBadge] reads the saved status live.
   Future<void> _refreshLockBadges() async {
+    if (defaultTargetPlatform == TargetPlatform.windows) return;
     if (!sl.isRegistered<ProfileLockStore>()) return;
     final request = ++_lockBadgeLoad;
     final owner = _profiles.ownerKey;
@@ -319,7 +358,9 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
             label: hasPin
                 ? context.l10n.changePinEllipsis
                 : context.l10n.setPinEllipsis,
-            icon: hasPin ? Icons.lock_reset_rounded : Icons.lock_outline_rounded,
+            icon: hasPin
+                ? Icons.lock_reset_rounded
+                : Icons.lock_outline_rounded,
             onTap: () => unawaited(_manageDesktopLock(profile)),
           ),
         if (!profile.isDefault) ...[
@@ -423,8 +464,12 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
     }
   }
 
+  /// Where the tapped avatar sits, so it can glide to the centre while the
+  /// profile loads. Null (no glide) on Windows, which closes the picker with
+  /// the avatar Hero flying straight to the shell.
   ({Rect origin, double diameter})? _captureAvatar(BuildContext? context) {
-    if (widget.onSelected == null ||
+    if (defaultTargetPlatform == TargetPlatform.windows ||
+        widget.onSelected == null ||
         MediaQuery.disableAnimationsOf(this.context) ||
         context?.mounted != true) {
       return null;
@@ -468,8 +513,13 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
     if (mounted) setState(() => _flyingAvatar = null);
   }
 
+  /// Adds the phone/TV lock badge to [avatar] when [profile] is locked.
+  /// Windows draws its own live [ProfileLockBadge] inside the avatar instead.
   Widget _withLockBadge(ViewerProfile profile, Widget avatar) {
-    if (!_lockedProfileIds.contains(profile.id)) return avatar;
+    if (defaultTargetPlatform == TargetPlatform.windows ||
+        !_lockedProfileIds.contains(profile.id)) {
+      return avatar;
+    }
     return Stack(
       children: [
         avatar,
@@ -757,35 +807,37 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
         // restores, Esc means Later).
         : desktopPanelsEnabled
         ? ((await showDesktopConfirm(
-                  context,
-                  title: title,
-                  message: body,
-                  confirmLabel: 'Restore to cloud',
-                  cancelLabel: 'Later',
-                ))
+                context,
+                title: title,
+                message: body,
+                confirmLabel: 'Restore to cloud',
+                cancelLabel: 'Later',
+              ))
               ? _RecoveryAction.restore
               : null)
         : await showDialog<_RecoveryAction>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: const Text(body),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Later'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, _RecoveryAction.dismiss),
-            child: const Text('Don’t ask again'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, _RecoveryAction.restore),
-            child: const Text('Restore to cloud'),
-          ),
-        ],
-      ),
-    );
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(title),
+              content: const Text(body),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Later'),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      Navigator.pop(context, _RecoveryAction.dismiss),
+                  child: const Text('Don’t ask again'),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      Navigator.pop(context, _RecoveryAction.restore),
+                  child: const Text('Restore to cloud'),
+                ),
+              ],
+            ),
+          );
     if (!mounted || _profiles.ownerKey != owner || action == null) return;
     if (action == _RecoveryAction.dismiss) {
       await _profiles.dismissRecovery(profile.id, owner: owner);
@@ -855,8 +907,8 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
 
     // Windows settings: laid out like the Reader page. The page shares the
     // settings background, the cards stand in the shared settings column
-    // (no extra inset of their own) and the profiles group gets a settings
-    // section title. Phone and TV keep their layout.
+    // (no extra inset of their own) and the account and profile groups get
+    // the settings section titles. Phone and TV keep their layout.
     final desktop = DesktopSettingsScope.contains(context);
     // Text outside the cards: in the cards' column on Windows, where the
     // section titles start.
@@ -882,7 +934,24 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
               ? DesktopSettingsScope.listPadding(context, top: 4, bottom: 28)
               : const EdgeInsets.fromLTRB(16, 12, 16, 36),
           children: [
-            if (desktop) const SettingsSectionLabel('Profiles', first: true),
+            // Windows: the account (photo, name, email, Log out) sits above
+            // the profiles, as on the 'Profiles & account' card.
+            if (desktop && sl.isRegistered<AuthCubit>()) ...[
+              const SettingsSectionLabel('Account', first: true),
+              SettingsCard(
+                children: [
+                  BlocProvider.value(
+                    value: sl<AuthCubit>(),
+                    child: const ProfileAccountSection(),
+                  ),
+                ],
+              ),
+            ],
+            if (desktop)
+              SettingsSectionLabel(
+                'Profiles',
+                first: !sl.isRegistered<AuthCubit>(),
+              ),
             aside(
               const EdgeInsets.fromLTRB(4, 4, 4, 12),
               top: 0,
@@ -1581,7 +1650,7 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
                     profileId: profile.id,
                     diameter: 64,
                     fill: viewerProfileAvatarColor(profile.avatar),
-                    shape: _profileAvatarOutline,
+                    shape: _windowsListAvatarShape,
                     onTap: () => _switchTo(profile),
                     child: ProfileAvatarFace(
                       profile: profile,
@@ -1815,7 +1884,7 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
                 profileId: profile.id,
                 diameter: diameter,
                 fill: fill,
-                shape: _profileAvatarOutline,
+                shape: _windowsGridAvatarShape,
                 onTap: () => _switchTo(
                   profile,
                   avatarContext: isTv
@@ -1894,21 +1963,29 @@ class _ViewerProfilesScreenState extends State<ViewerProfilesScreen>
       // Windows (acct-7): focusable tile with a ring, Enter/Space opens,
       // arrows move, right-click / Menu key opens Edit / PIN / Delete, and a
       // tooltip names the profile, its kind, its lock and its number key.
-      return _DesktopPickerTile(
-        key: ValueKey('desktop-picker-tile-${profile.id}'),
-        autofocus: autofocus,
-        semanticLabel: context.l10n.selectProfileNamed(profile.name),
-        tooltip: [
-          profile.name,
-          if (profile.isKids) context.l10n.kidsProfile,
-          if (_lockedProfileIds.contains(profile.id)) context.l10n.pinProtected,
-          if (position < 9) context.l10n.pressNToChoose(position + 1),
-        ].join('\n'),
-        onActivate: () => _activateDesktopProfile(profile),
-        onMenu: (position, anchor) => unawaited(
-          _openDesktopProfileMenu(profile, position: position, anchor: anchor),
+      // The lock line follows the saved lock status live, like the badge.
+      return _ProfileLockStatus(
+        profileId: profile.id,
+        builder: (locked) => _DesktopPickerTile(
+          key: ValueKey('desktop-picker-tile-${profile.id}'),
+          autofocus: autofocus,
+          semanticLabel: context.l10n.selectProfileNamed(profile.name),
+          tooltip: [
+            profile.name,
+            if (profile.isKids) context.l10n.kidsProfile,
+            if (locked) context.l10n.pinProtected,
+            if (position < 9) context.l10n.pressNToChoose(position + 1),
+          ].join('\n'),
+          onActivate: () => _activateDesktopProfile(profile),
+          onMenu: (position, anchor) => unawaited(
+            _openDesktopProfileMenu(
+              profile,
+              position: position,
+              anchor: anchor,
+            ),
+          ),
+          builder: content,
         ),
-        builder: content,
       );
     }
     return content(false);
@@ -2194,6 +2271,22 @@ const _profileAvatarOutline = CircleBorder(
   side: BorderSide(color: Color(0xFF2B3137), width: 2.8),
 );
 
+/// Avatar outline in the picker grid: Windows keeps its faint white ring,
+/// phone and TV use [_profileAvatarOutline].
+ShapeBorder get _windowsGridAvatarShape =>
+    defaultTargetPlatform == TargetPlatform.windows
+    ? CircleBorder(
+        side: BorderSide(color: AppColors.textPrimary.withValues(alpha: 0.25)),
+      )
+    : _profileAvatarOutline;
+
+/// Avatar outline in the picker list rows: Windows keeps a plain circle,
+/// phone and TV use [_profileAvatarOutline].
+ShapeBorder get _windowsListAvatarShape =>
+    defaultTargetPlatform == TargetPlatform.windows
+    ? const CircleBorder()
+    : _profileAvatarOutline;
+
 class _ProfileAvatarTapTarget extends StatefulWidget {
   const _ProfileAvatarTapTarget({
     super.key,
@@ -2232,6 +2325,37 @@ class _ProfileAvatarTapTargetState extends State<_ProfileAvatarTapTarget>
   @override
   void initState() {
     super.initState();
+    if (_windowsAvatar) {
+      // Windows keeps its press bounce: dip, overshoot, settle (260ms).
+      _controller = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 260),
+      );
+      _scale = TweenSequence<double>([
+        TweenSequenceItem(
+          tween: Tween<double>(
+            begin: 1,
+            end: 0.94,
+          ).chain(CurveTween(curve: Curves.easeOutCubic)),
+          weight: 25,
+        ),
+        TweenSequenceItem(
+          tween: Tween<double>(
+            begin: 0.94,
+            end: 1.05,
+          ).chain(CurveTween(curve: Curves.easeOutBack)),
+          weight: 35,
+        ),
+        TweenSequenceItem(
+          tween: Tween<double>(
+            begin: 1.05,
+            end: 1,
+          ).chain(CurveTween(curve: Curves.easeInOutCubic)),
+          weight: 40,
+        ),
+      ]).animate(_controller);
+      return;
+    }
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 160),
@@ -2247,6 +2371,10 @@ class _ProfileAvatarTapTargetState extends State<_ProfileAvatarTapTarget>
       ),
     ]).animate(_controller);
   }
+
+  /// Windows keeps its own avatar press bounce, Hero curve and lock badge;
+  /// phone and TV use the newer ones.
+  bool get _windowsAvatar => defaultTargetPlatform == TargetPlatform.windows;
 
   Future<void> runSelection() async {
     if (_activating) return;
@@ -2267,69 +2395,191 @@ class _ProfileAvatarTapTargetState extends State<_ProfileAvatarTapTarget>
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: widget.diameter,
-    child: Listener(
-      onPointerDown: (_) {
-        if (!_activating) {
-          _releaseAnimation = null;
-          _controller.animateTo(
-            0.25,
-            duration: const Duration(milliseconds: 65),
-            curve: Curves.easeOutCubic,
-          );
-        }
-      },
-      onPointerUp: (_) {
-        if (!_activating) _releaseAnimation ??= _controller.forward();
-      },
-      onPointerCancel: (_) {
-        _releaseAnimation = null;
-        if (!_activating) {
-          _controller.animateBack(
-            0,
-            duration: const Duration(milliseconds: 100),
-            curve: Curves.easeOutCubic,
-          );
-        }
-      },
-      child: ScaleTransition(
-        key: ValueKey('profile-avatar-${widget.profileId}'),
-        scale: _scale,
-        child: Hero(
-          key: _faceKey,
-          tag: viewerProfileHeroTag(widget.profileId),
-          curve: Curves.linear,
-          flightShuttleBuilder: (_, _, _, fromHeroContext, _) => FittedBox(
-            key: const ValueKey('profile-flight-avatar'),
-            fit: BoxFit.contain,
-            child: (fromHeroContext.widget as Hero).child,
+  Widget build(BuildContext context) {
+    if (!_windowsAvatar) {
+      return SizedBox.square(dimension: widget.diameter, child: _avatar());
+    }
+    return SizedBox.square(
+      dimension: widget.diameter,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(child: _avatar()),
+          // Small lock on profiles that ask for a PIN. Ignores pointer input
+          // so the whole avatar stays one tap target.
+          Positioned(
+            right: -2,
+            bottom: -2,
+            child: IgnorePointer(
+              child: ProfileLockBadge(profileId: widget.profileId),
+            ),
           ),
-          child: Material(
-            key: ValueKey('profile-avatar-fill-${widget.profileId}'),
-            color: widget.fill,
-            shape: widget.shape,
-            clipBehavior: Clip.antiAlias,
-            child: InkResponse(
-              key: ValueKey('profile-avatar-ink-${widget.profileId}'),
-              containedInkWell: true,
-              highlightShape: BoxShape.circle,
-              customBorder: widget.shape,
-              radius: widget.diameter / 2,
-              splashColor: AppColors.textPrimary.withValues(alpha: 0.28),
-              highlightColor: AppColors.textPrimary.withValues(alpha: 0.10),
-              canRequestFocus: widget.focusable,
-              onTap: runSelection,
-              child: SizedBox.square(
-                dimension: widget.diameter,
-                child: Center(child: widget.child),
-              ),
+        ],
+      ),
+    );
+  }
+
+  /// The pressable avatar face with its Hero and ink.
+  Widget _avatar() => Listener(
+    onPointerDown: (_) {
+      if (!_activating) {
+        _releaseAnimation = null;
+        _controller.animateTo(
+          0.25,
+          duration: const Duration(milliseconds: 65),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    },
+    onPointerUp: (_) {
+      if (!_activating) _releaseAnimation ??= _controller.forward();
+    },
+    onPointerCancel: (_) {
+      _releaseAnimation = null;
+      if (!_activating) {
+        _controller.animateBack(
+          0,
+          duration: const Duration(milliseconds: 100),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    },
+    child: ScaleTransition(
+      key: ValueKey('profile-avatar-${widget.profileId}'),
+      scale: _scale,
+      child: Hero(
+        key: _faceKey,
+        tag: viewerProfileHeroTag(widget.profileId),
+        curve: _windowsAvatar ? Curves.fastOutSlowIn : Curves.linear,
+        flightShuttleBuilder: (_, _, _, fromHeroContext, _) => FittedBox(
+          key: const ValueKey('profile-flight-avatar'),
+          fit: BoxFit.contain,
+          child: (fromHeroContext.widget as Hero).child,
+        ),
+        child: Material(
+          key: ValueKey('profile-avatar-fill-${widget.profileId}'),
+          color: widget.fill,
+          shape: widget.shape,
+          clipBehavior: Clip.antiAlias,
+          child: InkResponse(
+            key: ValueKey('profile-avatar-ink-${widget.profileId}'),
+            containedInkWell: true,
+            highlightShape: BoxShape.circle,
+            customBorder: widget.shape,
+            radius: widget.diameter / 2,
+            splashColor: AppColors.textPrimary.withValues(alpha: 0.28),
+            highlightColor: AppColors.textPrimary.withValues(alpha: 0.10),
+            canRequestFocus: widget.focusable,
+            onTap: runSelection,
+            child: SizedBox.square(
+              dimension: widget.diameter,
+              child: Center(child: widget.child),
             ),
           ),
         ),
       ),
     ),
   );
+}
+
+/// Windows: small lock shown on a profile that has a PIN — the synced account
+/// lock as this PC last saw it, or an old PC-only PIN not yet moved. Pops in
+/// and out as locks change. Draws nothing elsewhere (phone/TV keep upstream's
+/// picker) or when no lock store is registered (tests).
+class ProfileLockBadge extends StatelessWidget {
+  /// Badge for the profile with [profileId].
+  const ProfileLockBadge({super.key, required this.profileId});
+
+  /// The profile whose lock this badge shows.
+  final String profileId;
+
+  @override
+  Widget build(BuildContext context) {
+    if (defaultTargetPlatform != TargetPlatform.windows) {
+      return const SizedBox.shrink();
+    }
+    final legacy = sl.isRegistered<ProfilePinStore>()
+        ? sl<ProfilePinStore>()
+        : null;
+    final locks = sl.isRegistered<ProfileLockStore>()
+        ? sl<ProfileLockStore>()
+        : null;
+    final synced = locks is SyncedProfileLockStore ? locks : null;
+    if (legacy == null && synced == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: Listenable.merge([?legacy, ?synced?.statusChanges]),
+      builder: (_, _) => FutureBuilder<bool?>(
+        // Saved status only: no network request per avatar.
+        future: synced?.cachedLocked(profileId),
+        builder: (_, cached) => _badge(
+          (legacy?.isLocked(profileId) ?? false) || cached.data == true,
+        ),
+      ),
+    );
+  }
+
+  /// The round lucide lock, scaled in when [locked] and out when not.
+  Widget _badge(bool locked) => AnimatedScale(
+    scale: locked ? 1 : 0,
+    duration: const Duration(milliseconds: 180),
+    curve: Curves.easeOutBack,
+    child: Container(
+      key: ValueKey('profile-lock-$profileId'),
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A1A23),
+        shape: BoxShape.circle,
+        border: Border.all(color: const Color(0xFF3C2D3A)),
+      ),
+      child: Center(
+        child: SvgPicture.asset(
+          'assets/icons/lucide/lock.svg',
+          width: 11,
+          height: 11,
+          colorFilter: const ColorFilter.mode(
+            Color(0xFFE3C6EA),
+            BlendMode.srcIn,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Rebuilds with whether [profileId] has a PIN as this PC last saw it (the
+/// synced lock's saved status, or an old PC-only PIN). No network request,
+/// same source as [ProfileLockBadge]. Used for the Windows picker tooltip.
+class _ProfileLockStatus extends StatelessWidget {
+  /// Lock status for [profileId], handed to [builder].
+  const _ProfileLockStatus({required this.profileId, required this.builder});
+
+  /// The profile whose lock status is read.
+  final String profileId;
+
+  /// Builds the child from the current lock status.
+  final Widget Function(bool locked) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final legacy = sl.isRegistered<ProfilePinStore>()
+        ? sl<ProfilePinStore>()
+        : null;
+    final locks = sl.isRegistered<ProfileLockStore>()
+        ? sl<ProfileLockStore>()
+        : null;
+    final synced = locks is SyncedProfileLockStore ? locks : null;
+    if (legacy == null && synced == null) return builder(false);
+    return ListenableBuilder(
+      listenable: Listenable.merge([?legacy, ?synced?.statusChanges]),
+      builder: (_, _) => FutureBuilder<bool?>(
+        future: synced?.cachedLocked(profileId),
+        builder: (_, cached) => builder(
+          (legacy?.isLocked(profileId) ?? false) || cached.data == true,
+        ),
+      ),
+    );
+  }
 }
 
 /// Windows picker (acct-7): position (0-based) chosen by a number key, from

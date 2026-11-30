@@ -432,7 +432,11 @@ class HlsDownloader {
     Map<String, String> headers, {
     bool Function()? canceled,
     String? preferredLanguage,
+    bool alwaysSave = false,
   }) async {
+    // [alwaysSave]: pick with [downloadSubtitleSaveSelection] (English plus the
+    // preferred language, or every track when only a few are offered) instead
+    // of the single best track, so `off` still saves subtitles.
     final out = <({String lang, String label, bool isDefault, String vtt})>[];
     try {
       final master = await _fetchText(masterUrl, headers);
@@ -440,6 +444,13 @@ class HlsDownloader {
       final tracks = parseHlsSubtitles(master, masterUrl);
       final selected = preferredLanguage == null
           ? tracks
+          : alwaysSave
+          ? downloadSubtitleSaveSelection(
+              tracks,
+              preferredLanguage,
+              language: (track) => track.lang,
+              label: (track) => track.label,
+            )
           : downloadSubtitleSelection(
               tracks,
               preferredLanguage,

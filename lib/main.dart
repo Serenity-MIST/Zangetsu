@@ -22,6 +22,7 @@ import 'core/app_mode.dart';
 import 'core/backup/auto_backup_runner.dart';
 import 'core/boot_network.dart';
 import 'core/desktop/desktop_context_menu.dart';
+import 'core/desktop/desktop_engine_warmup.dart';
 import 'core/desktop/desktop_frame_log.dart';
 import 'core/desktop/desktop_hang_watch.dart';
 import 'core/desktop/desktop_image_cache.dart';
@@ -1424,6 +1425,9 @@ class _WatchAppState extends State<WatchApp> with WidgetsBindingObserver {
     // The shell is up, so a link held since boot can finally navigate without
     // the pushReplacement above throwing its route away.
     markAppShellReady();
+    // Windows only: Home is up, so the extension engines the user has
+    // sources for start quietly a little later, and idle ones stop.
+    if (_windowsBoot) DesktopEngineWarmup.scheduleAfterBoot();
     if (mounted) setState(() {});
   }
 

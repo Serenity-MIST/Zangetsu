@@ -8406,4 +8406,87 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get desktopApproveInBrowserHint =>
       'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.';
+
+  @override
+  String get authSignUpAlreadyRegistered =>
+      'Bu e-postanın zaten bir hesabı var - bunun yerine oturum aç';
+
+  @override
+  String get authSignUpConfirmEmail =>
+      'Onaylamak için e-postanı kontrol et, sonra oturum aç';
+
+  @override
+  String get authLoginEmailNotConfirmed =>
+      'Önce e-postanı onayla - gelen kutunu kontrol et, sonra oturum aç';
+
+  @override
+  String get restoreMadeOnWindowsPc => 'Windows PC\'de oluşturuldu';
+
+  @override
+  String get restoreMadeOnPhoneOrTv =>
+      'Telefonda veya TV’de oluşturuldu (ya da eski bir Zangetsu sürümüyle)';
+
+  @override
+  String restoreMadeOnDevice(String device) {
+    return 'Oluşturulduğu cihaz: $device';
+  }
+
+  @override
+  String get restoreAppearanceSubtitle =>
+      'Tema, yazı tipi, afiş stili, ana sayfa satırları, sekmeler ve etkin kaynak';
+
+  @override
+  String get restoreAppearanceNotFromPc =>
+      'Tema, yazı tipi, afiş stili, ana sayfa satırları, sekmeler ve etkin kaynak. Bu yedek PC\'de oluşturulmadığı için kapalı.';
+
+  @override
+  String restoreInstalledSources(int installed, int total) {
+    return '$total kaynaktan $installed tanesi yüklendi.';
+  }
+
+  @override
+  String restoreInstalledSourcesCancelled(int installed, int total) {
+    return 'İptal etmeden önce $total kaynaktan $installed tanesi yüklendi.';
+  }
+
+  @override
+  String get sourceInstallTitle => 'Kaynaklar yükleniyor';
+
+  @override
+  String get sourceInstallIntro =>
+      'Kitaplığın ve ayarların geri yüklendi. Yedekteki kaynaklar şimdi yükleniyor; yavaş bir kaynak diğerlerini bekletmesin diye her birinin bir süre sınırı var.';
+
+  @override
+  String get sourceInstallLookingUp => 'Kaynakların aranıyor...';
+
+  @override
+  String get sourceInstallFinishing => 'Tamamlanıyor...';
+
+  @override
+  String sourceInstallProgress(int current, int total, String name) {
+    return 'Kaynaklar yükleniyor: $current / $total - $name';
+  }
+
+  @override
+  String get sourceInstallCancelling => 'İptal ediliyor...';
+
+  @override
+  String get sourceInstallCancelledFailure =>
+      'Yedekteki kaynaklar (iptal edildi)';
+
+  @override
+  String get sourceInstallLookupFailed => 'Kaynaklar aranamadı';
+
+  @override
+  String get playerNoPictureOrSound =>
+      'Hiçbir sunucudan görüntü veya ses gelmedi.';
+
+  @override
+  String get playerDeadHostUnreachable =>
+      'Bu kaynağın video sunucusuna ağınızdan ulaşılamıyor.';
+
+  @override
+  String zSrcInstalledOfTotal(int installed, int total) {
+    return '$total kaynaktan $installed tanesi yüklü';
+  }
 }

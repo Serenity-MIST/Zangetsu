@@ -31,7 +31,9 @@ enum SignUpOutcome {
   failed,
 }
 
-/// Windows sign-up error when the email already has an account.
+/// Windows sign-up error when the email already has an account. This and
+/// the two messages below stay English in [AuthState.error]; the auth
+/// screens show them in the app language.
 const kSignUpAlreadyRegistered =
     'This email already has an account - log in instead';
 

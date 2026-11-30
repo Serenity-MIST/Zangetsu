@@ -16,6 +16,7 @@ import '../../core/di/injector.dart';
 import '../../core/playback/list_status_store.dart';
 import '../../core/playback/my_list.dart';
 import '../../core/theme/theme_controller.dart';
+import '../../core/ui/desktop_hover.dart';
 import '../../core/ui/list_status_sheet.dart';
 import '../home/lists_hub_screen.dart' show hubUpdatedLabel;
 import 'schedule_offline_cache.dart';

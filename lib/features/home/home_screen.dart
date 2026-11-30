@@ -80,6 +80,7 @@ import '../sources/aniyomi_repo_tab.dart' show kAniyomiReposBoxName;
 import '../sources/providers_hub_screen.dart';
 import '../sources/source_picker_row_actions.dart';
 // Wraps the Providers hub in the desktop settings look on Windows (src-3).
+import '../sources/sources_desktop_kit.dart' show DesktopProviderScope;
 import '../sources/zangetsu_sources_screen.dart';
 import '../update/update_dialog.dart';
 import 'continue_section.dart';
@@ -3034,12 +3035,15 @@ class _HomeViewState extends State<_HomeView> {
                             onRetry: () =>
                                 context.read<HomeCubit>().load(reset: true),
                             // No-source guide points at the Providers hub (all
-                            // ecosystems; on Windows the desktop Sources
-                            // manager); the source-returned-nothing case
+                            // ecosystems); the source-returned-nothing case
                             // (_SourceUnavailable) keeps its retry.
                             onInstallSources: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (_) => providersEntryScreen(),
+                                // src-3: desktop settings look on Windows
+                                // (pass-through elsewhere).
+                                builder: (_) => const DesktopProviderScope(
+                                  child: ProvidersHubScreen(),
+                                ),
                               ),
                             ),
                             // Cloudflare-blocked source: solve, then reload after

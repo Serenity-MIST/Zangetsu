@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import 'package:watch_app/core/profiles/profile_pin_store.dart';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -61,6 +63,22 @@ void main() {
 
     expect(find.text("Who's watching?"), findsNothing);
     expect(find.text('Main screen'), findsOneWidget);
+  });
+
+  testWidgets('Windows asks on launch even with a single profile', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+
+      expect(find.text("Who's watching?"), findsOneWidget);
+      expect(find.text('Main screen'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('asks for a profile before showing the app', (tester) async {

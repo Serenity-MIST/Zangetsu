@@ -9,7 +9,6 @@ import '../boot_network.dart';
 import '../desktop/desktop_source_cf_cooldown.dart';
 import '../models/episode.dart';
 import '../models/video_source.dart';
-import '../playback/desktop_torrent_filter.dart';
 import '../playback/source_health_store.dart';
 import '../di/injector.dart';
 import '../logging/lifecycle_label.dart';
@@ -22,6 +21,7 @@ import '../repository/source_repository.dart';
 import 'match_store.dart';
 import 'source_matcher.dart';
 import 'source_order_prefs.dart';
+import 'source_reachability.dart';
 import 'source_score_store.dart';
 import 'zmode_ids.dart';
 import 'zmode_source_prefs.dart';
@@ -675,7 +675,6 @@ class PlaybackResolver {
         t,
         fast: true,
         category: category,
-        dropTorrents: _patient,
         onTitleMatch: w.noteTitleMatch,
         onMiss: w.noteMiss,
       );
@@ -761,7 +760,7 @@ class PlaybackResolver {
   ///
   /// Held back only while the first copy is still running or after it
   /// answered with links. Once the first copy missed (no title match, no
-  /// episode, failed, timed out, torrent-only) the copy is asked: the two
+  /// episode, failed, timed out) the copy is asked: the two
   /// ecosystems often search and match titles differently. A copy held back
   /// whose first copy misses later is asked by [_SitePass.withRetry] before
   /// the pass reports no source. Returns false (ask it) otherwise, and
@@ -1209,14 +1208,11 @@ class PlaybackResolver {
       ]);
       if (gen != _sweepGen) throw const PlaybackAborted();
       _checkProviderInventory(zmEpisodeUrl, providerSignature);
-      // Windows: torrent links cannot play there, so a winner that serves
-      // only those counts as serving nothing (no-op elsewhere).
-      final playable = withoutDesktopTorrents(streams);
-      if (playable.isNotEmpty) {
+      if (streams.isNotEmpty) {
         yield ProgressiveResolve(
           match: hit.match,
           episodeUrl: hit.episodeUrl,
-          streams: playable,
+          streams: streams,
           done: true,
         );
         return;
@@ -1295,7 +1291,6 @@ class PlaybackResolver {
               // through pollSources.
               fast: true,
               category: category,
-              dropTorrents: _patient,
               onTitleMatch: () => hadTitleMatch = true,
               onMiss: (reason) =>
                   note(sourceId, _cfMissReason(sourceId, cfBefore, reason)),
@@ -1315,16 +1310,28 @@ class PlaybackResolver {
         if (attempt == null) {
           unawaited(call.then<void>((_) {}, onError: (_) {}));
         }
-        if (attempt != null) _slowStrikes.remove(sourceId);
+        if (attempt != null) {
+          _slowStrikes.remove(sourceId);
+          // Windows: it answered with links, so its site is reachable.
+          if (SourceMatcher.preferredIsTryFirst) {
+            _matcher.reachability.markReachable(sourceId);
+          }
+        }
       } on TimeoutException {
         _overBudgetHit(sourceId, raw, started);
         if (_patient) slow[sourceId] = raw;
         note(sourceId, SweepReason.timedOut);
-      } catch (_) {
+      } catch (e) {
         // Windows: an ask that threw right after a fresh Cloudflare challenge
         // (e.g. the provider could not parse the challenge page) is reported
         // as cloudflare, so the dead-end dialog offers Verify now.
         note(sourceId, _cfMissReason(sourceId, cfBefore, SweepReason.failed));
+        // Windows: its site could not be connected to, so later sweeps ask
+        // it last (see [SourceReachability]).
+        if (SourceMatcher.preferredIsTryFirst &&
+            SourceReachability.isUnreachableError(e)) {
+          _matcher.reachability.markUnreachable(sourceId);
+        }
       }
       sites.settle(sourceId, attempt != null);
       return attempt;
@@ -1673,9 +1680,6 @@ class PlaybackResolver {
               t,
               fast: fast,
               category: category,
-              // Windows playback (a fast ask): torrent links cannot play
-              // there. A full ask may be a download, which keeps them.
-              dropTorrents: _patient && accept == null && fast,
               onTitleMatch: () => hadTitleMatch = true,
               onMiss: (reason) =>
                   note(sourceId, _cfMissReason(sourceId, cfBefore, reason)),
@@ -1703,7 +1707,13 @@ class PlaybackResolver {
           // the player must not cancel a download.
           attempt = await call;
         }
-        if (attempt != null) _slowStrikes.remove(sourceId);
+        if (attempt != null) {
+          _slowStrikes.remove(sourceId);
+          // Windows: it answered with links, so its site is reachable.
+          if (SourceMatcher.preferredIsTryFirst) {
+            _matcher.reachability.markReachable(sourceId);
+          }
+        }
       } on TimeoutException {
         _overBudgetHit(sourceId, raw, started);
         note(sourceId, SweepReason.timedOut);
@@ -1726,6 +1736,12 @@ class PlaybackResolver {
         // Windows: a throw right after a fresh Cloudflare challenge is
         // reported as cloudflare (see [_cfMissReason]); otherwise "failed".
         note(sourceId, _cfMissReason(sourceId, cfBefore, SweepReason.failed));
+        // Windows: its site could not be connected to (episode list or links
+        // request), so later sweeps ask it last (see [SourceReachability]).
+        if (SourceMatcher.preferredIsTryFirst &&
+            SourceReachability.isUnreachableError(e)) {
+          _matcher.reachability.markUnreachable(sourceId);
+        }
         debugPrint(
           '[playback] _resolve · $sourceId → error during resolution: $e',
         );
@@ -2025,13 +2041,7 @@ class PlaybackResolver {
         fast: fast,
       );
       try {
-        final cached = await raw.timeout(budget);
-        // Windows playback: a winner left with only torrent links (which
-        // cannot play there) serves nothing; sweep the others instead.
-        if (!fast || !_patient) return cached;
-        final playable = withoutDesktopTorrents(cached);
-        if (playable.isNotEmpty || cached.isEmpty) return playable;
-        if (_winners[key] == hit) _winners.remove(key);
+        return await raw.timeout(budget);
       } on TimeoutException {
         debugPrint(
           '[playback] sources · cached ${hit.sourceId} over '
@@ -2700,10 +2710,6 @@ class PlaybackResolver {
     required void Function() onTitleMatch,
     required void Function(SweepReason) onMiss,
     String category = 'sub',
-
-    /// Windows playback: leave out torrent and magnet links, which cannot
-    /// play there, and count an answer of only those as no links.
-    bool dropTorrents = false,
   }) async {
     final match = await _matcher.matchOn(
       p.show,
@@ -2735,18 +2741,11 @@ class PlaybackResolver {
       return null;
     }
 
-    final all = await _sources.sources(
+    final streams = await _sources.sources(
       srcEp.url,
       sourceId: match.sourceId,
       fast: fast,
     );
-    final streams = dropTorrents ? withoutDesktopTorrents(all) : all;
-    if (streams.isEmpty && all.isNotEmpty) {
-      debugPrint(
-        '[playback] _resolve · $sourceId → only torrent links for ep '
-        '${p.episode}, which cannot play here — counted as no links',
-      );
-    }
     if (streams.isEmpty) {
       debugPrint(
         '[playback] _resolve · $sourceId → 0 streams for ep ${p.episode}',
@@ -2809,8 +2808,22 @@ class PlaybackResolver {
         preferred != last &&
         ids.contains(preferred);
 
+    // Windows: sources whose site could not be reached recently go after
+    // every other automatic candidate (see [SourceReachability]). Never the
+    // hand-pinned or preferred source: the viewer chose those.
+    final reach = _matcher.reachability;
+    // Starts loading the marks saved by an earlier launch, once; this sweep
+    // uses whatever is in memory already.
+    if (SourceMatcher.preferredIsTryFirst) unawaited(reach.ensureLoaded());
+    bool unreachable(String id) =>
+        SourceMatcher.preferredIsTryFirst &&
+        id != pinned &&
+        id != preferred &&
+        reach.isMarked(id);
+
     int rank(String id) {
       if (id == pinned) return 0;
+      if (unreachable(id)) return 6 + _healthRank(id);
       if (preferredFirst) {
         if (id == preferred) return 1;
         if (id == last) return 2;

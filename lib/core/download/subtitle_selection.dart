@@ -59,6 +59,55 @@ List<T> downloadSubtitleSelection<T>(
   return [...complete, ...partial].take(kSubtitleFallbackLimit).toList();
 }
 
+/// A source offering this many subtitle tracks or fewer has every one saved
+/// with a download; above it only English and the preferred language are.
+const int kSubtitleSaveAllLimit = 3;
+
+/// The subtitle tracks a download always saves, whatever the viewer's
+/// subtitle setting is.
+///
+/// Saving is separate from showing: a viewer who watches with subtitles off,
+/// picked the dub, or has no preferred language still gets the tracks on disk,
+/// so the episode can be watched offline with subtitles later. Playback keeps
+/// following the preference when it starts.
+///
+/// When the source offers [kSubtitleSaveAllLimit] tracks or fewer, all of them
+/// are saved. With more, the best English track and the best track in the
+/// preferred language ([preference]; `off`, empty or unknown mean none) are
+/// saved. When neither is offered, the tracks are saved complete ones first,
+/// up to [kSubtitleFallbackLimit], the same fallback as
+/// [downloadSubtitleSelection].
+List<T> downloadSubtitleSaveSelection<T>(
+  List<T> tracks,
+  String preference, {
+  required String Function(T) language,
+  required String Function(T) label,
+}) {
+  if (tracks.isEmpty) return [];
+  if (tracks.length <= kSubtitleSaveAllLimit) return List<T>.of(tracks);
+  final pref = preference.trim();
+  final wanted = pref.toLowerCase() == 'off' ? null : _preferredLanguage(pref);
+  final english = languageByPref('en');
+  final picked = <T>[];
+  // Preferred language first, so it gets the lower file number and is the
+  // first track an offline player lists.
+  for (final lang in [wanted, english]) {
+    if (lang == null) continue;
+    final best = _bestMatch(tracks, lang, language: language, label: label);
+    if (best != null && !picked.contains(best)) picked.add(best);
+  }
+  if (picked.isNotEmpty) return picked;
+  final complete = [
+    for (final track in tracks)
+      if (!_partialTrack.hasMatch(label(track))) track,
+  ];
+  final partial = [
+    for (final track in tracks)
+      if (_partialTrack.hasMatch(label(track))) track,
+  ];
+  return [...complete, ...partial].take(kSubtitleFallbackLimit).toList();
+}
+
 /// The language [preference] names: an ISO-639-1 code first, then any code,
 /// English or native name the language list knows.
 Language? _preferredLanguage(String preference) {

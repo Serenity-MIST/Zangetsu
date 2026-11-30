@@ -480,6 +480,32 @@ void FlutterWindow::Send(const std::string& method, EncodableValue argument) {
                          std::make_unique<EncodableValue>(std::move(argument)));
 }
 
+// Moving the window to another monitor could leave the video picture
+// frozen while the sound went on: the player's shared D3D11 frame textures
+// (media_kit's mailbox) can stop handing Flutter new frames once the window
+// changes monitor / refresh rate. The runner cannot reach those textures,
+// so it only reports the change; Dart then recreates the video texture
+// (see PlayerController.refreshVideoAfterMonitorChange).
+void FlutterWindow::NoteMonitorChange(bool force) {
+  const HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  if (!force) {
+    if (last_monitor_ == nullptr) {
+      last_monitor_ = monitor;
+      return;
+    }
+    if (monitor == last_monitor_) return;
+  }
+  last_monitor_ = monitor;
+  if (in_size_move_) {
+    monitor_change_pending_ = true;
+    return;
+  }
+  monitor_change_pending_ = false;
+  Send("displayChanged", EncodableValue());
+}
+
 bool FlutterWindow::EnterFullscreen() {
   if (fullscreen_) return true;
   // The mini player and fullscreen are exclusive; leave the mini player.
@@ -868,6 +894,24 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_DISPLAYCHANGE:
       // Resolution or monitor layout changed: keep fullscreen covering it.
       RefitFullscreen();
+      // ...and let the player refresh its video output.
+      NoteMonitorChange(true);
+      break;
+    case WM_ENTERSIZEMOVE:
+      in_size_move_ = true;
+      break;
+    case WM_EXITSIZEMOVE:
+      // A drag that crossed monitors reports once, when it ends.
+      in_size_move_ = false;
+      if (monitor_change_pending_) {
+        monitor_change_pending_ = false;
+        Send("displayChanged", EncodableValue());
+      }
+      break;
+    case WM_WINDOWPOSCHANGED:
+      // Any move (drag, Win+Shift+Arrow, Snap) that lands the window on
+      // another monitor. Not handled here: falls through to the defaults.
+      NoteMonitorChange(false);
       break;
     case kMediaCommandMessage: {
       // SMTC buttons, posted from a WinRT worker thread.
@@ -972,6 +1016,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       const LRESULT moved =
           Win32Window::MessageHandler(hwnd, message, wparam, lparam);
       RefitFullscreen();
+      // A new scale means a new monitor: refresh the player's video output.
+      NoteMonitorChange(true);
       return moved;
     }
   }

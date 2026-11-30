@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/ui/desktop_hover.dart';
 
 /// A tappable text link on the detail page ("Read more", "… more").
 ///
@@ -39,7 +40,11 @@ class DesktopHoverLink extends StatefulWidget {
   State<DesktopHoverLink> createState() => _DesktopHoverLinkState();
 }
 
-class _DesktopHoverLinkState extends State<DesktopHoverLink> {
+/// Windows: hover switches at once and the focus ring shows only after
+/// keyboard use (desktop_hover.dart), so focus handed back to a link after a
+/// page closes does not keep it lit while the mouse is elsewhere.
+class _DesktopHoverLinkState extends State<DesktopHoverLink>
+    with DesktopFocusVisibilityState {
   /// Mouse is over the link.
   bool _hover = false;
 
@@ -56,7 +61,8 @@ class _DesktopHoverLinkState extends State<DesktopHoverLink> {
         child: widget.builder(context, false),
       );
     }
-    final highlighted = _hover || _focus;
+    final focus = desktopFocusShown(_focus);
+    final highlighted = _hover || focus;
     return Semantics(
       button: true,
       label: widget.semanticLabel,
@@ -78,14 +84,15 @@ class _DesktopHoverLinkState extends State<DesktopHoverLink> {
           onTap: widget.onTap,
           behavior: HitTestBehavior.opaque,
           child: AnimatedContainer(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 120),
+            duration: desktopHoverDuration(
+              context,
+              const Duration(milliseconds: 120),
+            ),
             // Keyboard focus ring drawn on top so it never moves the text.
             foregroundDecoration: BoxDecoration(
               borderRadius: BorderRadius.circular(6),
               border: Border.all(
-                color: _focus ? AppColors.accent : Colors.transparent,
+                color: focus ? AppColors.accent : Colors.transparent,
                 width: 1.5,
               ),
             ),

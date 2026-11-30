@@ -25,6 +25,7 @@ import '../search/browse_source_screen.dart' show canonicalTargetFor;
 import '../sources/providers_hub_screen.dart';
 import '../sources/sources_screen.dart' show SourcesScreen;
 import '../sources/stremio_sources_screen.dart';
+import 'cubit/home_rows_composer.dart' show providerRowSections;
 import 'see_all_screen.dart';
 
 /// Use the same metadata identity as source browsing, or keep source-only
@@ -426,9 +427,9 @@ class SourceCatalogueHomeContentState
     if (sections.isEmpty || _failed || _sources.isEmpty) {
       return SliverToBoxAdapter(child: _content(sections));
     }
-    // No hero lives in this widget to absorb the dropped first row the way
-    // the main Home screen's does — show every row the source returned.
-    final rows = sections;
+    // Windows Home's hero already shows the first section, so it is not
+    // repeated as a row there; elsewhere every row the source returned shows.
+    final rows = _rowSections(sections);
     final keys = [
       for (var i = 0; i < rows.length; i++)
         ValueKey(rows[i].more?.categoryId ?? '${rows[i].title}:$i'),
@@ -477,6 +478,15 @@ class SourceCatalogueHomeContentState
     ],
   );
 
+  /// The sections listed as rows. On Windows Home (a [sectionBuilder] is
+  /// given) the hero absorbs the first section, so [providerRowSections]
+  /// drops it as on the Windows desktop app; phone and TV list them all.
+  List<HomeSection> _rowSections(List<HomeSection> sections) =>
+      defaultTargetPlatform == TargetPlatform.windows &&
+          widget.sectionBuilder != null
+      ? providerRowSections(sections, isTv: false)
+      : sections;
+
   Widget _catalogueContent(List<HomeSection> sections) {
     if (_loading && _sections == null) {
       return Column(
@@ -518,8 +528,8 @@ class SourceCatalogueHomeContentState
       key: const ValueKey('source-catalogue-content-results'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // No hero here either — same reasoning as the sliver build path above.
-        for (final section in sections)
+        // Same row rule as the sliver build path above.
+        for (final section in _rowSections(sections))
           widget.sectionBuilder?.call(section) ?? _sectionRow(section),
         if (_loading) _shimmerRow(),
       ],
@@ -663,8 +673,8 @@ class SourceCatalogueHomeContentState
 
   void _openSources() => Navigator.of(context).push(
     MaterialPageRoute<void>(
-      // Windows opens the same desktop Sources manager as Settings >
-      // Providers; every other platform keeps the Providers hub.
+      // Windows opens the Providers hub in the desktop look (the same page
+      // as Settings > Sources); every other platform keeps the plain hub.
       builder: (_) => defaultTargetPlatform == TargetPlatform.windows
           ? const SourcesScreen()
           : const ProvidersHubScreen(),

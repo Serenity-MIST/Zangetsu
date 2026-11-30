@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -18,6 +19,42 @@ import '../../core/ui/placement_slide.dart';
 /// not the stores' profile-scoped keys.
 String watchGhostKey(HistoryEntry e) => '${e.sourceId}::${e.showId}';
 String readGhostKey(ReadEntry e) => '${e.sourceId}::${e.showId}';
+
+/// The entries a Continue row draws. Phone, TV and iOS draw all of [entries]
+/// (cards being removed crumble away, see [DisintegratingPoster]).
+///
+/// Windows removes a Continue card the way it did before the merge: at once,
+/// with no dissolve. Cards in [exitingIds] are left out and [onExited] is
+/// called for each of them after this frame, so Home removes the entry from
+/// its store right away. Calling it twice for a key is harmless (Home drops
+/// a key it already handled).
+List<T> continueRowShown<T>(
+  List<T> entries,
+  String Function(T) keyOf, {
+  required Set<String> exitingIds,
+  required void Function(String key)? onExited,
+}) {
+  if (defaultTargetPlatform != TargetPlatform.windows ||
+      exitingIds.isEmpty ||
+      onExited == null) {
+    return entries;
+  }
+  final gone = [
+    for (final e in entries)
+      if (exitingIds.contains(keyOf(e))) keyOf(e),
+  ];
+  if (gone.isEmpty) return entries;
+  // Committing rebuilds Home, so it waits until this build is over.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    for (final key in gone) {
+      onExited(key);
+    }
+  });
+  return [
+    for (final e in entries)
+      if (!exitingIds.contains(keyOf(e))) e,
+  ];
+}
 
 /// Home's "Continue Watching" / "Continue Reading" sliver. Anime mode renders
 /// the original [WatchHistory]-backed row exactly as before; reading modes
@@ -207,6 +244,12 @@ class ContinueWatchingRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final history = continueRowShown(
+      this.history,
+      watchGhostKey,
+      exitingIds: exitingIds,
+      onExited: onExited,
+    );
     if (history.isEmpty) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
@@ -274,6 +317,12 @@ class ContinueReadingRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final history = continueRowShown(
+      this.history,
+      readGhostKey,
+      exitingIds: exitingIds,
+      onExited: onLongPress == null ? null : onExited,
+    );
     if (history.isEmpty) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }

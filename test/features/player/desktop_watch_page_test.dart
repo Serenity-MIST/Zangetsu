@@ -106,7 +106,8 @@ void main() {
       isA<DesktopWatchPageState>(),
     );
     expect(find.byKey(const ValueKey('watch-episode-list')), findsOneWidget);
-    expect(find.byKey(const ValueKey('watch-tab-comments')), findsOneWidget);
+    // Comments moved out of the side panel to under the video.
+    expect(find.byKey(const ValueKey('watch-tab-comments')), findsNothing);
     // The playing row is marked; the half-watched one shows its progress.
     expect(find.text('E2 · Now playing'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);

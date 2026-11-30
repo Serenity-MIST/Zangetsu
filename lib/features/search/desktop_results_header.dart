@@ -4,6 +4,7 @@ import '../../core/desktop/desktop_chrome_colors.dart';
 import '../../core/desktop/desktop_context_menu.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/ui/desktop_hover.dart';
 import '../../core/zmode/metadata_filters.dart';
 import '../../core/zmode/zmode_ids.dart' show ZKind;
 import '../../l10n/l10n.dart';
@@ -173,7 +174,11 @@ class DesktopFilterChip extends StatefulWidget {
   State<DesktopFilterChip> createState() => _DesktopFilterChipState();
 }
 
-class _DesktopFilterChipState extends State<DesktopFilterChip> {
+/// Windows: hover switches at once and the focus ring shows only after
+/// keyboard use (desktop_hover.dart), so a chip whose menu was opened with
+/// the mouse does not keep a ring once focus comes back to it.
+class _DesktopFilterChipState extends State<DesktopFilterChip>
+    with DesktopFocusVisibilityState {
   bool _hover = false;
   bool _focused = false;
 
@@ -193,7 +198,8 @@ class _DesktopFilterChipState extends State<DesktopFilterChip> {
     final spec = widget.spec;
     final active = spec.active;
     final hasMenu = spec.items != null;
-    final Color border = _focused
+    final focused = desktopFocusShown(_focused);
+    final Color border = focused
         ? AppColors.accent
         : active
         ? AppColors.accent.withValues(alpha: 0.7)
@@ -223,15 +229,16 @@ class _DesktopFilterChipState extends State<DesktopFilterChip> {
             focusColor: Colors.transparent,
             hoverColor: Colors.transparent,
             child: AnimatedContainer(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 120),
+              duration: desktopHoverDuration(
+                context,
+                const Duration(milliseconds: 120),
+              ),
               height: 32,
               padding: EdgeInsets.fromLTRB(14, 0, hasMenu ? 10 : 14, 0),
               decoration: BoxDecoration(
                 color: fill,
                 borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: border, width: _focused ? 1.6 : 1),
+                border: Border.all(color: border, width: focused ? 1.6 : 1),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,

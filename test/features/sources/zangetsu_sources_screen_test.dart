@@ -334,7 +334,7 @@ void main() {
   );
 
   testWidgets(
-    'desktop installed list is the flat grouped list with small icon actions',
+    'desktop installed list matches the Windows CloudStream installed group',
     (tester) async {
       await GetIt.instance.unregister<AppMode>();
       GetIt.instance.registerSingleton<AppMode>(const AppMode(isTv: false));
@@ -361,8 +361,8 @@ void main() {
       expect(find.byType(GraphiteSettingsPanel), findsNothing);
       expect(find.text('BUILT-IN'), findsOneWidget);
       expect(find.text('1'), findsOneWidget);
-      // Settings sliders and the enable switch sit on the name's line; a
-      // built-in source has no trash icon.
+      // The enable switch then the settings sliders sit on the name's line,
+      // in the CloudStream row's order; a built-in source has no trash icon.
       final name = find.text('Flat fixture source');
       final settings = find.byKey(ValueKey('desktop-source-settings-$key'));
       final toggle = find.byKey(ValueKey('desktop-source-enabled-$key'));
@@ -374,8 +374,8 @@ void main() {
         lessThan(20),
       );
       expect(
-        tester.getCenter(toggle).dx,
-        greaterThan(tester.getCenter(settings).dx),
+        tester.getCenter(settings).dx,
+        greaterThan(tester.getCenter(toggle).dx),
       );
       expect(
         find.descendant(
@@ -391,7 +391,7 @@ void main() {
     },
   );
 
-  testWidgets('desktop installed source names and actions wrap at text2', (
+  testWidgets('desktop installed source names stay on one line at text2', (
     tester,
   ) async {
     await GetIt.instance.unregister<AppMode>();
@@ -419,7 +419,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(tester.widget<Text>(find.text(title)).maxLines, isNull);
+    // One line with an ellipsis, as the CloudStream rows do (the hover
+    // tooltip carries the full name).
+    expect(tester.widget<Text>(find.text(title)).maxLines, 1);
     await tester.drag(find.byType(ListView).first, const Offset(0, -600));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -449,7 +451,7 @@ void main() {
     },
   );
   testWidgets(
-    'desktop repositories expose refresh and cancellable removal directly',
+    'desktop repository card menu checks for updates and cancels removal',
     (tester) async {
       await GetIt.instance.unregister<AppMode>();
       GetIt.instance.registerSingleton<AppMode>(const AppMode(isTv: false));
@@ -464,23 +466,33 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(PopupMenuButton<String>), findsNothing);
-      final refresh = find.byKey(
-        ValueKey('desktop-repository-refresh-${repos.repo.url}'),
+      // Refresh / remove moved from header icons into the 3-dot menu, as on
+      // the Windows CloudStream page.
+      expect(
+        find.byKey(ValueKey('desktop-repository-refresh-${repos.repo.url}')),
+        findsNothing,
       );
-      await tester.ensureVisible(refresh);
+      expect(
+        find.byKey(ValueKey('desktop-repository-remove-${repos.repo.url}')),
+        findsNothing,
+      );
+      final menu = find.byKey(
+        ValueKey('desktop-repository-menu-${repos.repo.url}'),
+      );
+      expect(menu, findsOneWidget);
+      await tester.ensureVisible(menu);
       await tester.pumpAndSettle();
-      await tester.tap(refresh);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      expect(find.text('Remove repo'), findsOneWidget);
+      // No update waits, so no 'Update all' entry.
+      expect(find.textContaining('Update all'), findsNothing);
+      await tester.tap(find.text('Check for updates'));
       await tester.pumpAndSettle();
       expect(repos.refreshes, 1);
-      // A small trash icon in the repository's header, not a labelled pill.
-      final remove = find.byKey(
-        ValueKey('desktop-repository-remove-${repos.repo.url}'),
-      );
-      expect(find.widgetWithText(TextButton, 'Remove repo'), findsNothing);
-      await tester.ensureVisible(remove);
+      await tester.tap(menu);
       await tester.pumpAndSettle();
-      await tester.tap(remove);
+      await tester.tap(find.text('Remove repo'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
       await tester.tap(find.text('Cancel'));
@@ -519,7 +531,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.widget<Text>(find.text(repos.repo.sources.single.name)).maxLines,
-      isNull,
+      1,
     );
     await tester.drag(find.byType(ListView).last, const Offset(0, -600));
     await tester.pumpAndSettle();
@@ -544,8 +556,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     final name = find.text(repos.repo.sources.single.name);
-    // Install is a small icon action now, not a big filled pill.
-    expect(find.widgetWithText(FilledButton, 'Install'), findsNothing);
+    // The red 'Install' pill of the Windows CloudStream rows.
+    expect(find.widgetWithText(FilledButton, 'Install'), findsOneWidget);
+    expect(find.text('en • anime • v1.0.0'), findsOneWidget);
     final install = find.byKey(
       ValueKey(
         'desktop-repo-install-${ProviderRegistry.providerKey(repos.repo.url, 'fixture')}',
@@ -594,18 +607,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final header = find.byKey(
-      ValueKey('desktop-repository-${repos.repo.url}'),
-    );
+    final header = find.byKey(ValueKey('desktop-repository-${repos.repo.url}'));
     expect(header, findsOneWidget);
-    // One visible row, so the header says 1, not 3.
+    // One visible row, so the card says '0 of 1 installed', not 3.
     expect(
-      find.descendant(of: header, matching: find.text('1')),
+      find.descendant(
+        of: header,
+        matching: find.text('0 of 1 installed • ${repos.repo.url}'),
+      ),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: header, matching: find.text('3')),
-      findsNothing,
+      find.descendant(of: header, matching: find.text('Desktop repository')),
+      findsOneWidget,
     );
     expect(find.text('Source b'), findsNothing);
     // A search that matches nothing in this repository hides the group.
@@ -613,5 +627,71 @@ void main() {
     await tester.pumpAndSettle();
     expect(header, findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop repository card shows installed / update states like '
+      'the Windows CloudStream card', (tester) async {
+    await GetIt.instance.unregister<AppMode>();
+    GetIt.instance.registerSingleton<AppMode>(const AppMode(isTv: false));
+    final repos = _RepositoryFixture();
+    await GetIt.instance.unregister<ProviderReposRegistry>();
+    GetIt.instance.registerSingleton<ProviderReposRegistry>(repos);
+    // The repository's one source is installed at an older version.
+    final registry = _InstalledFixtureRegistry(
+      ProviderRegistryEntry(
+        name: 'fixture',
+        url: 'https://example.invalid/fixture.js',
+        version: '0.9.0',
+        originRepoUrl: repos.repo.url,
+        displayName: 'Installed fixture',
+      ),
+    );
+    await GetIt.instance.unregister<ProviderRegistry>();
+    GetIt.instance.registerSingleton<ProviderRegistry>(registry);
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DesktopSettingsScope(
+          child: ZangetsuSourcesScreen(openToRepos: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final url = repos.repo.url;
+    // Card header: bold name, 'N of M installed • url', updates pill, menu.
+    expect(find.text('Desktop repository'), findsOneWidget);
+    expect(find.text('1 of 1 installed • $url'), findsOneWidget);
+    expect(
+      find.byKey(ValueKey('desktop-repository-update-all-$url')),
+      findsOneWidget,
+    );
+    expect(find.text('1 update'), findsOneWidget);
+    // An installed row shows the 'Installed' status and its '...' menu (with
+    // the update dot), never the Install pill.
+    expect(find.byType(DesktopInstalledActions), findsOneWidget);
+    expect(
+      tester
+          .widget<DesktopInstalledActions>(find.byType(DesktopInstalledActions))
+          .updateAvailable,
+      isTrue,
+    );
+    expect(find.widgetWithText(FilledButton, 'Install'), findsNothing);
+    // The 3-dot menu offers Update all while an update waits.
+    await tester.tap(find.byKey(ValueKey('desktop-repository-menu-$url')));
+    await tester.pumpAndSettle();
+    expect(find.text('Check for updates'), findsOneWidget);
+    expect(find.text('Update all (1)'), findsOneWidget);
+    expect(find.text('Remove repo'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    // Collapsing the card by its header hides the rows, like CloudStream.
+    await tester.tap(find.byKey(ValueKey('desktop-repository-$url')));
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopInstalledActions), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await registry.changes.close();
   });
 }

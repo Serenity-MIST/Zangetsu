@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:hive/hive.dart';
 
+import '../desktop/desktop_prefs.dart';
 import '../environment.dart';
+import '../hive/safe_box.dart';
 import '../supabase/supabase_service.dart';
 import 'profile_avatar_reference.dart';
 
@@ -193,11 +198,86 @@ void rememberKlipyLargeAvatarUrl(String avatarUrl, String largeUrl) {
     _klipyLargeAvatarUrls.remove(_klipyLargeAvatarUrls.keys.first);
   }
   _klipyLargeAvatarUrls[avatarUrl] = largeUrl;
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    unawaited(_saveKlipyLargeAvatarUrl(avatarUrl, largeUrl));
+  }
 }
 
 /// Clears the URLs remembered by [rememberKlipyLargeAvatarUrl] (tests only).
+/// The local Windows box, when open, is left alone.
 @visibleForTesting
 void debugClearKlipyLargeAvatarUrls() => _klipyLargeAvatarUrls.clear();
+
+/// Local Hive box that keeps [rememberKlipyLargeAvatarUrl] lookups across
+/// restarts on Windows ('sm' URL -> larger URL). It is a drawing cache only:
+/// not part of any backup bundle, never synced, and phone/TV never open it.
+const String klipyAvatarSizesBoxName = 'klipy_avatar_sizes';
+
+/// Bumped once the Windows box from [ensureKlipyAvatarSizesLoaded] is open,
+/// so avatars drawn before that redraw with the larger file it knows.
+final ValueNotifier<int> klipyAvatarSizesRevision = ValueNotifier<int>(0);
+
+/// The one open attempt of [klipyAvatarSizesBoxName]; null until asked for.
+Future<void>? _klipyAvatarSizesOpening;
+
+/// Windows: opens [klipyAvatarSizesBoxName] once (later calls share the
+/// first attempt). Does nothing on phone/TV. A failure (no Hive set up, a
+/// locked file) leaves the in-memory lookups working as before.
+Future<void> ensureKlipyAvatarSizesLoaded() {
+  if (defaultTargetPlatform != TargetPlatform.windows) return Future.value();
+  // The desktop prefs box is open once Hive is set up at start-up. Before
+  // that (and in tests without Hive) opening a box would only fail, so try
+  // again on a later call instead.
+  if (!Hive.isBoxOpen(DesktopPrefs.boxName)) return Future.value();
+  return _klipyAvatarSizesOpening ??= _openKlipyAvatarSizes();
+}
+
+/// Body of [ensureKlipyAvatarSizesLoaded].
+Future<void> _openKlipyAvatarSizes() async {
+  try {
+    if (!Hive.isBoxOpen(klipyAvatarSizesBoxName)) {
+      await openBoxSafely<dynamic>(klipyAvatarSizesBoxName);
+    }
+    klipyAvatarSizesRevision.value++;
+  } catch (_) {
+    // Drawing falls back to the in-memory lookups and the stored URL.
+  }
+}
+
+/// The open Windows box, or null before [ensureKlipyAvatarSizesLoaded]
+/// finished (or when it could not open).
+Box<dynamic>? get _klipyAvatarSizesBox =>
+    Hive.isBoxOpen(klipyAvatarSizesBoxName)
+    ? Hive.box<dynamic>(klipyAvatarSizesBoxName)
+    : null;
+
+/// Larger URL saved in the Windows box for [avatarUrl], when it is still a
+/// valid KLIPY media URL.
+String? _savedKlipyLargeAvatarUrl(String avatarUrl) {
+  try {
+    final value = _klipyAvatarSizesBox?.get(avatarUrl);
+    return value is String && isKlipyAvatarMediaUrl(value) ? value : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Writes one lookup to the Windows box, opening it first if needed. Keeps
+/// at most [_klipyLargeAvatarUrlLimit] entries.
+Future<void> _saveKlipyLargeAvatarUrl(String avatarUrl, String largeUrl) async {
+  try {
+    await ensureKlipyAvatarSizesLoaded();
+    final box = _klipyAvatarSizesBox;
+    if (box == null || box.get(avatarUrl) == largeUrl) return;
+    if (!box.containsKey(avatarUrl) &&
+        box.length >= _klipyLargeAvatarUrlLimit) {
+      await box.delete(box.keys.first);
+    }
+    await box.put(avatarUrl, largeUrl);
+  } catch (_) {
+    // A cache write failing only costs the sharper file after a restart.
+  }
+}
 
 /// Matches a standalone 'sm' size token in a KLIPY media path, as a folder
 /// ('/sm/') or a file-name part ('-sm.', '_sm.'), keeping its separators.
@@ -209,14 +289,16 @@ final RegExp _klipySmallSizeToken = RegExp(r'([/_.-])sm(?=[/_.-])');
 /// avatar on high-DPI screens), where the stored 'sm' file looks blurry. The
 /// stored URL is never changed (phone and TV keep loading the same file);
 /// only the drawing on Windows asks for the 'md' rendition: first from a
-/// KLIPY response seen this session, then by swapping the 'sm' size token in
-/// the URL when the layout carries one. Returns [url] itself on phone/TV,
-/// for non-KLIPY URLs, or when no larger rendition can be found; callers
-/// fall back to [url] if the larger file fails to load.
+/// KLIPY response seen this session (a search, or a saved slug resolved
+/// through the KLIPY API), then from such a response seen on an earlier run
+/// (the local [klipyAvatarSizesBoxName] box), then by swapping the 'sm' size
+/// token in the URL when the layout carries one. Returns [url] itself on
+/// phone/TV, for non-KLIPY URLs, or when no larger rendition can be found;
+/// callers fall back to [url] if the larger file fails to load.
 String klipyAvatarDisplayUrl(String url) {
   if (defaultTargetPlatform != TargetPlatform.windows) return url;
   if (!isKlipyAvatarMediaUrl(url)) return url;
-  final known = _klipyLargeAvatarUrls[url];
+  final known = _klipyLargeAvatarUrls[url] ?? _savedKlipyLargeAvatarUrl(url);
   if (known != null) return known;
   final uri = Uri.parse(url);
   final path = uri.path;

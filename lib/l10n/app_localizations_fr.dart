@@ -8436,4 +8436,88 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get desktopApproveInBrowserHint =>
       'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.';
+
+  @override
+  String get authSignUpAlreadyRegistered =>
+      'Cette adresse e-mail a déjà un compte - connecte-toi plutôt';
+
+  @override
+  String get authSignUpConfirmEmail =>
+      'Vérifie tes e-mails pour confirmer, puis connecte-toi';
+
+  @override
+  String get authLoginEmailNotConfirmed =>
+      'Confirme d\'abord ton e-mail - regarde ta boîte de réception, puis connecte-toi';
+
+  @override
+  String get restoreMadeOnWindowsPc => 'Créée sur un PC Windows';
+
+  @override
+  String get restoreMadeOnPhoneOrTv =>
+      'Créée sur un téléphone ou une TV (ou avec une ancienne version de Zangetsu)';
+
+  @override
+  String restoreMadeOnDevice(String device) {
+    return 'Créée sur : $device';
+  }
+
+  @override
+  String get restoreAppearanceSubtitle =>
+      'Thème, police, style d\'affiches, rangées d\'accueil, onglets et source active';
+
+  @override
+  String get restoreAppearanceNotFromPc =>
+      'Thème, police, style d\'affiches, rangées d\'accueil, onglets et source active. Désactivé car cette sauvegarde n\'a pas été faite sur un PC.';
+
+  @override
+  String restoreInstalledSources(int installed, int total) {
+    return '$installed sources sur $total installées.';
+  }
+
+  @override
+  String restoreInstalledSourcesCancelled(int installed, int total) {
+    return '$installed sources sur $total installées avant ton annulation.';
+  }
+
+  @override
+  String get sourceInstallTitle => 'Installation des sources';
+
+  @override
+  String get sourceInstallIntro =>
+      'Ta bibliothèque et tes réglages sont restaurés. Les sources de la sauvegarde s\'installent maintenant ; chacune a une limite de temps pour qu\'une source lente ne bloque pas les autres.';
+
+  @override
+  String get sourceInstallLookingUp => 'Recherche de tes sources...';
+
+  @override
+  String get sourceInstallFinishing => 'Finalisation...';
+
+  @override
+  String sourceInstallProgress(int current, int total, String name) {
+    return 'Installation des sources : $current sur $total - $name';
+  }
+
+  @override
+  String get sourceInstallCancelling => 'Annulation...';
+
+  @override
+  String get sourceInstallCancelledFailure =>
+      'Sources de la sauvegarde (annulé)';
+
+  @override
+  String get sourceInstallLookupFailed =>
+      'Impossible de rechercher les sources';
+
+  @override
+  String get playerNoPictureOrSound =>
+      'Aucun serveur n\'a envoyé d\'image ni de son.';
+
+  @override
+  String get playerDeadHostUnreachable =>
+      'L\'hébergeur vidéo de cette source est injoignable depuis votre réseau.';
+
+  @override
+  String zSrcInstalledOfTotal(int installed, int total) {
+    return '$installed sur $total installés';
+  }
 }

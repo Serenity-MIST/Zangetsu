@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../desktop/desktop_row_scroller.dart';
 import '../theme/app_colors.dart';
@@ -57,7 +58,7 @@ class _ContentRowState extends State<ContentRow> {
   @override
   void didUpdateWidget(ContentRow old) {
     super.didUpdateWidget(old);
-    final keys = widget.itemKeys;
+    final keys = _itemKeys;
     if (keys == null || widget.itemWidthForIndex != null) return;
     if (identical(keys, _prevKeys)) return;
     final step = _scaledWidth(widget.itemWidth) + _gap;
@@ -76,6 +77,14 @@ class _ContentRowState extends State<ContentRow> {
   }
 
   List<String> _prevKeys = const [];
+
+  /// Windows keeps the row it had before the merge: no placement glide, so
+  /// the item keys are ignored there. Phone, TV and iOS use [ContentRow.itemKeys].
+  static bool get _windowsRow =>
+      defaultTargetPlatform == TargetPlatform.windows;
+
+  /// The item keys the placement glide works from; null on Windows.
+  List<String>? get _itemKeys => _windowsRow ? null : widget.itemKeys;
 
   /// Gap after each card: wider on Windows to match the desktop card size.
   double get _gap => Platform.isWindows ? 20 : 12;
@@ -103,7 +112,7 @@ class _ContentRowState extends State<ContentRow> {
     // Baseline the key list on first build (didUpdateWidget never runs for
     // it). Mutating here triggers no rebuild — it only keeps the next diff
     // honest — and the next build recomputes from scratch anyway.
-    final keys = widget.itemKeys;
+    final keys = _itemKeys;
     if (_prevKeys.isEmpty && keys != null && keys.isNotEmpty) {
       _prevKeys = keys;
     }
@@ -136,7 +145,7 @@ class _ContentRowState extends State<ContentRow> {
               // fade-in. Null keys (rows that don't opt in) behave exactly as
               // before.
               findChildIndexCallback: (key) {
-                final keys = widget.itemKeys;
+                final keys = _itemKeys;
                 if (keys == null || key is! ValueKey<String>) return null;
                 const prefix = 'cell:';
                 final v = key.value;
@@ -145,7 +154,7 @@ class _ContentRowState extends State<ContentRow> {
                 return i < 0 ? null : i;
               },
               itemBuilder: (context, index) {
-                final keys = widget.itemKeys;
+                final keys = _itemKeys;
                 final key = keys != null && index < keys.length
                     ? keys[index]
                     : null;
@@ -169,15 +178,19 @@ class _ContentRowState extends State<ContentRow> {
                         // The slide rides INSIDE the entrance wrapper for the
                         // same reason — and stays mounted (zero travel when
                         // still) so the subtree shape never changes and cached
-                        // images never remount.
-                        child: PlacementSlide(
-                          from: from,
-                          duration: widget.slideDuration,
-                          onDone: key == null
-                              ? () {}
-                              : () => _placing.remove(key),
-                          child: widget.itemBuilder(context, index),
-                        ),
+                        // images never remount. Windows has no glide: the
+                        // card sits in the entrance wrapper directly, as
+                        // before the merge.
+                        child: _windowsRow
+                            ? widget.itemBuilder(context, index)
+                            : PlacementSlide(
+                                from: from,
+                                duration: widget.slideDuration,
+                                onDone: key == null
+                                    ? () {}
+                                    : () => _placing.remove(key),
+                                child: widget.itemBuilder(context, index),
+                              ),
                       ),
                     ),
                   ),
@@ -192,7 +205,7 @@ class _ContentRowState extends State<ContentRow> {
 }
 
 /// Gives a content row an owned controller and, on Windows, the desktop row
-/// controls (arrows, Shift+wheel, click-friendly mouse drag).
+/// mouse drag (drag only, no arrows or Shift+wheel, as before the merge).
 class _DesktopHorizontalScroll extends StatefulWidget {
   /// Builds the row's scroll view around the owned controller.
   const _DesktopHorizontalScroll({required this.builder});
@@ -205,9 +218,9 @@ class _DesktopHorizontalScroll extends StatefulWidget {
       _DesktopHorizontalScrollState();
 }
 
-/// Owns the row controller. Windows wraps the row in [DesktopRowScroller],
-/// so the mouse only drags after a few pixels and a slightly moving click
-/// still opens the card; the outer page keeps its own wheel scroll.
+/// Owns the row controller. Windows keeps the drag-only row it always had,
+/// now with an 8 px mouse slop ([DesktopRowMouseDrag]) so a slightly moving
+/// click still opens the card; no hover arrows or Shift+wheel paging.
 class _DesktopHorizontalScrollState extends State<_DesktopHorizontalScroll> {
   final _controller = ScrollController();
   @override
@@ -220,7 +233,13 @@ class _DesktopHorizontalScrollState extends State<_DesktopHorizontalScroll> {
   Widget build(BuildContext context) {
     final child = widget.builder(_controller);
     if (!Platform.isWindows) return child;
-    return DesktopRowScroller(controller: _controller, child: child);
+    return DesktopRowMouseDrag(
+      controller: _controller,
+      child: ScrollConfiguration(
+        behavior: const DesktopDragScrollBehavior(),
+        child: child,
+      ),
+    );
   }
 }
 

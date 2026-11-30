@@ -8427,4 +8427,87 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get desktopApproveInBrowserHint =>
       'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.';
+
+  @override
+  String get authSignUpAlreadyRegistered =>
+      'Este correo ya tiene una cuenta - inicia sesión';
+
+  @override
+  String get authSignUpConfirmEmail =>
+      'Revisa tu correo para confirmar y luego inicia sesión';
+
+  @override
+  String get authLoginEmailNotConfirmed =>
+      'Primero confirma tu correo - revisa tu bandeja de entrada y luego inicia sesión';
+
+  @override
+  String get restoreMadeOnWindowsPc => 'Creada en un PC con Windows';
+
+  @override
+  String get restoreMadeOnPhoneOrTv =>
+      'Creada en un teléfono o TV (o con una versión anterior de Zangetsu)';
+
+  @override
+  String restoreMadeOnDevice(String device) {
+    return 'Creada en: $device';
+  }
+
+  @override
+  String get restoreAppearanceSubtitle =>
+      'Tema, tipografía, estilo de pósteres, filas de inicio, pestañas y fuente activa';
+
+  @override
+  String get restoreAppearanceNotFromPc =>
+      'Tema, tipografía, estilo de pósteres, filas de inicio, pestañas y fuente activa. Desactivado porque esta copia no se hizo en un PC.';
+
+  @override
+  String restoreInstalledSources(int installed, int total) {
+    return 'Se instalaron $installed de $total fuentes.';
+  }
+
+  @override
+  String restoreInstalledSourcesCancelled(int installed, int total) {
+    return 'Se instalaron $installed de $total fuentes antes de que cancelaras.';
+  }
+
+  @override
+  String get sourceInstallTitle => 'Instalando fuentes';
+
+  @override
+  String get sourceInstallIntro =>
+      'Tu biblioteca y tus ajustes ya están restaurados. Las fuentes de la copia se están instalando; cada una tiene un tiempo límite para que una fuente lenta no retrase al resto.';
+
+  @override
+  String get sourceInstallLookingUp => 'Buscando tus fuentes...';
+
+  @override
+  String get sourceInstallFinishing => 'Terminando...';
+
+  @override
+  String sourceInstallProgress(int current, int total, String name) {
+    return 'Instalando fuentes: $current de $total - $name';
+  }
+
+  @override
+  String get sourceInstallCancelling => 'Cancelando...';
+
+  @override
+  String get sourceInstallCancelledFailure =>
+      'Fuentes de la copia de seguridad (cancelado)';
+
+  @override
+  String get sourceInstallLookupFailed => 'No se pudieron buscar las fuentes';
+
+  @override
+  String get playerNoPictureOrSound =>
+      'Ningún servidor envió imagen ni sonido.';
+
+  @override
+  String get playerDeadHostUnreachable =>
+      'No se puede acceder al servidor de vídeo de esta fuente desde tu red.';
+
+  @override
+  String zSrcInstalledOfTotal(int installed, int total) {
+    return '$installed de $total instalados';
+  }
 }

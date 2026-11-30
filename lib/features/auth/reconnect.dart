@@ -7,12 +7,14 @@ import '../../core/desktop/desktop_dialogs.dart';
 import '../../core/di/injector.dart';
 import '../../core/playback/my_list.dart';
 import '../../core/playback/watch_history.dart';
+import '../../core/reading/read_history.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/buttons.dart';
 import '../../core/ui/desktop_docked_panel.dart';
 import 'auth_cubit.dart';
 import '../player/desktop_floating_player.dart';
+import '../settings/library_cloud_sync.dart';
 import '../../l10n/l10n.dart';
 import '../../l10n/ui_strings.dart';
 
@@ -401,6 +403,10 @@ Future<void> syncLibraryNow(BuildContext context) async {
   messenger
     ..clearSnackBars()
     ..showSnackBar(SnackBar(content: Text(l10n.syncingLibraryToCloud)));
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    await _syncLibraryWindows(context, messenger, userId);
+    return;
+  }
   final result = await _pushLibrary();
   if (!context.mounted || auth.state.user?.id != userId) return;
   messenger
@@ -416,4 +422,53 @@ Future<void> syncLibraryNow(BuildContext context) async {
         ),
       ),
     );
+}
+
+/// Windows "Sync library": uploads watch and reading progress (manga and
+/// novels) and then My List, keeps going when one store fails, and says how
+/// many items did not upload, as the Windows Settings sync always did.
+Future<void> _syncLibraryWindows(
+  BuildContext context,
+  ScaffoldMessengerState messenger,
+  String userId,
+) async {
+  final l10n = context.l10n;
+  final auth = sl<AuthCubit>();
+  final history = await uploadLibraryStores([
+    sl<WatchHistory>().pushAllLocalToCloud,
+    if (sl.isRegistered<ReadHistory>()) sl<ReadHistory>().pushAllLocalToCloud,
+  ]);
+  final list = await uploadLibraryStores([
+    sl<MyListStore>().pushAllLocalToCloud,
+  ]);
+  if (!context.mounted || auth.state.user?.id != userId) return;
+  final failed = history.failed + list.failed;
+  messenger
+    ..clearSnackBars()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(
+          failed > 0
+              ? _windowsSyncFailureMessage(
+                  pushed: history.pushed + list.pushed,
+                  failed: failed,
+                )
+              : history.pushed == 0 && list.pushed == 0
+              ? l10n.syncLibraryAlreadySynced
+              : l10n.syncLibraryPushed(history.pushed, list.pushed),
+        ),
+      ),
+    );
+}
+
+/// Windows sync result when some uploads failed: what did sync, how many did
+/// not, and what to do, with correct singular/plural wording.
+String _windowsSyncFailureMessage({required int pushed, required int failed}) {
+  String items(int n) => n == 1 ? '1 item' : '$n items';
+  final notSent = "${items(failed)} couldn't be uploaded";
+  return pushed == 0
+      ? "Couldn't sync your library: $notSent. "
+            'Check your connection and try again.'
+      : 'Synced ${items(pushed)}, but $notSent. '
+            'Run Sync library again to retry.';
 }

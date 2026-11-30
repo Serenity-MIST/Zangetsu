@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/ui/splash_style.dart';
@@ -12,6 +13,7 @@ import '../../core/di/injector.dart';
 import '../../core/state/active_source_cubit.dart';
 import '../../core/theme/app_colors.dart';
 import '../auth/auth_cubit.dart';
+import 'desktop_sources_onboarding.dart';
 import 'onboarding_pages.dart';
 import 'onboarding_screen_tv.dart';
 
@@ -27,6 +29,16 @@ bool isOnboarded() {
 
 Future<void> _markOnboarded() =>
     Hive.box(ActiveSourceCubit.boxName).put('onboarded', true);
+
+/// [_markOnboarded] that never throws: a failed write must not trap anyone
+/// on the first-run screen (worst case it shows once more next launch).
+Future<void> _markOnboardedSafely() async {
+  try {
+    await _markOnboarded();
+  } catch (e) {
+    debugPrint('[onboarding] could not save the done flag: $e');
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Splash — shown while initDependencies() runs.
@@ -191,9 +203,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       sl.isRegistered<AuthCubit>() &&
       (widget.replay || !sl<AuthCubit>().state.isLoggedIn);
 
+  /// True on Windows outside the TV layout, where the first run is the
+  /// sources introduction rather than the account screen.
+  bool get _windowsFlow =>
+      defaultTargetPlatform == TargetPlatform.windows && !sl<AppMode>().isTv;
+
   @override
   void initState() {
     super.initState();
+    // Windows shows [DesktopSourcesOnboarding] instead (see build), so none
+    // of the poster wall or the timed hand-off below may run there.
+    if (_windowsFlow) return;
     unawaited(
       fetchOnboardingPosters().then((p) {
         if (mounted && p.isNotEmpty) setState(() => _posters = p);
@@ -235,6 +255,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   @override
   Widget build(BuildContext context) {
     if (sl<AppMode>().isTv) return OnboardingScreenTv(onDone: widget.onDone);
+    // Windows keeps its own first run: the three-page sources introduction
+    // ending in "Add sources now" / "I'll do it later".
+    if (_windowsFlow) {
+      return DesktopSourcesOnboarding(
+        onDone: widget.onDone,
+        markOnboarded: _markOnboardedSafely,
+      );
+    }
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: Stack(

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/tv/tv_list_focusable.dart';
@@ -87,7 +89,10 @@ Future<void> showListStatusSheet(
       inList: inList,
       reading: reading,
       showCategories: sl.isRegistered<CategoryStore>(),
-      showSeries: sl.isRegistered<SeriesGroupStore>(),
+      // Windows has no series groups (flat My List, as before the merge).
+      showSeries:
+          defaultTargetPlatform != TargetPlatform.windows &&
+          sl.isRegistered<SeriesGroupStore>(),
     ),
   );
   if (picked == null) return;

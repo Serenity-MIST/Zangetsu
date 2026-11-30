@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../cache/app_image_cache.dart';
+import '../theme/app_colors.dart';
 import '../ui/image_fade.dart';
 import 'klipy_gif_service.dart';
 import 'profile_avatar_reference.dart';
@@ -31,13 +32,30 @@ const viewerProfileAvatarIcons = <IconData>[
 /// Material You tones, so the border ring always reads against it.
 const viewerProfileAvatarFill = Color(0xFF23262B);
 
+/// Per-avatar fill colours Windows uses behind the icon avatars (blue,
+/// purple, green, orange, pink), picked by avatar index.
+const _avatarColors = <Color>[
+  Color(0xFF408CFF),
+  Color(0xFF8D63D6),
+  Color(0xFF2EAA87),
+  Color(0xFFE58A37),
+  Color(0xFFE65D7A),
+];
+
 IconData viewerProfileAvatarIcon(int avatar) =>
     viewerProfileAvatarIcons[avatar.clamp(
       0,
       viewerProfileAvatarIcons.length - 1,
     )];
 
-Color viewerProfileAvatarColor(int avatar) => viewerProfileAvatarFill;
+/// Fill colour behind [avatar]. Windows keeps its own colour per avatar (the
+/// accent for avatar 0); phone and TV use the flat [viewerProfileAvatarFill].
+Color viewerProfileAvatarColor(int avatar) =>
+    defaultTargetPlatform == TargetPlatform.windows
+    ? (avatar == 0
+          ? AppColors.accent
+          : _avatarColors[(avatar - 1) % _avatarColors.length])
+    : viewerProfileAvatarFill;
 
 String viewerProfileHeroTag(String profileId) => 'viewer-profile-$profileId';
 
@@ -97,6 +115,22 @@ class ProfileAvatarFace extends StatelessWidget {
   }
 
   Widget _photo(BuildContext context, Widget icon, String url) {
+    // Windows: a KLIPY GIF may have a larger file saved from an earlier run;
+    // redraw once that local lookup box is open. Phone/TV draw as before.
+    if (defaultTargetPlatform == TargetPlatform.windows &&
+        isKlipyAvatarMediaUrl(url)) {
+      unawaited(ensureKlipyAvatarSizesLoaded());
+      return ValueListenableBuilder<int>(
+        valueListenable: klipyAvatarSizesRevision,
+        builder: (context, _, _) => _photoFrame(context, icon, url),
+      );
+    }
+    return _photoFrame(context, icon, url);
+  }
+
+  /// The circular (or rounded) photo over the [icon], drawn from [url] (the
+  /// larger KLIPY file on Windows, with [url] as the fallback).
+  Widget _photoFrame(BuildContext context, Widget icon, String url) {
     final decodeSize =
         (photoDiameter * (MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1))
             .round();

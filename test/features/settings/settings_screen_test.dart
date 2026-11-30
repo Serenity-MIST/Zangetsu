@@ -581,6 +581,32 @@ void main() {
     expect(find.text('Backup & Restore'), findsOneWidget);
   });
 
+  group('sync library partial failure message', () {
+    test('names what synced, what failed and how to retry', () {
+      expect(
+        syncPartialFailureMessage(pushed: 12, failed: 3),
+        "Synced 12 items, but 3 items couldn't be uploaded. "
+        'Run Sync library again to retry.',
+      );
+    });
+
+    test('uses singular wording for one item', () {
+      expect(
+        syncPartialFailureMessage(pushed: 1, failed: 1),
+        "Synced 1 item, but 1 item couldn't be uploaded. "
+        'Run Sync library again to retry.',
+      );
+    });
+
+    test('does not claim anything synced when nothing did', () {
+      expect(
+        syncPartialFailureMessage(pushed: 0, failed: 2),
+        "Couldn't sync your library: 2 items couldn't be uploaded. "
+        'Check your connection and try again.',
+      );
+    });
+  });
+
   test('Windows log file name is stamped to the minute', () {
     expect(
       windowsLogFileName(DateTime(2026, 1, 5, 9, 7)),
