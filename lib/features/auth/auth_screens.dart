@@ -58,6 +58,18 @@ bool requireLogin(BuildContext context, {String? action}) {
   return false;
 }
 
+/// Auth message [text] in the app language. The Windows sign-up/login
+/// messages from [AuthCubit] ([kSignUpAlreadyRegistered],
+/// [kSignUpConfirmEmail], [kLoginEmailNotConfirmed]) are matched here; every
+/// other message goes through [localizeAuthError] as before.
+String? _localizedAuthText(AppLocalizations l10n, String? text) =>
+    switch (text) {
+      kSignUpAlreadyRegistered => l10n.authSignUpAlreadyRegistered,
+      kSignUpConfirmEmail => l10n.authSignUpConfirmEmail,
+      kLoginEmailNotConfirmed => l10n.authLoginEmailNotConfirmed,
+      _ => localizeAuthError(l10n, text),
+    };
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared dark text field
 // ─────────────────────────────────────────────────────────────────────────────
@@ -293,7 +305,7 @@ class _LoginScreenState extends State<LoginScreen> {
         if (desktop && (widget.notice?.isNotEmpty ?? false)) ...[
           _DesktopAuthMessage(
             key: const ValueKey('auth-login-notice'),
-            text: widget.notice!,
+            text: _localizedAuthText(context.l10n, widget.notice)!,
             isError: false,
           ),
           const SizedBox(height: 16),
@@ -337,7 +349,7 @@ class _LoginScreenState extends State<LoginScreen> {
           builder: (context, state) => _SubmitBlock(
             label: context.l10n.logIn,
             busy: state.busy,
-            error: localizeAuthError(context.l10n, state.error),
+            error: _localizedAuthText(context.l10n, state.error),
             onPressed: () => _submit(context),
           ),
         ),
@@ -513,7 +525,7 @@ class _SignupScreenState extends State<SignupScreen> {
           builder: (context, state) => _SubmitBlock(
             label: context.l10n.createAccount,
             busy: state.busy,
-            error: localizeAuthError(context.l10n, state.error),
+            error: _localizedAuthText(context.l10n, state.error),
             onPressed: () => _submit(context),
           ),
         ),

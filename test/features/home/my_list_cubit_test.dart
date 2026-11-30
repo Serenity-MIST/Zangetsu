@@ -92,6 +92,28 @@ void main() {
     expect(entry.item.title, 'Show A (merged)');
   });
 
+  test('Windows keeps grouped titles as flat cards', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final a = _item('s', '1', 'Show A');
+    final b = _item('s', '2', 'Show A S2');
+    final group = SeriesGroup(
+      id: 'g1',
+      title: 'Show A (merged)',
+      position: 0,
+      memberKeys: const ['s::1', 's::2'],
+    );
+    final cubit = MyListCubit(
+      _FakeMyListStore([a, b]),
+      _FakeListStatusStore(),
+      _FakeSeriesGroupStore([group]),
+    );
+    addTearDown(cubit.close);
+
+    expect(cubit.state.length, 2);
+    expect(cubit.state.whereType<SeriesCardEntry>(), isEmpty);
+  });
+
   test('an ungrouped entry passes through unchanged', () async {
     final a = _item('s', '1', 'Solo Show');
     final cubit = MyListCubit(

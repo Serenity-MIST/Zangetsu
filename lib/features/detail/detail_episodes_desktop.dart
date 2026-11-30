@@ -44,6 +44,14 @@ class EpisodeFilterField extends StatelessWidget {
   /// Placeholder on a manga / novel page.
   static const chapterHint = 'Search chapters';
 
+  /// Height of every control on the Windows Episodes toolbar (Select, this
+  /// box and the icon buttons), so they all sit on one line.
+  static const double toolbarHeight = 36;
+
+  /// Corner radius shared by every control on the Windows Episodes toolbar
+  /// (the same radius as the season pill on that row).
+  static const double toolbarRadius = 10;
+
   final TextEditingController controller;
   final FocusNode focusNode;
   final ValueChanged<String> onChanged;
@@ -57,64 +65,99 @@ class EpisodeFilterField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(EpisodeFilterField.toolbarRadius);
+    // The pill (fill + focus outline) is drawn by this box at exactly the
+    // toolbar height and the single-line field sits centred inside it, so the
+    // box never grows or shrinks with the font's line height.
     return SizedBox(
       width: width,
-      height: 36,
-      child: SearchFieldEscape(
-        controller: controller,
-        onClose: onClose,
-        child: ValueListenableBuilder<TextEditingValue>(
-          valueListenable: controller,
-          builder: (context, value, _) => TextField(
-            key: fieldKey,
-            controller: controller,
-            focusNode: focusNode,
-            onChanged: onChanged,
-            style: AppText.body.copyWith(color: AppColors.textPrimary),
-            cursorColor: AppColors.accent,
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: hint ?? episodeHint,
-              hintStyle: AppText.body.copyWith(color: AppColors.textTertiary),
-              filled: true,
-              // Same pill fill as the round header buttons beside it.
-              fillColor: AppColors.surface2,
-              contentPadding: const EdgeInsets.symmetric(vertical: 9),
-              prefixIcon: const Icon(
-                Icons.search_rounded,
-                size: 18,
-                color: AppColors.textTertiary,
-              ),
-              prefixIconConstraints: const BoxConstraints(minWidth: 36),
-              // A clear button only while there is something to clear.
-              suffixIcon: value.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: context.l10n.clearFilter,
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 16,
-                      onPressed: () {
-                        controller.clear();
-                        onChanged('');
-                      },
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-              suffixIconConstraints: const BoxConstraints(minWidth: 32),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide.none,
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(
-                  color: AppColors.accent.withValues(alpha: .6),
-                ),
-              ),
+      height: EpisodeFilterField.toolbarHeight,
+      child: ListenableBuilder(
+        listenable: focusNode,
+        builder: (context, field) => DecoratedBox(
+          decoration: BoxDecoration(
+            // Same fill as the toolbar buttons beside it.
+            color: AppColors.surface2,
+            borderRadius: radius,
+            border: Border.all(
+              color: focusNode.hasFocus
+                  ? AppColors.accent.withValues(alpha: .6)
+                  : Colors.transparent,
             ),
+          ),
+          child: field,
+        ),
+        // A press anywhere on the pill (not only on the text line) focuses
+        // the box. A Listener stays out of the gesture arena, so the field's
+        // own clicks and drags work exactly as before.
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (_) {
+            if (!focusNode.hasFocus) focusNode.requestFocus();
+          },
+          child: Center(child: _field(context)),
+        ),
+      ),
+    );
+  }
+
+  /// The single-line text field inside the pill, without a fill or border
+  /// of its own (the surrounding box draws those).
+  Widget _field(BuildContext context) {
+    return SearchFieldEscape(
+      controller: controller,
+      onClose: onClose,
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller,
+        builder: (context, value, _) => TextField(
+          key: fieldKey,
+          controller: controller,
+          focusNode: focusNode,
+          onChanged: onChanged,
+          style: AppText.body.copyWith(color: AppColors.textPrimary),
+          cursorColor: AppColors.accent,
+          textInputAction: TextInputAction.search,
+          textAlignVertical: TextAlignVertical.center,
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: hint ?? episodeHint,
+            hintStyle: AppText.body.copyWith(color: AppColors.textTertiary),
+            filled: false,
+            contentPadding: EdgeInsets.zero,
+            prefixIcon: const Icon(
+              Icons.search_rounded,
+              size: 18,
+              color: AppColors.textTertiary,
+            ),
+            prefixIconConstraints: const BoxConstraints(minWidth: 36),
+            // A clear button only while there is something to clear, small
+            // enough to stay inside the toolbar height.
+            suffixIcon: value.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: context.l10n.clearFilter,
+                    iconSize: 16,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 28,
+                      height: 28,
+                    ),
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () {
+                      controller.clear();
+                      onChanged('');
+                    },
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+            suffixIconConstraints: const BoxConstraints(minWidth: 32),
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
           ),
         ),
       ),
@@ -155,12 +198,17 @@ class EpisodeSelectButton extends StatelessWidget {
           // Same pill fill and height as the search box beside it.
           backgroundColor: AppColors.surface2,
           foregroundColor: AppColors.textPrimary,
-          minimumSize: const Size(0, 36),
-          fixedSize: const Size.fromHeight(36),
+          minimumSize: const Size(0, EpisodeFilterField.toolbarHeight),
+          fixedSize: const Size.fromHeight(EpisodeFilterField.toolbarHeight),
+          // Standard density: the desktop's compact default would shave the
+          // fixed height, leaving Select shorter than the box beside it.
+          visualDensity: VisualDensity.standard,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(
+              EpisodeFilterField.toolbarRadius,
+            ),
           ),
         ),
         icon: const Icon(Icons.checklist_rounded, size: 18),

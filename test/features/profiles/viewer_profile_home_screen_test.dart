@@ -15,6 +15,8 @@ import 'package:watch_app/core/supabase/auth_user.dart';
 import 'package:watch_app/core/theme/app_colors.dart';
 import 'package:watch_app/features/auth/auth_cubit.dart';
 import 'package:watch_app/features/profiles/viewer_profile_home_screen.dart';
+import 'package:watch_app/features/profiles/viewer_profiles_screen.dart'
+    show ProfilePickerRoute;
 
 void main() {
   late Directory directory;
@@ -189,13 +191,18 @@ void main() {
       await onWindows(() async {
         await tester.pumpWidget(_app(auth));
 
-        expect(find.byKey(const ValueKey('profile-home-desktop')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('profile-home-desktop')),
+          findsOneWidget,
+        );
         // No scrolling anywhere on the page, and so no scrollbar either.
         expect(find.byType(Scrollable), findsNothing);
         expect(find.byType(ListView), findsNothing);
         expect(find.byType(Scrollbar), findsNothing);
         // The page spans the whole window instead of a narrow centred column.
-        final page = tester.getSize(find.byKey(const ValueKey('profile-home-desktop')));
+        final page = tester.getSize(
+          find.byKey(const ValueKey('profile-home-desktop')),
+        );
         expect(page.width, 1294);
         expect(page.height, 618);
         expect(tester.takeException(), isNull);
@@ -218,8 +225,14 @@ void main() {
         expect(find.text('Pair a TV'), findsNothing);
         // Everything else on the page is still there.
         expect(find.byTooltip('Edit profile'), findsOneWidget);
-        expect(find.byKey(const ValueKey('profile-home-switch')), findsOneWidget);
-        expect(find.byKey(const ValueKey('zoro-coming-soon-gif')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('profile-home-switch')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('zoro-coming-soon-gif')),
+          findsOneWidget,
+        );
         expect(find.text('My List'), findsOneWidget);
         expect(find.text('In progress'), findsOneWidget);
         expect(find.text('Completed'), findsOneWidget);
@@ -250,7 +263,11 @@ void main() {
       });
     });
 
-    for (final size in const [Size(1920, 1080), Size(1024, 600), Size(700, 420)]) {
+    for (final size in const [
+      Size(1920, 1080),
+      Size(1024, 600),
+      Size(700, 420),
+    ]) {
       testWidgets('fits a ${size.width.toInt()}x${size.height.toInt()} window '
           'without overflow or scrolling', (tester) async {
         await tester.binding.setSurfaceSize(size);
@@ -305,6 +322,45 @@ void main() {
         expect(myList.dy, greaterThan(name.dy));
         expect(tester.takeException(), isNull);
         expect(find.byType(Scrollable), findsNothing);
+      });
+    });
+
+    testWidgets(
+      'signed-out page keeps the Profile menu with Settings and Donate',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1294, 618));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await onWindows(() async {
+          await tester.pumpWidget(_app(auth));
+          auth.signOut();
+          await tester.pumpAndSettle();
+
+          expect(find.byTooltip('Profile menu'), findsOneWidget);
+          await tester.tap(find.byTooltip('Profile menu'));
+          await tester.pumpAndSettle();
+          expect(find.text('App settings'), findsOneWidget);
+          expect(find.text('Donate'), findsOneWidget);
+          expect(find.text('Pair a TV'), findsNothing);
+          await tester.pumpWidget(const SizedBox.shrink());
+        });
+      },
+    );
+
+    testWidgets('switching profile stays on the Profile page', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1294, 618));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await onWindows(() async {
+        await tester.pumpWidget(_app(auth));
+        await tester.tap(find.byKey(const ValueKey('profile-home-switch')));
+        await tester.pumpAndSettle();
+        // A plain page route, not the fade picker route.
+        expect(find.text("Who's watching?"), findsOneWidget);
+        final route = ModalRoute.of(
+          tester.element(find.text("Who's watching?")),
+        );
+        expect(route, isA<MaterialPageRoute<void>>());
+        expect(route, isNot(isA<ProfilePickerRoute>()));
+        await tester.pumpWidget(const SizedBox.shrink());
       });
     });
 

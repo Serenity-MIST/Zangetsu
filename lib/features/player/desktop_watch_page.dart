@@ -1,5 +1,6 @@
-// Windows theater layout for the watch page: the video large on the left,
-// a tabbed side panel (episodes / comments) on the right. Phone and TV never
+// Windows theater layout for the watch page: the video large on the left with
+// its info and the comments section under it, the episode panel on the right.
+// Phone and TV never
 // reach this file: [PlayerWatchPage.createState] picks it on Windows only.
 import 'dart:async';
 import 'dart:typed_data';
@@ -46,9 +47,6 @@ String desktopPlayerTip(String label, String shortcutId) {
       : '$label · ${DesktopShortcuts.describe(keys.first)}';
 }
 
-/// Side panel tabs. Comments is a placeholder until the feature ships.
-enum _PanelTab { episodes, comments }
-
 /// Per-row context menu (right click or the row's ⋯ button).
 enum _RowAction { watched, mirror }
 
@@ -89,7 +87,6 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
   final ValueNotifier<double> _transportHeight = ValueNotifier(0);
 
   bool _descExpanded = false;
-  _PanelTab _tab = _PanelTab.episodes;
 
   /// Display-only list state; tapped rows always carry the real index.
   int _range = 0;
@@ -374,7 +371,7 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
     );
   }
 
-  /// Left column: the video, then title, actions and description.
+  /// Left column: the video, then title, actions, description and comments.
   Widget _main() {
     return LayoutBuilder(
       builder: (context, c) {
@@ -413,6 +410,12 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
             const SizedBox(height: 18),
             Center(
               child: SizedBox(width: videoW, child: _info(context)),
+            ),
+            // Comments sit under the video on the left (as on YouTube),
+            // leaving the right column to the episode list.
+            const SizedBox(height: 24),
+            Center(
+              child: SizedBox(width: videoW, child: _comments(context.l10n)),
             ),
           ],
         );
@@ -936,57 +939,67 @@ class DesktopWatchPageState extends State<PlayerWatchPage> {
                   key: const ValueKey('watch-tab-episodes'),
                   icon: 'list-video',
                   label: episodesLabel,
-                  selected: _tab == _PanelTab.episodes,
-                  onTap: () {
-                    if (_tab == _PanelTab.episodes) return;
-                    setState(() => _tab = _PanelTab.episodes);
-                    // The list is rebuilt: land on the playing row again.
-                    _revealed = null;
-                    WidgetsBinding.instance.addPostFrameCallback(
-                      (_) => _revealCurrent(),
-                    );
-                  },
-                ),
-                const SizedBox(width: 6),
-                _TabBtn(
-                  key: const ValueKey('watch-tab-comments'),
-                  icon: 'message-square',
-                  label: l10n.watchComments,
-                  selected: _tab == _PanelTab.comments,
-                  onTap: () => setState(() => _tab = _PanelTab.comments),
+                  // The only tab now; it stays selected, and a click on it
+                  // does nothing, as a click on the open tab always did.
+                  selected: true,
+                  onTap: () {},
                 ),
               ],
             ),
           ),
           const Divider(height: 1, color: AppColors.hairline),
-          Expanded(
-            child: _tab == _PanelTab.episodes
-                ? _episodesTab(l10n)
-                : _commentsTab(l10n),
-          ),
+          Expanded(child: _episodesTab(l10n)),
         ],
       ),
     );
   }
 
-  Widget _commentsTab(AppLocalizations l10n) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _lucide('message-square', size: 28, color: AppColors.textSecondary),
-            const SizedBox(height: 12),
-            Text(l10n.watchComments, style: AppText.title),
-            const SizedBox(height: 4),
-            Text(
-              l10n.watchComingSoon,
-              textAlign: TextAlign.center,
-              style: AppText.body.copyWith(color: AppColors.textSecondary),
+  /// Comments section under the video in the left column: a graphite card
+  /// (same surface, hairline border and 14px radius as the description card)
+  /// with a header row. Still a "Coming soon" placeholder, as the side panel
+  /// tab it replaces was.
+  Widget _comments(AppLocalizations l10n) {
+    return Container(
+      key: const ValueKey('watch-comments'),
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            child: Row(
+              children: [
+                _lucide('message-square', size: 18),
+                const SizedBox(width: 10),
+                Text(l10n.watchComments, style: AppText.title),
+              ],
             ),
-          ],
-        ),
+          ),
+          const Divider(height: 1, color: AppColors.hairline),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+            child: Column(
+              children: [
+                _lucide(
+                  'message-square',
+                  size: 26,
+                  color: AppColors.textSecondary,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  l10n.watchComingSoon,
+                  textAlign: TextAlign.center,
+                  style: AppText.body.copyWith(color: AppColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

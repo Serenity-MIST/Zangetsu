@@ -185,6 +185,9 @@ class _AudioSubsSheetState extends State<_AudioSubsSheet> {
                     initial: c.audioDelay,
                     onChanged: (d) => c.setAudioDelay(d),
                   ),
+                  // Hidden where the player cannot normalize audio (Windows
+                  // libmpv has no dynaudnorm filter).
+                  if (PlayerCubit.audioNormalizationSupported)
                   _SheetRow(
                     label: context.l10n.audioNormalization,
                     subtitle: context.l10n.audioNormalizationSubtitle,

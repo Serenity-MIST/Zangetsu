@@ -722,6 +722,8 @@ class _TabSwitch extends StatelessWidget {
             key: ValueKey('schedule-desktop-tab-$i'),
             borderRadius: BorderRadius.circular(7),
             onTap: () => onChanged(i),
+            // Windows: the hover shade goes on the frame the mouse leaves.
+            hoverDuration: desktopInkHoverDuration,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 140),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -1142,15 +1144,19 @@ class _RowSurface extends StatefulWidget {
   State<_RowSurface> createState() => _RowSurfaceState();
 }
 
-class _RowSurfaceState extends State<_RowSurface> {
+/// Windows: focus marks show only after keyboard use (desktop_hover.dart), so
+/// a row focused once does not stay lit while the mouse lights another.
+class _RowSurfaceState extends State<_RowSurface>
+    with DesktopFocusVisibilityState {
   bool _hover = false, _focus = false;
 
   @override
   Widget build(BuildContext context) {
+    final focus = desktopFocusShown(_focus);
     var fill = widget.followed
         ? AppColors.accent.withValues(alpha: .07)
         : Colors.transparent;
-    if (_hover || _focus) {
+    if (_hover || focus) {
       fill = Color.alphaBlend(Colors.white.withValues(alpha: .05), fill);
     }
     return DesktopContextMenuRegion(
@@ -1171,7 +1177,7 @@ class _RowSurfaceState extends State<_RowSurface> {
                 color: fill,
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: _focus ? AppColors.accent : Colors.transparent,
+                  color: focus ? AppColors.accent : Colors.transparent,
                 ),
               ),
               child: widget.child,

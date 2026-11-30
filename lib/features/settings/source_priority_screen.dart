@@ -527,11 +527,13 @@ class _SourcePriorityScreenState extends State<SourcePriorityScreen> {
       if (_windows) ...[_manualMatchesRow(), const SizedBox(height: 16)],
       _capControl(_kind),
       _section(_kind, _sources),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(22, 16, 22, 0),
-        child: Text(
-          'A source chosen on a title’s details page overrides this order.',
-          style: AppText.caption,
+      _desktopColumn(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(22, 16, 22, 0),
+          child: Text(
+            'A source chosen on a title’s details page overrides this order.',
+            style: AppText.caption,
+          ),
         ),
       ),
     ],
@@ -645,8 +647,7 @@ class _SourcePriorityScreenState extends State<SourcePriorityScreen> {
         ],
         optionSubtitles: {
           '': context.l10n.noPreferredSource,
-          for (final s in _sources)
-            s.id: ?_tags[s.id]?.repo,
+          for (final s in _sources) s.id: ?_tags[s.id]?.repo,
         },
         current: current ?? '',
         searchable: true,
@@ -710,9 +711,7 @@ class _SourcePriorityScreenState extends State<SourcePriorityScreen> {
           color: AppColors.textTertiary,
         ),
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => const ManualMatchesScreen(),
-          ),
+          MaterialPageRoute<void>(builder: (_) => const ManualMatchesScreen()),
         ),
       ),
     ],
@@ -878,22 +877,42 @@ class _SourcePriorityScreenState extends State<SourcePriorityScreen> {
 
   /// Same 16px gutter [SettingsCard] uses, so the tiles line up with the card
   /// above them instead of sitting 12px proud of it.
-  Widget _listSurface(List<Widget> children) => Padding(
-    padding: EdgeInsets.fromLTRB(
-      DesktopSettingsScope.contains(context) ? 22 : 16,
-      14,
-      DesktopSettingsScope.contains(context) ? 22 : 16,
-      0,
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: children,
+  Widget _listSurface(List<Widget> children) => _desktopColumn(
+    Padding(
+      padding: EdgeInsets.fromLTRB(
+        DesktopSettingsScope.contains(context) ? 22 : 16,
+        14,
+        DesktopSettingsScope.contains(context) ? 22 : 16,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
     ),
   );
 
+  /// Windows settings: caps [child] at the shared settings content width and
+  /// keeps it left-aligned, exactly as [GraphiteSettingsPanel] does, so the
+  /// numbered rows and the footnote end on the same right edge as the cards
+  /// above them. Off the desktop settings page [child] is returned unchanged.
+  Widget _desktopColumn(Widget child) {
+    if (!DesktopSettingsScope.contains(context)) return child;
+    return Align(
+      alignment: AlignmentDirectional.topStart,
+      child: ConstrainedBox(
+        // The 44 is the 22px gutter on each side every panel carries.
+        constraints: const BoxConstraints(
+          maxWidth: kDesktopSettingsContentMaxWidth + 44,
+        ),
+        child: SizedBox(width: double.infinity, child: child),
+      ),
+    );
+  }
+
   Widget _section(ZKind kind, List<({String id, String name})> list) {
     if (list.isEmpty) {
-      return SettingsCard(
+      final empty = SettingsCard(
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 18),
@@ -906,6 +925,7 @@ class _SourcePriorityScreenState extends State<SourcePriorityScreen> {
           ),
         ],
       );
+      return _desktopColumn(empty);
     }
     // Read once per build rather than per row.
     final rank = _sweepRank;

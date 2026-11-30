@@ -428,11 +428,7 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
           'lists.search': _openSearch,
         }),
       ),
-      child: Focus(
-        focusNode: _pageFocus,
-        autofocus: true,
-        child: scaffold,
-      ),
+      child: Focus(focusNode: _pageFocus, autofocus: true, child: scaffold),
     );
   }
 
@@ -792,7 +788,8 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
         ),
         // Tracker lists only: the own list carries no watched counts,
         // so there is nothing to count down and the toggle hides itself.
-        if (!isMyList)
+        // Hidden on Windows: its poster cards never draw the behind chip.
+        if (!isMyList && !_desktop)
           Builder(
             builder: (menuContext) {
               final showBehind = sl<PlaybackPrefs>().posterBehindBadge;
@@ -1353,7 +1350,10 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
     tmdbIsTv: entry.tmdbIsTv,
     customLists: entry.customLists,
     isPrivate: entry.isPrivate,
-    onRemove: (item, commit) => _animatedRemove(entry, commit),
+    // Windows removes at once (no dissolve), as before the upstream merge.
+    onRemove: _desktop
+        ? null
+        : (item, commit) => _animatedRemove(entry, commit),
     onFind: () => _openTrackerItem(context, entry.item),
     onChanged: () => context.read<TrackerListCubit>().refresh(),
   );
@@ -1372,13 +1372,9 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
           DesktopMenuItem(
             label: context.l10n.changeStatusEllipsis,
             icon: Icons.bookmark_border_rounded,
-            onTap: () => unawaited(
-              showListStatusSheet(
-                context,
-                item: entry.item,
-                onRemove: (item, commit) => _animatedRemove(entry, commit),
-              ),
-            ),
+            // Windows removes at once (no dissolve), as before the merge.
+            onTap: () =>
+                unawaited(showListStatusSheet(context, item: entry.item)),
           ),
           if (_cats != null)
             DesktopMenuItem(
@@ -1410,7 +1406,9 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
         onTap: () => _openTrackerItem(context, entry.item),
       ),
       DesktopMenuItem(
-        label: context.l10n.editOnTracker(tlState.tracker?.displayName ?? context.l10n.trackerFallbackName),
+        label: context.l10n.editOnTracker(
+          tlState.tracker?.displayName ?? context.l10n.trackerFallbackName,
+        ),
         icon: Icons.edit_outlined,
         onTap: () => unawaited(_editTrackerEntry(context, tlState, entry)),
       ),
@@ -1593,6 +1591,18 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
             message: myListFilteredEmptyMessage(context.l10n, mode),
           );
         }
+        // Windows keeps the plain grid it had before the upstream merge:
+        // no glide, no dissolve, no series stacks.
+        if (_desktop) {
+          return _desktopGrid(
+            view,
+            shown,
+            onTap: onTap,
+            onMore: onMore,
+            cellW: cellW,
+            isMyList: isMyList,
+          );
+        }
         // Animated membership: the grid flips to its final layout the moment
         // the commit lands, and every moved card glides from its old slot —
         // same-row neighbours slide horizontally, row-boundary ones
@@ -1633,6 +1643,63 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
               ),
             );
           },
+        );
+      },
+    );
+  }
+
+  /// The Windows library grid: a plain [GridView] whose cards appear with
+  /// [RevealItem] and leave at once, exactly as the Windows app drew it
+  /// before the upstream merge (no placement slides, no dissolve, no
+  /// stacked series covers).
+  Widget _desktopGrid(
+    LibraryTab view,
+    List<MyListEntry> shown, {
+    required void Function(MediaItem) onTap,
+    required void Function(MyListEntry)? onMore,
+    required double cellW,
+    required bool isMyList,
+  }) {
+    return GridView.builder(
+      key: ValueKey('${view.id}|${_sort?.name}|$_sortDesc'),
+      // Bottom: clear the floating dock, which overlays content
+      // (extendBody reserves it no space of its own).
+      padding: EdgeInsets.fromLTRB(
+        16,
+        4,
+        16,
+        MediaQuery.paddingOf(context).bottom,
+      ),
+      physics: const AlwaysScrollableScrollPhysics(),
+      cacheExtent: 800,
+      gridDelegate: posterGridDelegate(context),
+      itemCount: shown.length,
+      itemBuilder: (context, i) {
+        final entry = shown[i];
+        return RevealItem(
+          index: i,
+          child: PosterCard(
+            title: entry.item.title,
+            logoItem: entry.item,
+            topRightBadge: isMyList && entry.item.sourceId == stremioSourceId
+                ? const StremioLibraryBadge()
+                : entry.isPrivate
+                ? const PrivateTrackerBadge()
+                : null,
+            imageUrl: entry.item.cover,
+            wideImageUrl: entry.item.banner,
+            genres: entry.item.genres,
+            isAdult: entry.item.isAdult,
+            progressBadge: entry.progress == null
+                ? null
+                : '${entry.item.type == ProviderType.manga || entry.item.type == ProviderType.novel ? 'Ch' : 'EP'} ${entry.progress}',
+            headers: entry.item.coverHeaders,
+            cellWidth: cellW,
+            onTap: () => onTap(entry.item),
+            // Long-press opens the per-card edit sheet (own list →
+            // status/remove; tracker → the tracker editor).
+            onLongPress: onMore == null ? null : () => onMore(entry),
+          ),
         );
       },
     );
@@ -1701,10 +1768,7 @@ class _MyListViewState extends State<_MyListView> with WidgetsBindingObserver {
             child: FractionallySizedBox(
               widthFactor: _stackedCoverScale,
               heightFactor: _stackedCoverScale,
-              child: SeriesStackedCover(
-                covers: entry.memberItems,
-                child: card,
-              ),
+              child: SeriesStackedCover(covers: entry.memberItems, child: card),
             ),
           )
         : card;

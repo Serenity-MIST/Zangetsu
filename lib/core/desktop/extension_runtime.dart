@@ -12,6 +12,7 @@ import '../logging/app_logger.dart';
 import '../platform/app_paths.dart';
 import 'desktop_extension_unsupported.dart';
 import 'desktop_flaresolverr.dart';
+import 'desktop_memory.dart';
 import 'extension_load_failures.dart';
 
 /// Authenticated, loopback-only companion for Android extension bytecode.
@@ -130,23 +131,134 @@ class DesktopExtensionRuntime {
   final HttpClient _http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 5);
 
+  /// Engine calls still running, so an idle shutdown never stops the engine
+  /// under one of them.
+  int _inFlight = 0;
+
+  /// When the engine was last used (a call finished, or it finished
+  /// starting). Null before the first use.
+  DateTime? _lastUsed;
+
+  /// An idle shutdown still waiting for the old process to exit; a new start
+  /// waits for it so two engines never share the data folder.
+  Future<void>? _stopping;
+
+  /// True while the companion process is running and reachable.
+  bool get isRunning => _process != null && _port != null;
+
+  /// True while a call or a start is running.
+  bool get isBusy => _inFlight > 0 || _starting != null;
+
+  /// When the engine was last used, or null before its first use.
+  DateTime? get lastUsed => _lastUsed;
+
+  /// True while the start in progress was begun by a quiet setup warm-up
+  /// and no real call has joined it: its failure is then only logged.
+  bool _quietStart = false;
+
+  /// Test hook: replaces the real Java start with one that hands back a
+  /// (fake) process, the loopback port it answers on and its key.
+  @visibleForTesting
+  Future<({Process process, int port, String token})> Function()?
+  debugStartEngine;
+
   /// Lazily starts one companion process and joins concurrent callers.
-  Future<void> ensureStarted() {
-    if (_starting != null) return _starting!;
+  Future<void> ensureStarted() => _ensureStarted();
+
+  /// [ensureStarted]; a [quiet] caller starting the engine marks the start
+  /// quiet, any other caller (starting or joining) makes it report as usual.
+  Future<void> _ensureStarted({bool quiet = false}) {
+    if (_starting != null) {
+      if (!quiet) _quietStart = false;
+      return _starting!;
+    }
     if (_process != null && _port != null) return Future.value();
-    return _starting ??= _start().whenComplete(() => _starting = null);
+    _quietStart = quiet;
+    return _starting ??= _startAfterStop().whenComplete(
+      () => _starting = null,
+    );
+  }
+
+  /// Lets an idle shutdown's old process exit first, then starts.
+  Future<void> _startAfterStop() async {
+    final stopping = _stopping;
+    if (stopping != null) await stopping;
+    await _start();
+    _lastUsed = DateTime.now();
+  }
+
+  /// Starts the engine ahead of use (Home just appeared, the Sources page
+  /// opened, a restore is about to install extensions) so the first action
+  /// does not wait for Java. Does nothing when the engine files are missing,
+  /// so a warm-up alone never raises the missing-engine notice. With [quiet]
+  /// (a setup warm-up for a user with no Aniyomi / Mihon extensions yet) a
+  /// failed start is only logged; the first real use reports it as before.
+  Future<void> warmUp({bool quiet = false}) async {
+    if (!isAvailable) return;
+    _inFlight++;
+    try {
+      await _ensureStarted(quiet: quiet);
+    } finally {
+      _inFlight--;
+      _lastUsed = DateTime.now();
+    }
+  }
+
+  /// Stops the companion process to free its memory when nothing used it
+  /// for [idle] and no call is running. The next call starts it again and
+  /// reloads every known extension folder, exactly as after a crash; the
+  /// engine keeps cookies on disk. Returns true when it stopped the engine.
+  Future<bool> stopIfIdle(Duration idle, {DateTime? now}) async {
+    final process = _process;
+    if (process == null || _port == null || isBusy) return false;
+    final last = _lastUsed;
+    if (last != null && (now ?? DateTime.now()).difference(last) < idle) {
+      return false;
+    }
+    // Cleared first so a call arriving now starts a new engine (after this
+    // one has exited) instead of talking to the one being stopped.
+    _process = null;
+    _port = null;
+    process.kill();
+    AppLogger.instance.log('[desktop-extensions] engine stopped while idle');
+    final stopping = process.exitCode
+        .then<void>((_) {})
+        .timeout(const Duration(seconds: 5), onTimeout: () {})
+        .catchError((Object _) {});
+    _stopping = stopping;
+    try {
+      await stopping;
+    } finally {
+      if (identical(_stopping, stopping)) _stopping = null;
+    }
+    return true;
   }
 
   /// Starts the authenticated engine and restores known extension folders.
   /// Startup failures close process/log resources and remain retryable.
   Future<void> _start() async {
     try {
-      await _startEngine();
+      final fake = debugStartEngine;
+      if (fake != null) {
+        final started = await fake();
+        _process = started.process;
+        _port = started.port;
+        _token = started.token;
+      } else {
+        await _startEngine();
+      }
       // Started: an earlier "engine failed" entry is no longer true.
       ExtensionLoadFailures.clear(_engineEcosystem);
     } catch (error) {
       // Re-read the disk next time: the files may have been restored.
       recheckAvailability();
+      if (_quietStart) {
+        // A quiet setup warm-up with nothing waiting on it only logs.
+        AppLogger.instance.log(
+          '[desktop-extensions] engine warm-up failed: $error',
+        );
+        rethrow;
+      }
       ExtensionLoadFailures.report(
         ExtensionLoadFailure(
           ecosystem: _engineEcosystem,
@@ -245,9 +357,7 @@ class DesktopExtensionRuntime {
       process = await Process.start(
         p.join(engineDirectory, 'runtime', 'bin', 'javaw.exe'),
         [
-          '-Xmx512m',
-          '-Xms64m',
-          '-XX:+UseSerialGC',
+          ...extensionEngineJvmArgs(await DesktopMemory.load()),
           '-Dfile.encoding=UTF-8',
           '-jar',
           p.join(engineDirectory, 'miwayomi-all.jar'),
@@ -456,6 +566,18 @@ class DesktopExtensionRuntime {
       await invoke(kind, 'clearHttpCache', const <String, dynamic>{});
       return null;
     }
+    _inFlight++;
+    try {
+      return await _invokeEngine(kind, method, args);
+    } finally {
+      _inFlight--;
+      _lastUsed = DateTime.now();
+    }
+  }
+
+  /// The engine part of [invoke]: starts the engine when needed, sends the
+  /// action and records extension folders for later restarts.
+  Future<Object?> _invokeEngine(String kind, String method, Object? args) async {
     await ensureStarted();
     final Object? result;
     try {
@@ -530,6 +652,47 @@ class DesktopExtensionRuntime {
     _http.close(force: true);
   }
 }
+
+/// Largest heap the Aniyomi / Mihon engine may grow to, in megabytes, for a
+/// PC with [systemMemoryMb] of installed memory (0 when unknown).
+///
+/// It used to be a fixed 512 MB. Aniyomi and Mihon extensions are much
+/// smaller than CloudStream plugins, but one engine holds every installed
+/// extension of both, so the limit now follows the PC: an eighth of its
+/// memory, at least [extensionEngineMinHeapMb] and at most
+/// [extensionEngineMaxHeapMb] ([extensionEngineUnknownHeapMb] when the memory
+/// is unknown). Examples: 4 GB -> 512, 8 GB -> 1024, 16 GB and more -> 1536.
+int extensionEngineHeapMb(int systemMemoryMb) {
+  if (systemMemoryMb <= 0) return extensionEngineUnknownHeapMb;
+  return (systemMemoryMb ~/ 8).clamp(
+    extensionEngineMinHeapMb,
+    extensionEngineMaxHeapMb,
+  );
+}
+
+/// Smallest Aniyomi / Mihon heap limit, in megabytes (the old fixed value).
+const extensionEngineMinHeapMb = 512;
+
+/// Largest Aniyomi / Mihon heap limit, in megabytes.
+const extensionEngineMaxHeapMb = 1536;
+
+/// Aniyomi / Mihon heap limit when the PC's memory could not be read.
+const extensionEngineUnknownHeapMb = 768;
+
+/// Java memory options for the Aniyomi / Mihon engine (placed before
+/// `-jar`). The heap limit comes from [extensionEngineHeapMb]; the start
+/// size and the serial collector are unchanged. The free-ratio options keep
+/// the heap close to what is really in use, so the higher limit does not
+/// mean higher memory use, and ExitOnOutOfMemoryError ends a broken engine
+/// so the next action starts a fresh one instead of failing until restart.
+List<String> extensionEngineJvmArgs(int systemMemoryMb) => [
+  '-Xmx${extensionEngineHeapMb(systemMemoryMb)}m',
+  '-Xms64m',
+  '-XX:+UseSerialGC',
+  '-XX:MinHeapFreeRatio=10',
+  '-XX:MaxHeapFreeRatio=30',
+  '-XX:+ExitOnOutOfMemoryError',
+];
 
 /// Keep Android's transport and existing tests; use the bundled desktop
 /// runtime on Windows. One bridge serves manga and anime without ID remapping.

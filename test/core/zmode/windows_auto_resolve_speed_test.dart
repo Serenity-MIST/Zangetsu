@@ -276,7 +276,9 @@ void main() {
     expect(first.match.sourceId, 'ani:anikoto');
   });
 
-  both('a torrent-only answer counts as no links', (windows) async {
+  // Windows plays torrents through its desktop engine, like Android does, so
+  // a torrent answer is a real answer on every platform.
+  both('a torrent-only answer counts as links', (windows) async {
     final src = _Src({
       'src-a': const _Spec(
         'Seeder',
@@ -285,12 +287,11 @@ void main() {
       'src-b': const _Spec('Quickdraw', delay: Duration(milliseconds: 20)),
     });
     final r = build(src);
-    // A playback (fast) ask; a full one may be a download and keeps them.
     final res = await r.resolveForPlayback(_ep, fast: true);
-    expect(res.match.sourceId, windows ? 'src-b' : 'src-a');
+    expect(res.match.sourceId, 'src-a');
   });
 
-  both('torrent links are left out of the progressive pool', (windows) async {
+  both('torrent links stay in the progressive pool', (windows) async {
     final src = _Src({
       'src-a': const _Spec(
         'Mixed',
@@ -302,12 +303,10 @@ void main() {
     });
     final r = build(src);
     final last = await r.resolveProgressive(_ep).last;
-    expect(
-      last.streams.map((s) => s.url),
-      windows
-          ? ['https://src-a/stream.m3u8']
-          : ['magnet:?xt=urn:btih:abc', 'https://src-a/stream.m3u8'],
-    );
+    expect(last.streams.map((s) => s.url), [
+      'magnet:?xt=urn:btih:abc',
+      'https://src-a/stream.m3u8',
+    ]);
   });
 
   testWidgets(

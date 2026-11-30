@@ -7,6 +7,7 @@ import '../../core/backup/source_install_runner.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/desktop_docked_panel.dart';
+import '../../l10n/l10n.dart';
 
 /// Windows restore, second step: installs the CloudStream plugins and
 /// extensions of a restored backup one by one with visible progress
@@ -84,16 +85,16 @@ class _SourceInstallProgressDialogState
       plan = await Future.any([
         Future<SourceInstallPlan>.sync(() => widget.plan(_cancel)),
         _cancel.whenCancelled.then(
-          (_) => const SourceInstallPlan(
-            tasks: [],
-            failures: ['Sources from the backup (cancelled)'],
+          (_) => SourceInstallPlan(
+            tasks: const [],
+            failures: [appL10n.sourceInstallCancelledFailure],
           ),
         ),
       ]);
     } catch (_) {
-      plan = const SourceInstallPlan(
-        tasks: [],
-        failures: ['Sources could not be looked up'],
+      plan = SourceInstallPlan(
+        tasks: const [],
+        failures: [appL10n.sourceInstallLookupFailed],
       );
     }
     final summary = await runSourceInstalls(
@@ -124,9 +125,11 @@ class _SourceInstallProgressDialogState
   /// 'Installing sources: 7 of 32 - Anikoto' (1-based), or the lookup text.
   String _line() {
     final p = _progress;
-    if (p == null) return 'Looking up your sources...';
-    if (p.current == null) return 'Finishing...';
-    return 'Installing sources: ${p.done + 1} of ${p.total} - ${p.current}';
+    final l10n = context.l10n;
+    final current = p?.current;
+    if (p == null) return l10n.sourceInstallLookingUp;
+    if (current == null) return l10n.sourceInstallFinishing;
+    return l10n.sourceInstallProgress(p.done + 1, p.total, current);
   }
 
   @override
@@ -158,7 +161,7 @@ class _SourceInstallProgressDialogState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Installing sources',
+                      context.l10n.sourceInstallTitle,
                       style: AppText.headline.copyWith(
                         fontSize: 20,
                         color: AppColors.textPrimary,
@@ -166,14 +169,14 @@ class _SourceInstallProgressDialogState
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Your library and settings are restored. Sources from '
-                      'the backup are installing now; each one gets a time '
-                      'limit so one slow source can\'t hold up the rest.',
+                      context.l10n.sourceInstallIntro,
                       style: AppText.caption.copyWith(height: 1.4),
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      cancelling ? 'Cancelling...' : _line(),
+                      cancelling
+                          ? context.l10n.sourceInstallCancelling
+                          : _line(),
                       key: const ValueKey('source-install-progress-line'),
                       style: AppText.body.copyWith(
                         color: AppColors.textPrimary,
@@ -200,7 +203,7 @@ class _SourceInstallProgressDialogState
                         style: TextButton.styleFrom(
                           foregroundColor: AppColors.textSecondary,
                         ),
-                        child: const Text('Cancel'),
+                        child: Text(context.l10n.cancel),
                       ),
                     ),
                   ],

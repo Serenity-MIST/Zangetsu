@@ -14149,6 +14149,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.'**
   String get desktopApproveInBrowserHint;
+
+  /// No description provided for @authSignUpAlreadyRegistered.
+  ///
+  /// In en, this message translates to:
+  /// **'This email already has an account - log in instead'**
+  String get authSignUpAlreadyRegistered;
+
+  /// No description provided for @authSignUpConfirmEmail.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your email to confirm, then log in'**
+  String get authSignUpConfirmEmail;
+
+  /// No description provided for @authLoginEmailNotConfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm your email first - check your inbox, then log in'**
+  String get authLoginEmailNotConfirmed;
+
+  /// No description provided for @restoreMadeOnWindowsPc.
+  ///
+  /// In en, this message translates to:
+  /// **'Made on a Windows PC'**
+  String get restoreMadeOnWindowsPc;
+
+  /// No description provided for @restoreMadeOnPhoneOrTv.
+  ///
+  /// In en, this message translates to:
+  /// **'Made on a phone or TV (or an older Zangetsu version)'**
+  String get restoreMadeOnPhoneOrTv;
+
+  /// No description provided for @restoreMadeOnDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Made on: {device}'**
+  String restoreMadeOnDevice(String device);
+
+  /// No description provided for @restoreAppearanceSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Theme, font, poster style, home rows, tabs and active source'**
+  String get restoreAppearanceSubtitle;
+
+  /// No description provided for @restoreAppearanceNotFromPc.
+  ///
+  /// In en, this message translates to:
+  /// **'Theme, font, poster style, home rows, tabs and active source. Off because this backup was not made on a PC.'**
+  String get restoreAppearanceNotFromPc;
+
+  /// No description provided for @restoreInstalledSources.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed {installed} of {total} sources.'**
+  String restoreInstalledSources(int installed, int total);
+
+  /// No description provided for @restoreInstalledSourcesCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed {installed} of {total} sources before you cancelled.'**
+  String restoreInstalledSourcesCancelled(int installed, int total);
+
+  /// No description provided for @sourceInstallTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Installing sources'**
+  String get sourceInstallTitle;
+
+  /// No description provided for @sourceInstallIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Your library and settings are restored. Sources from the backup are installing now; each one gets a time limit so one slow source can\'t hold up the rest.'**
+  String get sourceInstallIntro;
+
+  /// No description provided for @sourceInstallLookingUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking up your sources...'**
+  String get sourceInstallLookingUp;
+
+  /// No description provided for @sourceInstallFinishing.
+  ///
+  /// In en, this message translates to:
+  /// **'Finishing...'**
+  String get sourceInstallFinishing;
+
+  /// No description provided for @sourceInstallProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Installing sources: {current} of {total} - {name}'**
+  String sourceInstallProgress(int current, int total, String name);
+
+  /// No description provided for @sourceInstallCancelling.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling...'**
+  String get sourceInstallCancelling;
+
+  /// No description provided for @sourceInstallCancelledFailure.
+  ///
+  /// In en, this message translates to:
+  /// **'Sources from the backup (cancelled)'**
+  String get sourceInstallCancelledFailure;
+
+  /// No description provided for @sourceInstallLookupFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Sources could not be looked up'**
+  String get sourceInstallLookupFailed;
+
+  /// No description provided for @playerNoPictureOrSound.
+  ///
+  /// In en, this message translates to:
+  /// **'No picture or sound came through on any server.'**
+  String get playerNoPictureOrSound;
+
+  /// No description provided for @playerDeadHostUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'This source\'s video host can\'t be reached from your network.'**
+  String get playerDeadHostUnreachable;
+
+  /// Subtitle of a Zangetsu repository card on Windows: how many of its listed sources are installed.
+  ///
+  /// In en, this message translates to:
+  /// **'{installed} of {total} installed'**
+  String zSrcInstalledOfTotal(int installed, int total);
 }
 
 class _AppLocalizationsDelegate

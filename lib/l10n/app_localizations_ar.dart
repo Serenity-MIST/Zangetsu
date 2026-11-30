@@ -8471,4 +8471,86 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get desktopApproveInBrowserHint =>
       'Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.';
+
+  @override
+  String get authSignUpAlreadyRegistered =>
+      'هذا البريد الإلكتروني لديه حساب بالفعل - سجّل الدخول بدلاً من ذلك';
+
+  @override
+  String get authSignUpConfirmEmail =>
+      'تحقق من بريدك الإلكتروني للتأكيد، ثم سجّل الدخول';
+
+  @override
+  String get authLoginEmailNotConfirmed =>
+      'أكّد بريدك الإلكتروني أولاً - تحقق من صندوق الوارد، ثم سجّل الدخول';
+
+  @override
+  String get restoreMadeOnWindowsPc => 'أُنشئت على كمبيوتر بنظام Windows';
+
+  @override
+  String get restoreMadeOnPhoneOrTv =>
+      'أُنشئت على هاتف أو تلفاز (أو بإصدار أقدم من Zangetsu)';
+
+  @override
+  String restoreMadeOnDevice(String device) {
+    return 'أُنشئت على: $device';
+  }
+
+  @override
+  String get restoreAppearanceSubtitle =>
+      'السمة والخط ونمط الملصقات وصفوف الصفحة الرئيسية وعلامات التبويب والمصدر النشط';
+
+  @override
+  String get restoreAppearanceNotFromPc =>
+      'السمة والخط ونمط الملصقات وصفوف الصفحة الرئيسية وعلامات التبويب والمصدر النشط. متوقف لأن هذه النسخة الاحتياطية لم تُنشأ على كمبيوتر.';
+
+  @override
+  String restoreInstalledSources(int installed, int total) {
+    return 'تم تثبيت $installed من $total مصادر.';
+  }
+
+  @override
+  String restoreInstalledSourcesCancelled(int installed, int total) {
+    return 'تم تثبيت $installed من $total مصادر قبل أن تلغي.';
+  }
+
+  @override
+  String get sourceInstallTitle => 'جارٍ تثبيت المصادر';
+
+  @override
+  String get sourceInstallIntro =>
+      'تمت استعادة مكتبتك وإعداداتك. يجري الآن تثبيت مصادر النسخة الاحتياطية؛ لكل مصدر مهلة زمنية حتى لا يؤخر مصدر بطيء البقية.';
+
+  @override
+  String get sourceInstallLookingUp => 'جارٍ البحث عن مصادرك...';
+
+  @override
+  String get sourceInstallFinishing => 'جارٍ الإنهاء...';
+
+  @override
+  String sourceInstallProgress(int current, int total, String name) {
+    return 'جارٍ تثبيت المصادر: $current من $total - $name';
+  }
+
+  @override
+  String get sourceInstallCancelling => 'جارٍ الإلغاء...';
+
+  @override
+  String get sourceInstallCancelledFailure =>
+      'مصادر النسخة الاحتياطية (أُلغيت)';
+
+  @override
+  String get sourceInstallLookupFailed => 'تعذّر البحث عن المصادر';
+
+  @override
+  String get playerNoPictureOrSound => 'لم تصل أي صورة أو صوت من أي خادم.';
+
+  @override
+  String get playerDeadHostUnreachable =>
+      'لا يمكن الوصول إلى خادم الفيديو لهذا المصدر من شبكتك.';
+
+  @override
+  String zSrcInstalledOfTotal(int installed, int total) {
+    return '$installed من $total مثبّتة';
+  }
 }

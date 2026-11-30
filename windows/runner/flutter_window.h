@@ -53,6 +53,14 @@ class FlutterWindow : public Win32Window {
   // Re-fits a fullscreen window after a monitor or DPI change.
   void RefitFullscreen();
 
+  // Video keeps going after a monitor change: notes that the window now
+  // sits on another monitor (or the display setup / DPI changed) and tells
+  // Dart with "displayChanged", which refreshes the player's video output.
+  // While the user drags the window the event waits for the drag to end,
+  // so one move sends one event. |force| skips the same-monitor check
+  // (WM_DISPLAYCHANGE / WM_DPICHANGED).
+  void NoteMonitorChange(bool force);
+
   // Picture-in-picture (called "mini player" on the channel): the window
   // becomes a small borderless always-on-top 16:9 video at the place and
   // size it was last left at (or the corner of the current monitor), and
@@ -97,6 +105,13 @@ class FlutterWindow : public Win32Window {
   LONG_PTR mini_style_ = 0;
   WINDOWPLACEMENT mini_placement_ = {sizeof(WINDOWPLACEMENT)};
   SIZE mini_frame_ = {0, 0};
+
+  // Monitor-change watch for the video (see NoteMonitorChange): the monitor
+  // the window was last on, whether a move/size drag is running, and
+  // whether a change is waiting for that drag to end.
+  HMONITOR last_monitor_ = nullptr;
+  bool in_size_move_ = false;
+  bool monitor_change_pending_ = false;
 
   // Pinned above other windows by the user (kept separately from the mini
   // player, which is always topmost while shown).

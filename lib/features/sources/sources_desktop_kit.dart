@@ -24,6 +24,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart' show desktopTooltipTheme;
 import '../../core/theme/app_text.dart';
 import '../../core/ui/desktop_docked_panel.dart';
+import '../../core/ui/desktop_hover.dart';
 import '../../core/ui/desktop_settings_surface.dart';
 import '../../core/ui/global_messenger.dart';
 import '../../core/ui/settings_widgets.dart';
@@ -535,6 +536,8 @@ class _SegmentButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         hoverColor: Colors.white.withValues(alpha: .05),
         focusColor: Colors.white.withValues(alpha: .10),
+        // Windows: the hover shade goes on the frame the mouse leaves.
+        hoverDuration: desktopInkHoverDuration,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
           // 30 + the pill's 3px padding and 1px border = the 38px row.
@@ -623,10 +626,19 @@ class _DesktopSourceRowState extends State<DesktopSourceRow> {
   @override
   Widget build(BuildContext context) {
     if (!desktopPanelsEnabled) return widget.child;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 120);
+    // Windows: the highlight switches at once (desktop_hover.dart). A 120 ms
+    // fade kept the row the mouse had left lit next to the new one.
+    final duration = desktopHoverDuration(
+      context,
+      const Duration(milliseconds: 120),
+    );
     final cardRadius = widget.cardRadius;
+    // A row whose child is its own InkWell had two hover layers: this fill
+    // and the InkWell's shade, fading at a different speed. On Windows the
+    // InkWell's shade is turned off and folded into this fill, so the lit
+    // row looks the same but is one layer that switches at once.
+    final foldInk = desktopHoverInstant && widget.child is InkWell;
+    final fill = DesktopChrome.selectedFill(AppColors.accent, strength: .08);
     Widget row = MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
@@ -634,15 +646,21 @@ class _DesktopSourceRowState extends State<DesktopSourceRow> {
           ? AnimatedContainer(
               duration: duration,
               decoration: BoxDecoration(
-                color: _hover
-                    ? DesktopChrome.selectedFill(
-                        AppColors.accent,
-                        strength: .08,
-                      )
-                    : Colors.transparent,
+                color: !_hover
+                    ? Colors.transparent
+                    : foldInk && (widget.child as InkWell).onTap != null
+                    ? desktopFoldedHoverFill(context, fill, hovered: true)
+                    : fill,
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: widget.child,
+              child: foldInk
+                  ? Theme(
+                      data: Theme.of(
+                        context,
+                      ).copyWith(hoverColor: Colors.transparent),
+                      child: widget.child,
+                    )
+                  : widget.child,
             )
           // Card rows: the highlight sits on top of the card and uses the
           // card's own radius, so it lines up with the card edge exactly.

@@ -52,9 +52,10 @@ import java.util.zip.ZipOutputStream
 internal object Dex2Jar {
     /**
      * Bump when conversion settings or the cache layout change, so stale entries are not reused. 5: exits
-     * and class probes redirected; version 4's entries are carried over (carryOver).
+     * and class probes redirected. 6: Compose stability reads of classes the extension doesn't bring answered
+     * here ([isForeignStabilityRead]). The previous version's entries are carried over (carryOver).
      */
-    internal const val CACHE_VERSION = 5
+    internal const val CACHE_VERSION = 6
 
     /** Entries no load has used for this long are deleted: plugins get updated and removed. */
     private const val UNUSED_DAYS = 60L
@@ -84,6 +85,31 @@ internal object Dex2Jar {
         "java/lang/Class.forName(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;" to
             Triple(PROBES, "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;"),
     )
+
+    /**
+     * The static field the Compose compiler adds to each class it compiles, holding the class's stability.
+     * An extension built against a newer CloudStream reads it from the app and library classes it extends
+     * (`Plugin.$stable`, `MainAPI.$stable`), which the engine's classes don't have, so loading it failed with
+     * "NoSuchFieldError: Class com.lagradost.cloudstream3.plugins.Plugin does not have member field
+     * 'int $stable'". Nothing in the engine runs Compose, so such a read ([isForeignStabilityRead]) is
+     * answered with 0 ("unknown stability", what the compiler assumes for a class it knows nothing about).
+     * An int takes the place of an int, so the stack and the class's frames are unchanged.
+     */
+    internal const val STABLE = "\$stable"
+
+    /**
+     * True when an instruction ([opcode] on [owner].[name], typed [descriptor]) reads the Compose stability of
+     * a class the extension doesn't bring itself ([isOwn] is false for [owner]): one the engine provides
+     * (app, library, framework) or makes up as a placeholder, neither of which has the field. Reads of the
+     * extension's own classes, and every other field access, are left as they are.
+     */
+    internal fun isForeignStabilityRead(
+        opcode: Int,
+        owner: String?,
+        name: String?,
+        descriptor: String?,
+        isOwn: (String) -> Boolean,
+    ): Boolean = opcode == Opcodes.GETSTATIC && name == STABLE && descriptor == "I" && owner != null && !isOwn(owner)
 
     /** A few threads, leaving the app a core. */
     private val workers: ExecutorService =
@@ -240,6 +266,8 @@ internal object Dex2Jar {
         val localClasses = LocalClasses.of(nodes)
         val parents = HashMap<String, String>()
         for (node in nodes) node.superClass?.let { parents[internalName(node.className)] = internalName(it) }
+        // The extension's own classes, whose stability reads stay as they are (isForeignStabilityRead).
+        val own: Set<String> = nodes.mapTo(HashSet()) { internalName(it.className) }
         val converter = Converter(handler)
         val index = converter.index(dex)
 
@@ -249,7 +277,7 @@ internal object Dex2Jar {
 
         fun write(i: Int) {
             try {
-                val visitors = classWriters(frames, parents, handler, interfaces) { name, bytes -> output[i] = name to localClasses.fix(name, bytes) }
+                val visitors = classWriters(frames, parents, own, handler, interfaces) { name, bytes -> output[i] = name to localClasses.fix(name, bytes) }
                 converter.convert(dex, nodes[i], visitors, index)
             } catch (e: OutOfMemoryError) {
                 // One giant method can exhaust the heap; keep whatever converted and report it.
@@ -396,6 +424,7 @@ internal object Dex2Jar {
     private fun classWriters(
         frames: Boolean,
         parents: Map<String, String>,
+        own: Set<String>,
         handler: DexExceptionHandler,
         interfaces: MutableSet<String>,
         done: (String, ByteArray) -> Unit,
@@ -413,7 +442,7 @@ internal object Dex2Jar {
             }
 
             override fun visitMethod(access: Int, name: String?, descriptor: String?, signature: String?, exceptions: Array<out String>?): MethodVisitor? =
-                object : MethodVisitor(Opcodes.ASM9, redirected(super.visitMethod(access, name, descriptor, signature, exceptions))) {
+                object : MethodVisitor(Opcodes.ASM9, redirected(super.visitMethod(access, name, descriptor, signature, exceptions), own::contains)) {
                     override fun visitMethodInsn(opcode: Int, owner: String?, name: String?, descriptor: String?, isInterface: Boolean) {
                         if (isInterface) note(owner)
                         super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
@@ -433,22 +462,34 @@ internal object Dex2Jar {
         }
     }
 
-    /** [next], with each of [REDIRECTS] sent to its stand-in on its way. */
-    private fun redirected(next: MethodVisitor?): MethodVisitor = object : MethodVisitor(Opcodes.ASM9, next) {
+    /**
+     * [next], with each of [REDIRECTS] sent to its stand-in on its way, and each read of the Compose stability
+     * of a class that is not the extension's own ([isOwn], see [isForeignStabilityRead]) replaced by the
+     * constant 0.
+     */
+    private fun redirected(next: MethodVisitor?, isOwn: (String) -> Boolean): MethodVisitor = object : MethodVisitor(Opcodes.ASM9, next) {
         override fun visitMethodInsn(opcode: Int, owner: String?, name: String?, descriptor: String?, isInterface: Boolean) {
             val target = REDIRECTS["$owner.$name$descriptor"]
             if (target == null) super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
             else super.visitMethodInsn(Opcodes.INVOKESTATIC, target.first, target.second, target.third, false)
         }
+
+        override fun visitFieldInsn(opcode: Int, owner: String?, name: String?, descriptor: String?) {
+            if (isForeignStabilityRead(opcode, owner, name, descriptor, isOwn)) super.visitInsn(Opcodes.ICONST_0)
+            else super.visitFieldInsn(opcode, owner, name, descriptor)
+        }
     }
 
-    /** [bytes], a class, with its calls redirected ([REDIRECTS]); its frames are kept as they are. */
-    private fun redirect(bytes: ByteArray): ByteArray {
+    /**
+     * [bytes], a class of an extension whose classes are [own], with its calls redirected and its stability
+     * reads answered ([redirected]); its frames are kept as they are.
+     */
+    private fun redirect(bytes: ByteArray, own: Set<String>): ByteArray {
         val writer = ClassWriter(0)
         ClassReader(bytes).accept(
             object : ClassVisitor(Opcodes.ASM9, writer) {
                 override fun visitMethod(access: Int, name: String?, descriptor: String?, signature: String?, exceptions: Array<out String>?): MethodVisitor =
-                    redirected(super.visitMethod(access, name, descriptor, signature, exceptions))
+                    redirected(super.visitMethod(access, name, descriptor, signature, exceptions), own::contains)
             },
             0,
         )
@@ -457,7 +498,7 @@ internal object Dex2Jar {
 
     /**
      * The previous version's entry for the same file ([previous]), carried over into [dir]: its classes with
-     * their calls redirected, its notes as they were. Converting again would cost what the first conversion
+     * their calls redirected and their stability reads answered, its notes as they were. Converting again would cost what the first conversion
      * did (on iOS, seconds to minutes an extension); this is one pass over the classes. Null when there's
      * none, or it can't be read (the file is then converted).
      */
@@ -469,13 +510,15 @@ internal object Dex2Jar {
         try {
             check(building.mkdirs()) { "cannot create the conversion cache at $building" }
             ZipFile(jar).use { zip ->
+                val own = zip.entries().asSequence().map { it.name }.filter { it.endsWith(".class") }
+                    .mapTo(HashSet()) { it.removeSuffix(".class") }
                 ZipOutputStream(File(building, JAR).outputStream().buffered()).use { out ->
                     out.setLevel(1)
                     for (entry in zip.entries()) {
                         if (entry.isDirectory) continue
                         val bytes = zip.getInputStream(entry).use { it.readBytes() }
                         out.putNextEntry(ZipEntry(entry.name))
-                        out.write(if (entry.name.endsWith(".class")) redirect(bytes) else bytes)
+                        out.write(if (entry.name.endsWith(".class")) redirect(bytes, own) else bytes)
                         out.closeEntry()
                     }
                 }

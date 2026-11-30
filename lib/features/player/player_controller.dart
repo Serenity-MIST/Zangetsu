@@ -47,11 +47,11 @@ import '../../core/playback/source_health_store.dart';
 import '../../core/playback/filler_service.dart';
 import '../../core/playback/skip_service.dart';
 import '../../core/playback/subtitle_language.dart';
+import '../../core/torrent/desktop_torrent_playback.dart';
 import '../../core/torrent/torrent_prefs.dart';
 import '../../core/torrent/torrent_service.dart';
 import '../../core/torrent/torrent_util.dart';
 import '../../core/playback/resume_store.dart';
-import '../../core/playback/desktop_torrent_filter.dart';
 import '../../core/playback/source_selection.dart';
 import '../../core/playback/title_prefs.dart';
 import '../../core/playback/watch_history.dart';
@@ -826,6 +826,24 @@ class PlayerCubit extends Cubit<PlayerState> {
   // erroring, so without this nothing ever fires and the spinner sits forever.
   // 30s (generous: normal starts take seconds), cancelled by the first frame.
   Timer? _neverStartedTimer;
+  // Windows only: the no-picture-no-sound watch of the link being opened
+  // (see [_armDesktopSilentWatch]). Null elsewhere and once it has decided.
+  Timer? _desktopSilentTimer;
+  // Windows only: mpv error lines printed while that watch runs, for its log
+  // line. Bounded, cleared on every open.
+  final List<String> _desktopSilentErrors = [];
+  // Windows only: the dead-video-host state of the link being opened (see
+  // [DesktopDeadHostWatch]): awaiting its first picture or sound, its open
+  // time (host errors in the settle window after it belong to the previous
+  // link, in both the log and the error-stream path) and a logged host error.
+  final DesktopDeadHostWatch _desktopDeadHost = DesktopDeadHostWatch();
+
+  /// Windows only: true from the moment the no-picture-no-sound watch is
+  /// armed for a link until the link shows a picture or sound (or the watch
+  /// span ends). While true, resume progress is not saved (see
+  /// [shouldSaveDesktopResume]) and a "video host can't be reached" error
+  /// fails over at once. False elsewhere.
+  bool get _desktopAwaitingDecode => _desktopDeadHost.awaitingDecode;
   // Fired once per session: mark the anime CURRENT on AniList as soon as
   // playback starts (so "started watching" shows immediately, not only after
   // an episode crosses the 92% scrobble threshold).
@@ -1334,6 +1352,28 @@ class PlayerCubit extends Cubit<PlayerState> {
       _desktopErrorLog.add('${log.prefix}: ${log.text}');
       if (_desktopErrorLog.length > 12) _desktopErrorLog.removeAt(0);
     }
+    // Windows: the no-picture-no-sound watch logs mpv's own words when it
+    // gives a link up, also those printed after the clock started moving.
+    if (Platform.isWindows &&
+        log.level == 'error' &&
+        _startedThisSource &&
+        (_desktopSilentTimer?.isActive ?? false)) {
+      _desktopSilentErrors.add('${log.prefix}: ${log.text}');
+      if (_desktopSilentErrors.length > 12) _desktopSilentErrors.removeAt(0);
+    }
+    // Windows: a "video host can't be reached" line that only reached mpv's
+    // log (an HTTP 403 / 404 or a failed connection on a segment) while the
+    // link has not shown a picture or sound yet. The no-picture-no-sound watch
+    // gives the link up once nothing decoded and mpv made no progress for
+    // [kDesktopDeadHostGrace]. Lines in the settle window after an open are
+    // the previous link's and are ignored (see [DesktopDeadHostWatch]).
+    if (Platform.isWindows &&
+        log.level == 'error' &&
+        _desktopAwaitingDecode &&
+        !isHarmlessPlaybackError(log.text) &&
+        isDesktopHostUnreachableError(log.text)) {
+      _desktopDeadHost.noteLoggedError(log.text, DateTime.now());
+    }
     if (!Platform.isWindows || !_shadersActive) return;
     if (!isShaderFailureLog(log.prefix, log.level, log.text)) return;
     AppLogger.instance.log('[anime4k] mpv ${log.prefix}: ${log.text}');
@@ -1349,6 +1389,70 @@ class PlayerCubit extends Cubit<PlayerState> {
   /// every new video gets its size set too (media_kit keeps a hand-set size
   /// for the next video otherwise).
   bool _renderSizeSet = false;
+
+  /// Windows: the render size [_fitWindowsVideoOutput] chose for the current
+  /// video (the screen cap or the video's own size).
+  (int, int)? _windowsRenderSize;
+
+  /// Windows: a monitor-change refresh is running (one at a time).
+  bool _monitorRefreshBusy = false;
+
+  /// Windows only: keeps the picture going after the window moved to another
+  /// monitor (or the DPI / display setup changed), where the picture could
+  /// freeze while the sound went on. media_kit's shared D3D11 frame textures
+  /// can stop reaching Flutter after such a change, and it only rebuilds them
+  /// on a size change, so the render size is nudged by two pixels and set
+  /// straight back: a fresh texture and frame mailbox, nothing visible. If
+  /// mpv still keeps dropping frames afterwards (its video output not
+  /// presenting), a seek in place makes it restart the picture. Called from
+  /// [DesktopNative.displayChanges]; phone and TV never call it.
+  Future<void> refreshVideoAfterMonitorChange() async {
+    if (!Platform.isWindows || isClosed || _monitorRefreshBusy) return;
+    if (player.platform is! NativePlayer) return;
+    final w = player.state.width;
+    final h = player.state.height;
+    if (w == null || h == null || w <= 0 || h <= 0) return;
+    final target = _windowsRenderSize ?? (w, h);
+    final gen = _gen;
+    _monitorRefreshBusy = true;
+    try {
+      final dropsBefore = int.tryParse(await mpvStat('frame-drop-count') ?? '');
+      final nudge = monitorRefreshNudgeSize(target);
+      AppLogger.instance.log(
+        '[video] monitor changed: refreshing video output '
+        '${target.$1}x${target.$2}',
+      );
+      try {
+        await videoController.setSize(width: nudge.$1, height: nudge.$2);
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (isClosed || gen != _gen) return;
+        await videoController.setSize(width: target.$1, height: target.$2);
+        // From now on every new video gets its size set too (media_kit keeps
+        // a hand-set size for the next video otherwise).
+        _renderSizeSet = true;
+      } catch (_) {
+        /* keep media_kit's own size */
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      if (isClosed || gen != _gen) return;
+      final dropsAfter = int.tryParse(await mpvStat('frame-drop-count') ?? '');
+      if (shouldSeekAfterMonitorRefresh(
+        dropsBefore: dropsBefore,
+        dropsAfter: dropsAfter,
+        playing: player.state.playing,
+        buffering: player.state.buffering,
+      )) {
+        AppLogger.instance.log(
+          '[video] picture still stuck after monitor change '
+          '(drops $dropsBefore -> $dropsAfter): seeking in place',
+        );
+        await player.seek(_lastPos);
+      }
+    } catch (_) {
+    } finally {
+      _monitorRefreshBusy = false;
+    }
+  }
 
   /// Windows: the `framedrop` value last set (null: mpv's own, i.e. `vo`).
   String? _framedropMode;
@@ -1389,6 +1493,7 @@ class PlayerCubit extends Cubit<PlayerState> {
       screenWidth: screenW,
       screenHeight: screenH,
     );
+    _windowsRenderSize = cap ?? (w, h);
     try {
       if (cap != null) {
         _renderSizeSet = true;
@@ -1816,6 +1921,13 @@ class PlayerCubit extends Cubit<PlayerState> {
     if (Platform.isWindows) {
       _subs.add(player.stream.log.listen(_onMpvLog));
       _subs.add(player.stream.height.listen((_) => _fitWindowsVideoOutput()));
+      // Window moved to another monitor: keep the picture going (see
+      // [refreshVideoAfterMonitorChange]).
+      _subs.add(
+        DesktopNative.displayChanges.listen(
+          (_) => unawaited(refreshVideoAfterMonitorChange()),
+        ),
+      );
     }
     _subs.add(
       player.stream.buffering.listen((buffering) {
@@ -1849,6 +1961,9 @@ class PlayerCubit extends Cubit<PlayerState> {
     if (position > Duration.zero) {
       _startedThisSource = true;
       _everStarted = true;
+      // Windows: progress from a cast receiver is real playback, so the
+      // "no picture or sound yet" hold on saving resume never applies to it.
+      _desktopDeadHost.decoded();
       if (!_markedWatching) {
         _markedWatching = true;
         _markWatching();
@@ -3119,9 +3234,9 @@ class PlayerCubit extends Cubit<PlayerState> {
         : sourceId == stremioSourceId
         ? chosen
         : resolved.firstWhere((s) => s.url == chosen.url, orElse: () => chosen);
-    // Windows: a torrent picked on the episode list is a hand pick, so it may
-    // say that torrents cannot play here (see [_resolveTorrent]).
-    if (fromPick != null && isDesktopUnplayableTorrent(fromPick)) {
+    // Windows: a torrent picked on the episode list is a hand pick, so it
+    // says why the torrent engine could not stream it (see [_resolveTorrent]).
+    if (fromPick != null && isDesktopEngineTorrent(fromPick)) {
       _desktopHandPickedTorrent = fromPick.url;
     }
     // Otherwise the source remembered for this title (e.g. Hindi), else the
@@ -3242,12 +3357,10 @@ class PlayerCubit extends Cubit<PlayerState> {
   Future<void> selectSource(VideoSource s) async {
     final url = showUrl;
     final label = s.label?.trim();
-    // Windows: a torrent cannot play there, so it is never remembered as the
-    // title's choice; picking one by hand still opens it and says why not.
-    final desktopTorrent = isDesktopUnplayableTorrent(s);
-    if (desktopTorrent) _desktopHandPickedTorrent = s.url;
-    if (!desktopTorrent &&
-        url != null &&
+    // Windows: a torrent picked by hand says why the engine could not stream
+    // it instead of moving on (see [_resolveTorrent]).
+    if (isDesktopEngineTorrent(s)) _desktopHandPickedTorrent = s.url;
+    if (url != null &&
         url.isNotEmpty &&
         label != null &&
         label.isNotEmpty) {
@@ -3257,8 +3370,8 @@ class PlayerCubit extends Cubit<PlayerState> {
   }
 
   /// Windows: the torrent link the viewer picked by hand, if any. Only that
-  /// one shows "Torrent streaming is not available"; a torrent reached by
-  /// the automatic pick or failover is skipped quietly instead.
+  /// one shows why the desktop engine could not stream it; a torrent reached
+  /// by the automatic pick or failover moves on to the next link instead.
   String? _desktopHandPickedTorrent;
 
   // Language tokens used to re-match a remembered source across re-resolves
@@ -3290,12 +3403,9 @@ class PlayerCubit extends Cubit<PlayerState> {
 
   /// The resolved source matching the title's remembered pick: exact label
   /// first, else same language token. Null when nothing was remembered/matched.
-  VideoSource? _preferredSource(List<VideoSource> all) {
+  VideoSource? _preferredSource(List<VideoSource> sources) {
     final url = showUrl;
     if (url == null) return null;
-    // Windows: a remembered pick (exact label, saved link or the language
-    // fallback) never lands on a torrent link, which cannot play there.
-    final sources = withoutDesktopTorrents(all);
     if (sourceId == stremioSourceId) {
       return sl<TitlePrefsStore>().preferredStremioLink(
         currentEpisode.url,
@@ -3448,21 +3558,12 @@ class PlayerCubit extends Cubit<PlayerState> {
   /// as a buffering overlay. Returns a playable local-url source, or null if it
   /// couldn't (a clean error is emitted, no throw). Stops any previous torrent.
   Future<VideoSource?> _resolveTorrent(VideoSource s, int g) async {
-    // No torrent method/event channel is registered by the Windows runner.
-    // Fail before subscribing: an absent event channel otherwise leaves the
-    // player stuck on "Finding peers" with an asynchronous plugin exception.
-    if (Platform.isWindows) {
-      final byHand = _desktopHandPickedTorrent == s.url;
-      _desktopHandPickedTorrent = null;
-      // Reached automatically: go on to the next server or source quietly.
-      // The message is only for a hand pick, or when nothing else is left.
-      if (!byHand) {
-        unawaited(_skipDesktopTorrent(s, g));
-        return null;
-      }
-      _showDesktopTorrentUnavailable();
-      return null;
-    }
+    // Windows always streams torrents through the desktop engine
+    // ([DesktopTorrentService]), like Android's native one. A hand pick says
+    // why it failed instead of moving on.
+    final desktopByHand =
+        Platform.isWindows && _desktopHandPickedTorrent == s.url;
+    if (Platform.isWindows) _desktopHandPickedTorrent = null;
     await _stopTorrent();
     if (g != _gen || isClosed) return null;
     emit(
@@ -3482,27 +3583,20 @@ class PlayerCubit extends Cubit<PlayerState> {
     });
     _torrentSub = subscription;
     try {
-      final t = await sl<TorrentService>().startStream(
-        s.url,
+      // A local progressive stream — treated as a plain file (mp4 tuning, no
+      // headers), keeping the original quality/label/subs.
+      final t = await startTorrentPlayback(
+        sl<TorrentService>(),
+        s,
         allowMobileData: sl<TorrentPrefs>().allowMobileData,
-        fileIndex: s.torrentFileIndex,
       );
       await subscription.cancel();
       if (identical(_torrentSub, subscription)) _torrentSub = null;
       if (g != _gen || isClosed) return null;
       _activeTorrentId = t.id;
+      _desktopTorrentByHand = desktopByHand;
       emit(state.copyWith(torrentPhase: () => null));
-      // A local progressive stream — treat as a plain file (mp4 tuning, no
-      // headers); keep the original quality/label/subs.
-      return VideoSource(
-        url: t.localUrl,
-        quality: s.quality,
-        label: s.label,
-        container: SourceContainer.mp4,
-        kind: s.kind,
-        audioLang: s.audioLang,
-        subtitles: s.subtitles,
-      );
+      return t.source;
     } catch (e) {
       await subscription.cancel();
       if (identical(_torrentSub, subscription)) _torrentSub = null;
@@ -3512,6 +3606,27 @@ class PlayerCubit extends Cubit<PlayerState> {
                 'in Settings › Torrents.'
           : "Couldn't stream this torrent — no peers or it timed out. "
                 'Try another source.';
+      // Windows engine: no metadata, no peers or a stall moves on to the next
+      // server or source; the message shows only when nothing is left.
+      if (Platform.isWindows) {
+        // Picked by hand: say why, rather than playing another link.
+        if (desktopTorrentFallback(byHand: desktopByHand) ==
+            DesktopTorrentFallback.showMessage) {
+          debugPrint('[player] hand-picked torrent failed on Windows ($e)');
+          _showDesktopTorrentFailed(msg);
+          return null;
+        }
+        debugPrint('[player] torrent failed on Windows ($e) — trying the next');
+        emit(state.copyWith(torrentPhase: () => null));
+        unawaited(
+          _skipDesktopTorrent(
+            s,
+            g,
+            onNothingLeft: () => _showDesktopTorrentFailed(msg),
+          ),
+        );
+        return null;
+      }
       emit(
         state.copyWith(
           torrentPhase: () => null,
@@ -3523,33 +3638,24 @@ class PlayerCubit extends Cubit<PlayerState> {
     }
   }
 
-  /// Windows: says that torrent links cannot play here. Only for a torrent
-  /// the viewer picked by hand, or when no other link or source is left.
-  void _showDesktopTorrentUnavailable() {
-    emit(
-      state.copyWith(
-        torrentPhase: () => null,
-        loadingSources: false,
-        error: () =>
-            'Torrent streaming is not available on this platform. '
-            'Choose a direct video source.',
-      ),
-    );
-  }
-
-  /// Windows: [torrent] was reached without the viewer picking it (automatic
-  /// pick, failover). Windows has no torrent engine, so it is marked tried and
-  /// the next untried direct server plays instead, else the next source; the
-  /// message shows only when neither is left. Runs after the open that
-  /// reached the torrent has unwound, and stops if a newer open took over.
-  Future<void> _skipDesktopTorrent(VideoSource torrent, int g) async {
+  /// Windows: the desktop engine could not stream [torrent], which the viewer
+  /// did not pick by hand (automatic pick, failover). It is marked tried and
+  /// the next untried link plays instead, else the next source; when neither
+  /// is left, [onNothingLeft] says why (the engine's failure message). Runs
+  /// after the open that reached the torrent has unwound, and stops if a
+  /// newer open took over.
+  Future<void> _skipDesktopTorrent(
+    VideoSource torrent,
+    int g, {
+    required void Function() onNothingLeft,
+  }) async {
     await Future<void>.delayed(Duration.zero);
     if (g != _gen || isClosed) return;
     _tried.add(torrent.url);
     debugPrint('[player] torrent link skipped on Windows — trying the next one');
-    final untried = withoutDesktopTorrents(
-      state.sources.where((s) => !_tried.contains(s.url)).toList(),
-    );
+    final untried = state.sources
+        .where((s) => !_tried.contains(s.url))
+        .toList();
     final next =
         pickPlaybackFallback(
           failed: torrent,
@@ -3569,7 +3675,107 @@ class PlayerCubit extends Cubit<PlayerState> {
     }
     if (await _tryNextSource()) return;
     if (g != _gen || isClosed) return;
-    _showDesktopTorrentUnavailable();
+    onNothingLeft();
+  }
+
+  /// Windows: says the torrent could not be streamed
+  /// ([message]) once no other link or source is left to try.
+  void _showDesktopTorrentFailed(String message) {
+    emit(
+      state.copyWith(
+        torrentPhase: () => null,
+        loadingSources: false,
+        error: () => message,
+      ),
+    );
+  }
+
+  /// Windows: the torrent link whose local
+  /// stream the open of generation [_desktopTorrentGen] plays, until it shows
+  /// a first frame or is left. Null otherwise.
+  VideoSource? _desktopTorrentSource;
+
+  /// The generation [_desktopTorrentSource] was opened under.
+  int _desktopTorrentGen = -1;
+
+  /// When the player opened [_desktopTorrentSource]'s local stream.
+  DateTime? _desktopTorrentOpenedAt;
+
+  /// Whether the viewer picked the active torrent by hand.
+  bool _desktopTorrentByHand = false;
+
+  /// Gives a torrent [kDesktopTorrentStartWindow] to show a first frame.
+  Timer? _desktopTorrentStartTimer;
+
+  /// Windows: watches the torrent [torrent] (null for any other
+  /// link, which only clears the watch) whose local stream the open of
+  /// generation [g] plays. Without a first frame within
+  /// [kDesktopTorrentStartWindow], the torrent is left (see
+  /// [_leaveDesktopTorrent]). Phone and TV never arm it.
+  void _armDesktopTorrentStartWatch(VideoSource? torrent, int g) {
+    _desktopTorrentStartTimer?.cancel();
+    _desktopTorrentStartTimer = null;
+    _desktopTorrentSource = torrent;
+    _desktopTorrentGen = g;
+    _desktopTorrentOpenedAt = torrent == null ? null : DateTime.now();
+    if (torrent == null) return;
+    _desktopTorrentStartTimer = Timer(kDesktopTorrentStartWindow, () {
+      if (isClosed || g != _gen) return;
+      unawaited(_leaveDesktopTorrent('no first frame in time'));
+    });
+  }
+
+  /// Windows: gives up the torrent being opened ([why] goes to the
+  /// app log) when it still has not shown a first frame: stops the player and
+  /// the torrent, then says why for a hand pick, else moves on to the next
+  /// link or source ([_skipDesktopTorrent]). A torrent already playing is
+  /// never left.
+  Future<void> _leaveDesktopTorrent(String why) async {
+    final torrent = _desktopTorrentSource;
+    final g = _desktopTorrentGen;
+    if (torrent == null ||
+        isClosed ||
+        g != _gen ||
+        !shouldLeaveDesktopTorrent(
+          engineOn: Platform.isWindows,
+          watching: true,
+          started: _startedThisSource,
+        )) {
+      return;
+    }
+    _desktopTorrentSource = null;
+    _desktopTorrentOpenedAt = null;
+    _desktopTorrentStartTimer?.cancel();
+    _desktopTorrentStartTimer = null;
+    final byHand = _desktopTorrentByHand;
+    _desktopTorrentByHand = false;
+    AppLogger.instance.log(
+      '[player] torrent did not start on Windows ($why): leaving it',
+      level: 'W',
+    );
+    // Held while leaving, so the errors mpv reports for the stopped local
+    // stream do not start a second failover (the same flag the failover
+    // paths hold while they open the next link).
+    _recovering = true;
+    try {
+      await _stopQuietly();
+      await _stopTorrent();
+      if (isClosed || g != _gen) return;
+      if (desktopTorrentFallback(byHand: byHand) ==
+          DesktopTorrentFallback.showMessage) {
+        _showDesktopTorrentFailed(kTorrentStreamFailedMessage);
+        return;
+      }
+      emit(state.copyWith(torrentPhase: () => null));
+      await _skipDesktopTorrent(
+        torrent,
+        g,
+        onNothingLeft: () =>
+            _showDesktopTorrentFailed(kTorrentStreamFailedMessage),
+      );
+    } finally {
+      _recovering = false;
+    }
   }
 
   /// Stops the active torrent (if any) and cleans up its listener.
@@ -3609,6 +3815,7 @@ class PlayerCubit extends Cubit<PlayerState> {
     _pendingSeekTarget = null;
     // Windows: error lines from the previous link say nothing about this one.
     _desktopErrorLog.clear();
+    _desktopSilentErrors.clear();
     if (!isTorrentUrl(s.url) &&
         (_activeTorrentId != null ||
             _torrentSub != null ||
@@ -3618,11 +3825,7 @@ class PlayerCubit extends Cubit<PlayerState> {
     }
     if (sourceId == stremioSourceId) {
       _stremioSubtitleSource = s;
-      // Windows: a torrent link is never remembered as the title's choice.
-      if (!peek &&
-          !IncognitoMode.on &&
-          !isDesktopUnplayableTorrent(s) &&
-          sl.isRegistered<TitlePrefsStore>()) {
+      if (!peek && !IncognitoMode.on && sl.isRegistered<TitlePrefsStore>()) {
         final store = sl<TitlePrefsStore>();
         final episodeUrl = currentEpisode.url;
         final show = showUrl;
@@ -3659,14 +3862,20 @@ class PlayerCubit extends Cubit<PlayerState> {
     // Torrent sources stream through the native engine into a local http url,
     // which then opens exactly like any progressive file. This branch is the
     // ONLY torrent-specific code in the open path; direct urls skip it entirely.
+    VideoSource? desktopTorrent;
     if (isTorrentUrl(s.url)) {
+      final torrent = s;
       final resolved = await _resolveTorrent(s, g);
       if (g != _gen || resolved == null)
         return; // superseded or failed (error emitted)
+      if (Platform.isWindows && isDesktopEngineTorrent(torrent)) {
+        desktopTorrent = torrent;
+      }
       s = resolved;
     }
     _startTimer?.cancel();
     _startedThisSource = false; // reset; set true once this source plays
+    _armDesktopTorrentStartWatch(desktopTorrent, g);
     // Every (re)open is a new file to mpv, which forgets the subtitle
     // selection. Re-arm the preference + the STATE_READY re-assert so a
     // same-episode reopen (failover, quality switch, retry) re-applies the
@@ -3692,15 +3901,31 @@ class PlayerCubit extends Cubit<PlayerState> {
     final startWindow = desktopSafeProfile
         ? kDesktopSafeRetryWatchdog
         : const Duration(seconds: 30);
-    _neverStartedTimer = Timer(startWindow, () {
+    _neverStartedTimer = Timer(startWindow, () async {
       if (openGen != _gen ||
           _startedThisSource ||
           _recovering ||
           _activeTorrentId != null) {
         return;
       }
+      // Windows: say in the app log why the link was left. Awaited so the
+      // line carries this dead link's decoder, tracks and mpv errors, not
+      // the next link's (failover stops the player and _open clears the
+      // error lists). The checks are repeated because the link may have
+      // started, been replaced or the player closed during the mpv reads.
+      if (Platform.isWindows) {
+        await _logDesktopSilentLink(s, 'no first frame in time', false);
+        if (isClosed ||
+            openGen != _gen ||
+            _startedThisSource ||
+            _recovering ||
+            _activeTorrentId != null) {
+          return;
+        }
+      }
       _failoverToNext();
     });
+    _armDesktopSilentWatch(s, openGen);
     emit(
       state.copyWith(
         active: () => s,
@@ -3986,6 +4211,16 @@ class PlayerCubit extends Cubit<PlayerState> {
   /// preserving the live position and the audio kind.
   Future<void> _onPlaybackError(String e) async {
     debugPrint('[player] error: $e');
+    // Windows: keep mpv's exact error in the app log (testers rarely have
+    // anything else to send).
+    if (Platform.isWindows) {
+      AppLogger.instance.log(
+        '[player] mpv error: $e · type='
+        '${_openedLocalFile ? 'local file' : state.active?.container.name} '
+        'started=$_startedThisSource',
+        level: 'W',
+      );
+    }
     if (_softwareDecodeRetryInProgress) {
       if (isCurrentSoftwareDecoderRetry(
         retryGeneration: _softwareDecodeRetryGeneration ?? -1,
@@ -3999,12 +4234,62 @@ class PlayerCubit extends Cubit<PlayerState> {
     // not a dead source. Never fail over: it would restart the torrent from
     // scratch (re-fetch metadata, wipe the cache) and churn native SessionManagers
     // until the app force-closes. mpv recovers on its own once the pieces land.
+    // Windows: a torrent that has not shown a first frame yet and
+    // gets a fatal mpv error (the local stream could not be read) moves on.
+    final torrentOpenedAt = _desktopTorrentOpenedAt;
+    if (_activeTorrentId != null &&
+        _desktopTorrentSource != null &&
+        _desktopTorrentGen == _gen &&
+        torrentOpenedAt != null &&
+        shouldLeaveDesktopTorrent(
+          engineOn: Platform.isWindows,
+          watching: true,
+          started: _startedThisSource,
+          error: e,
+          harmless: isHarmlessPlaybackError(e),
+          sinceOpen: DateTime.now().difference(torrentOpenedAt),
+        )) {
+      unawaited(_leaveDesktopTorrent('mpv error: $e'));
+      return;
+    }
     if (_activeTorrentId != null) return;
     // If THIS source is already playing (position advanced), the error is a
     // transient/secondary one (HLS segment blip, failed sub track) — ignore it.
     // Only a source that NEVER started is worth cycling away from.
-    if (_startedThisSource) return;
+    //
+    // Windows exception: a "video host can't be reached" error (failed TCP
+    // connection, -138, refused, unreachable, timed out, HTTP 403 / 404) on a
+    // link that has not shown a picture or sound yet. Its clock may already
+    // move (a resume position, subtitles on black), but nothing will ever
+    // decode, so it is treated as a dead link and left at once below.
+    final deadHost =
+        Platform.isWindows &&
+        _desktopAwaitingDecode &&
+        player.platform is NativePlayer &&
+        !isHarmlessPlaybackError(e) &&
+        shouldFailOverDesktopDeadHost(
+          isWindows: Platform.isWindows,
+          awaitingDecode: _desktopAwaitingDecode,
+          isLocalFile: _openedLocalFile,
+          isTorrent: state.active != null && isTorrentUrl(state.active!.url),
+          offline: BootConnectivity.instance.offline.value,
+          error: e,
+        );
+    // Windows: a host error in the settle window right after an open is the
+    // previous link's, arriving late (same rule as the mpv log path), so it
+    // must not fail the link just opened.
+    if (deadHost && !_desktopDeadHost.acceptsHostErrorAt(DateTime.now())) {
+      return;
+    }
+    if (_startedThisSource && !deadHost) return;
     if (_recovering) return;
+    if (deadHost) {
+      AppLogger.instance.log(
+        "[player] video host can't be reached and nothing has played yet: "
+        'moving to the next link',
+        level: 'W',
+      );
+    }
     // Anything else is fatal unless it is on the list below.
     //
     // This used to be the other way round: fail over only on four hardcoded
@@ -4022,7 +4307,10 @@ class PlayerCubit extends Cubit<PlayerState> {
     // unplayable, and cycling sources would not fix any of them.
     if (isHarmlessPlaybackError(e)) return;
     final active = state.active;
+    // A dead video host (Windows, see above) gets no second try of any kind:
+    // the same host would only fail the same way again.
     final codecRetry =
+        !deadHost &&
         active != null &&
         player.platform is NativePlayer &&
         shouldRetryWithSoftwareDecoder(
@@ -4038,6 +4326,7 @@ class PlayerCubit extends Cubit<PlayerState> {
     // Windows (plan item R2): any other fatal error before the first frame
     // gets the same single retry, with the safe profile. Phones: always false.
     final safeRetry =
+        !deadHost &&
         !codecRetry &&
         active != null &&
         _desktopSafeRetryAllowed(active, timedOut: false);
@@ -4048,7 +4337,8 @@ class PlayerCubit extends Cubit<PlayerState> {
     // A direct Aniyomi stream that failed on Cloudflare → swap to its hidden
     // proxy fallback (same quality) rather than cycling through other qualities.
     final act = state.active;
-    if (sourceId.startsWith('ani:') &&
+    if (!deadHost &&
+        sourceId.startsWith('ani:') &&
         !_isProxiedStream &&
         act?.proxyUrl != null) {
       await _open(act!, seekTo: _lastPos, playUrlOverride: act.proxyUrl);
@@ -4173,7 +4463,16 @@ class PlayerCubit extends Cubit<PlayerState> {
         // fail over to, and the user is about to be told so. "Try again"
         // re-opens the episode from scratch, which works on a stopped player.
         await _stopQuietly();
-        emit(state.copyWith(error: () => _deadEndMessage()));
+        // Windows: a dead video host says so plainly (see deadHost above).
+        emit(
+          state.copyWith(
+            error: () => deadHost
+                ? 'Nothing left to cut.\n'
+                      '${appL10n.playerDeadHostUnreachable} Tap Try again, '
+                      'or pick a different source.'
+                : _deadEndMessage(),
+          ),
+        );
       }
     }
     _recovering = false;
@@ -4326,10 +4625,7 @@ class PlayerCubit extends Cubit<PlayerState> {
     try {
       final resolved = await _resolveNoted(epUrl);
       if (gen != _gen) return true; // superseded; leaving is not a dead end
-      // Windows: a torrent-only answer counts as nothing new (no-op elsewhere).
-      final fresh = withoutDesktopTorrents(
-        resolved.where((s) => !_tried.contains(s.url)).toList(),
-      );
+      final fresh = resolved.where((s) => !_tried.contains(s.url)).toList();
       if (fresh.isEmpty) return false;
       emit(state.copyWith(sources: resolved, error: () => null));
       final pick =
@@ -4458,15 +4754,166 @@ class PlayerCubit extends Cubit<PlayerState> {
     }
   }
 
+  /// Windows only: watches the link [s] opened under generation [openGen]
+  /// for "no picture and no sound" (see [DesktopSilentOpenWatch]). It covers
+  /// the hole the never-started watchdog leaves: a link whose clock moved
+  /// (a resume position reported at once, or subtitles running on black)
+  /// but that never decoded video or audio. Only counts once the clock has
+  /// moved, so a link that has not started at all is still the never-started
+  /// watchdog's. Looks once a second for [kDesktopSilentWatchSpan], logs what
+  /// mpv had, then fails over exactly like that watchdog. Phone and TV never
+  /// arm it.
+  ///
+  /// It also holds [_desktopAwaitingDecode] (no resume saving while nothing
+  /// has decoded) and gives a link up after mpv only logged a "video host
+  /// can't be reached" line, still nothing decoded and its demuxer cache not
+  /// growing for [kDesktopDeadHostGrace] ([kDesktopDeadHostSlowGrace] when the
+  /// cache cannot be read), started or not, without a second try on that host.
+  void _armDesktopSilentWatch(VideoSource s, int openGen) {
+    _desktopSilentTimer?.cancel();
+    _desktopSilentTimer = null;
+    _desktopDeadHost.disarm();
+    if (!Platform.isWindows || player.platform is! NativePlayer) return;
+    if (_activeTorrentId != null || isTorrentUrl(s.url)) return;
+    _desktopDeadHost.arm(DateTime.now());
+    final watch = DesktopSilentOpenWatch();
+    const step = Duration(seconds: 1);
+    final started = DateTime.now();
+    var busy = false;
+    _desktopSilentTimer = Timer.periodic(step, (t) async {
+      if (isClosed || openGen != _gen) {
+        t.cancel();
+        return;
+      }
+      if (DateTime.now().difference(started) > kDesktopSilentWatchSpan) {
+        t.cancel();
+        // Undecided after the whole span: stop holding resume saves, so a
+        // link whose output could not be read still keeps its progress.
+        if (!_recovering) _desktopDeadHost.decoded();
+        return;
+      }
+      final hostError = _desktopDeadHost.hasLoggedError;
+      // Not started yet: the never-started watchdog owns that case, unless
+      // mpv already logged that the video host can't be reached.
+      if (busy || _recovering) return;
+      if (!_startedThisSource && !hostError) return;
+      busy = true;
+      try {
+        final vo = await mpvStat('vo-configured');
+        final ao = await mpvStat('audio-out-params/format');
+        final cacheWait = await mpvStat('paused-for-cache');
+        final seeking = await mpvStat('seeking');
+        final cacheSecs = hostError
+            ? double.tryParse(await mpvStat('demuxer-cache-duration') ?? '')
+            : null;
+        if (isClosed || openGen != _gen || !t.isActive) return;
+        final decoded = vo == 'yes' || ao != null;
+        if (decoded) {
+          // A picture or sound came through: the link works.
+          _desktopDeadHost.decoded();
+          t.cancel();
+          return;
+        }
+        // A logged host error gives the link up only while mpv is not making
+        // progress (its demuxer cache not growing), so a slow but healthy
+        // link with one timed-out segment or a 404 side resource keeps going.
+        if (_desktopDeadHost.loggedErrorIsDead(
+          now: DateTime.now(),
+          cacheSeconds: cacheSecs,
+        )) {
+          t.cancel();
+          if (_recovering) return;
+          await _logDesktopSilentLink(
+            s,
+            "video host can't be reached and nothing decoded",
+            watch.positionMoved,
+          );
+          if (isClosed || openGen != _gen) return;
+          await _failoverToNext(
+            deadEndReason: appL10n.playerDeadHostUnreachable,
+            skipSafeRetry: true,
+          );
+          return;
+        }
+        if (!_startedThisSource) return;
+        final verdict = watch.add(
+          DesktopAvSample(
+            opened: _lastDur > Duration.zero || _lastPos > Duration.zero,
+            videoOut: vo == null ? null : vo == 'yes',
+            audioOut: ao != null,
+            playing: player.state.playing,
+            buffering:
+                player.state.buffering ||
+                cacheWait == 'yes' ||
+                seeking == 'yes',
+            position: _lastPos,
+          ),
+          step,
+        );
+        if (verdict == DesktopSilentVerdict.keepWatching) return;
+        t.cancel();
+        if (verdict == DesktopSilentVerdict.healthy || _recovering) return;
+        await _logDesktopSilentLink(
+          s,
+          'no video or audio for ${watch.silentFor.inSeconds}s after open',
+          watch.positionMoved,
+        );
+        if (isClosed || openGen != _gen) return;
+        await _failoverToNext(
+          deadEndReason: appL10n.playerNoPictureOrSound,
+        );
+      } finally {
+        busy = false;
+      }
+    });
+  }
+
+  /// Windows only: writes one app-log line on why link [s] was given up:
+  /// [why], the stream type, header names, decoder, what mpv had selected
+  /// and its last error lines ([describeSilentLink]). Never logs the URL.
+  Future<void> _logDesktopSilentLink(
+    VideoSource s,
+    String why,
+    bool positionMoved,
+  ) async {
+    try {
+      // Copy the error lines before the mpv reads below, so a reopen that
+      // clears them while those reads run cannot empty this link's line.
+      final errors = [..._desktopErrorLog, ..._desktopSilentErrors];
+      final line = describeSilentLink(
+        why: why,
+        streamType: _openedLocalFile ? 'local file' : s.container.name,
+        headerNames: s.headers?.keys ?? const <String>[],
+        decoderPref: sl<PlaybackPrefs>().videoDecoder,
+        hwdecCurrent: await mpvStat('hwdec-current'),
+        videoCodec: await mpvStat('video-codec'),
+        audioCodec: await mpvStat('audio-codec-name'),
+        vid: await mpvStat('vid'),
+        aid: await mpvStat('aid'),
+        positionMoved: positionMoved,
+        mpvErrors: errors,
+      );
+      AppLogger.instance.log(line, level: 'W');
+    } catch (_) {}
+  }
+
   /// Recover a source that never started; ordinary buffering stays put.
-  Future<void> _failoverToNext() async {
+  /// [deadEndReason], when given, replaces the "Every server stalled." line
+  /// of the message shown once nothing is left to try. [skipSafeRetry] (Windows,
+  /// a video host that can't be reached) moves on without the safe second try.
+  Future<void> _failoverToNext({
+    String? deadEndReason,
+    bool skipSafeRetry = false,
+  }) async {
     if (_recovering) return;
     // Windows (plan item R2): a link that produced no frame within the start
     // window gets the one safe second try, but only when no other mirror is
     // left (a silent link usually stays silent; the next mirror is the better
     // bet). Phones: never.
     final silent = state.active;
-    if (silent != null && _desktopSafeRetryAllowed(silent, timedOut: true)) {
+    if (!skipSafeRetry &&
+        silent != null &&
+        _desktopSafeRetryAllowed(silent, timedOut: true)) {
       await _runOneTimeRetry(silent, safeProfile: true);
       return;
     }
@@ -4497,11 +4944,9 @@ class PlayerCubit extends Cubit<PlayerState> {
     );
     final dead = state.active;
     if (dead != null) _tried.add(dead.url);
-    // Windows: torrent links cannot play there, so they are never the next
-    // server (no-op elsewhere).
-    final remaining = withoutDesktopTorrents(
-      state.sources.where((s) => !_tried.contains(s.url)).toList(),
-    );
+    final remaining = state.sources
+        .where((s) => !_tried.contains(s.url))
+        .toList();
     final next = pickDefault(
       remaining,
       prefer: dead?.kind ?? AudioKind.sub,
@@ -4536,10 +4981,13 @@ class PlayerCubit extends Cubit<PlayerState> {
         await _stopQuietly();
         emit(
           state.copyWith(
-            error: () =>
-                'Nothing left to cut.\n'
-                'Every server stalled. Tap Try again, or pick a '
-                'different source.',
+            error: () => deadEndReason == null
+                ? 'Nothing left to cut.\n'
+                      'Every server stalled. Tap Try again, or pick a '
+                      'different source.'
+                : 'Nothing left to cut.\n'
+                      '$deadEndReason Tap Try again, or pick a '
+                      'different source.',
           ),
         );
       }
@@ -5211,6 +5659,11 @@ class PlayerCubit extends Cubit<PlayerState> {
   }
 
   Future<void> _fetchSkips(int index, Duration dur) async {
+    // Windows keeps its own skip-time fetch: always looked up by title and
+    // episode (no IntroDB, not gated on the skip preferences, so the seek-bar
+    // markers still show with auto-skip off), with the download manifest as
+    // the fallback.
+    if (Platform.isWindows) return _fetchSkipsWindows(index, dur);
     _skips = const [];
     final ep = episodes[index];
     try {
@@ -5246,26 +5699,39 @@ class PlayerCubit extends Cubit<PlayerState> {
           duration: dur,
         );
       }
-      // Windows: a download carries its own times in its folder's metadata
-      // file (also when the folder came from another PC); use them when
-      // nothing else did.
-      if (Platform.isWindows && skips.isEmpty && isLocalMedia) {
-        skips = await _skipsFromManifest(state.active!.url);
-        final title = showTitle;
-        final number = ep.number?.toInt();
-        if (skips.isNotEmpty &&
-            title != null &&
-            title.isNotEmpty &&
-            number != null) {
-          unawaited(sl<SkipService>().rememberSkipTimes(title, number, skips));
-        }
-      }
       if (!isClosed &&
           index == state.currentIndex &&
           index < episodes.length &&
           identical(episodes[index], ep)) {
         _skips = skips;
       }
+    } catch (_) {}
+  }
+
+  /// Windows skip-time fetch for episode [index] of length [dur]: the
+  /// title/episode lookup, then the times stored in the download's folder
+  /// manifest when nothing else had them.
+  Future<void> _fetchSkipsWindows(int index, Duration dur) async {
+    _skips = const [];
+    final ep = episodes[index];
+    final num = ep.number?.toInt();
+    final title = showTitle;
+    if (num == null || title == null || title.isEmpty) return;
+    try {
+      var s = await sl<SkipService>().skipTimes(
+        title: title,
+        episode: num,
+        duration: dur,
+      );
+      // A download carries its own times in its folder's metadata file (also
+      // when the folder came from another PC); use them when nothing else did.
+      if (s.isEmpty && isLocalMedia) {
+        s = await _skipsFromManifest(state.active!.url);
+        if (s.isNotEmpty) {
+          unawaited(sl<SkipService>().rememberSkipTimes(title, num, s));
+        }
+      }
+      if (!isClosed && index == state.currentIndex) _skips = s;
     } catch (_) {}
   }
 
@@ -5603,9 +6069,18 @@ class PlayerCubit extends Cubit<PlayerState> {
   /// The mpv audio-filter chain from prefs. Volume boost is NOT here — it's the
   /// native `volume` property (see _configureMpv). Only dynaudnorm lives in the
   /// af chain (opt-in normalization).
+  /// Windows: always empty, its libmpv has no dynaudnorm (see
+  /// [mpvAudioFilterChain]).
   String _audioFilterChain() {
-    return sl<PlaybackPrefs>().audioNormalize ? 'dynaudnorm' : '';
+    return mpvAudioFilterChain(
+      normalize: sl<PlaybackPrefs>().audioNormalize,
+      isWindows: Platform.isWindows,
+    );
   }
+
+  /// Whether this player can apply audio normalization. False on Windows,
+  /// whose libmpv has no dynaudnorm filter, so the setting is hidden there.
+  static bool get audioNormalizationSupported => !Platform.isWindows;
 
   Future<void> _applyAudioFilters() async {
     final p = player.platform;
@@ -5616,7 +6091,9 @@ class PlayerCubit extends Cubit<PlayerState> {
   }
 
   /// Toggle dynamic audio normalization (mpv 'dynaudnorm' filter) and persist.
+  /// Windows: does nothing (see [audioNormalizationSupported]).
   Future<void> toggleAudioNormalize() async {
+    if (!audioNormalizationSupported) return;
     final prefs = sl<PlaybackPrefs>();
     await prefs.setAudioNormalize(!prefs.audioNormalize);
     await _applyAudioFilters();
@@ -5624,6 +6101,14 @@ class PlayerCubit extends Cubit<PlayerState> {
 
   Future<void> _persist({bool flush = false}) async {
     if (peek) return; // just looking — leave saved progress alone
+    // Windows: a link that has not shown a picture or sound yet never saves
+    // (its clock can run on subtitles alone over a dead video host).
+    if (!shouldSaveDesktopResume(
+      isWindows: Platform.isWindows,
+      awaitingDecode: _desktopAwaitingDecode,
+    )) {
+      return;
+    }
     // Nothing watched yet — don't overwrite a real mark with position 0.
     if (_lastPos <= Duration.zero) return;
     // Ignore a clearly bogus position (mpv occasionally emits a spurious huge
@@ -5978,6 +6463,8 @@ class PlayerCubit extends Cubit<PlayerState> {
     unawaited(_cancelProgressive().catchError((_) {}));
     _startTimer?.cancel();
     _neverStartedTimer?.cancel();
+    _desktopSilentTimer?.cancel();
+    _desktopTorrentStartTimer?.cancel();
     _toastTimer?.cancel();
     _discordPauseTimer?.cancel();
     // Stop any active torrent stream + delete its buffered pieces.

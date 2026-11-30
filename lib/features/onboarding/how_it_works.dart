@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -155,27 +156,31 @@ class HowItWorksScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: AppColors.bg,
     appBar: settingsAppBar(context.l10n.howItWorks),
-    body: SafeArea(
-      child: Column(
-        children: [
-          const Expanded(child: HowItWorksView()),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (ctx) => OnboardingScreen(
-                    replay: true,
-                    onDone: () => Navigator.of(ctx).pop(),
+    // Windows has no "Replay onboarding": its first run is the sources
+    // introduction, so the page is just the tips and FAQ.
+    body: defaultTargetPlatform == TargetPlatform.windows
+        ? const SafeArea(child: HowItWorksView())
+        : SafeArea(
+            child: Column(
+              children: [
+                const Expanded(child: HowItWorksView()),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (ctx) => OnboardingScreen(
+                          replay: true,
+                          onDone: () => Navigator.of(ctx).pop(),
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.replay_rounded),
+                    label: const Text('Replay onboarding'),
                   ),
                 ),
-              ),
-              icon: const Icon(Icons.replay_rounded),
-              label: const Text('Replay onboarding'),
+              ],
             ),
           ),
-        ],
-      ),
-    ),
   );
 }

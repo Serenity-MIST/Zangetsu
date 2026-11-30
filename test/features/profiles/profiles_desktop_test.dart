@@ -415,8 +415,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Recover Guest'));
-      await tester.pumpAndSettle();
+      // Windows offers the restore as soon as the profiles screen opens.
       expect(find.text('Guest is on this device only'), findsOneWidget);
       expect(find.byType(AlertDialog), findsNothing);
       expect(
@@ -429,6 +428,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Guest is on this device only'), findsNothing);
       expect(find.text('Recover Guest'), findsOneWidget);
+
+      // It is asked once per screen; the Recover tile asks again on demand.
+      await tester.tap(find.text('Recover Guest'));
+      await tester.pumpAndSettle();
+      expect(find.text('Guest is on this device only'), findsOneWidget);
     });
   });
 }
