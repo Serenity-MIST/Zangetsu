@@ -114,7 +114,11 @@ class _RepositoryFixture implements ProviderReposRegistry {
   @override
   Stream<BoxEvent> watch() => const Stream.empty();
   @override
-  Future<ProviderRepo> fetchAndCache(String url, {String? customName}) async {
+  Future<ProviderRepo> fetchAndCache(
+    String url, {
+    String? customName,
+    bool claim = true,
+  }) async {
     refreshes++;
     return repo;
   }
@@ -580,9 +584,11 @@ void main() {
       'miss hides the group', (tester) async {
     await GetIt.instance.unregister<AppMode>();
     GetIt.instance.registerSingleton<AppMode>(const AppMode(isTv: false));
-    // NSFW sources stay hidden (the pref defaults to off).
+    // NSFW sources hidden: the pref now defaults to on, so it is turned off.
     await tester.runAsync(PlaybackPrefs.init);
-    GetIt.instance.registerSingleton<PlaybackPrefs>(PlaybackPrefs());
+    final prefs = PlaybackPrefs();
+    await tester.runAsync(() => prefs.setNsfwSources(false));
+    GetIt.instance.registerSingleton<PlaybackPrefs>(prefs);
     RepoSource src(String id, {bool nsfw = false}) => RepoSource(
       id: id,
       name: 'Source $id',

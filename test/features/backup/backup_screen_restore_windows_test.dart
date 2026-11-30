@@ -195,7 +195,17 @@ void main() {
     expect(find.text('Restore this backup?'), findsOneWidget);
     expect(find.textContaining('made 2026-11-17'), findsOneWidget);
     expect(find.text('3 list items'), findsOneWidget);
-    expect(find.text('Not in this backup'), findsOneWidget);
+    // Sources and the notifications part (merged from upstream) are both
+    // missing from this backup, so each row says so and cannot be ticked.
+    expect(find.text('Not in this backup'), findsNWidgets(2));
+    expect(
+      tester
+          .widget<Checkbox>(
+            find.byKey(const ValueKey('restore-preview-notifications')),
+          )
+          .onChanged,
+      isNull,
+    );
     expect(find.textContaining('settings will be replaced'), findsOneWidget);
     // No device field: a phone/TV backup, so Appearance starts unticked.
     expect(find.textContaining('Made on a phone or TV'), findsOneWidget);

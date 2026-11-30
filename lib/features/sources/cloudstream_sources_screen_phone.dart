@@ -78,7 +78,8 @@ class _CsPhoneViewState extends State<_CsPhoneView> {
       return DesktopProviderScope(child: Builder(builder: _desktop));
     }
     return DefaultTabController(
-      length: 2,
+      // Phone/TV: Installed, Repositories and the Updates tab.
+      length: 3,
       initialIndex: Platform.isWindows && sl<CloudStreamManager>().all.isEmpty
           ? 1
           : 0,
@@ -86,29 +87,15 @@ class _CsPhoneViewState extends State<_CsPhoneView> {
         backgroundColor: AppColors.bg,
         appBar: AppBar(
           title: Text(context.l10n.cloudStream, style: AppText.barTitle),
-          bottom: TabBar(
-            indicatorColor: AppColors.accent,
-            indicatorSize: TabBarIndicatorSize.label,
-            labelColor: AppColors.textPrimary,
-            unselectedLabelColor: AppColors.textSecondary,
-            labelStyle: AppText.headline,
-            unselectedLabelStyle: AppText.headline,
-            dividerHeight: 0,
-            tabs: [
-              Tab(text: context.l10n.installed),
-              Tab(text: context.l10n.repositories),
-            ],
-          ),
+          bottom: sourcesTabBar([
+            context.l10n.installed,
+            context.l10n.repositories,
+            'Updates',
+          ]),
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          backgroundColor: AppColors.accent,
-          foregroundColor: Colors.white,
+        floatingActionButton: sourcesFab(
           onPressed: () => _showAddCsRepoDialog(context),
-          icon: const Icon(Icons.add),
-          label: Text(
-            context.l10n.addCloudStreamRepo,
-            style: AppText.button.copyWith(color: Colors.white),
-          ),
+          label: context.l10n.addCloudStreamRepo,
         ),
         // NOT const: a const TabBarView is canonicalized, so the outer
         // ListenableBuilder's rebuild would hand Flutter the identical subtree
@@ -123,16 +110,45 @@ class _CsPhoneViewState extends State<_CsPhoneView> {
                 onChanged: (q) => setState(() => _query = q),
               ),
             ),
+            const LockedSourcesBanner(),
             Expanded(
               child: TabBarView(
                 children: [
                   _CsInstalledTab(query: _query),
                   _CsReposTab(query: _query),
+                  const _CsUpdatesTab(),
                 ],
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Updates tab: every installed plugin with a newer version in its repo.
+class _CsUpdatesTab extends StatelessWidget {
+  const _CsUpdatesTab();
+
+  @override
+  Widget build(BuildContext context) {
+    final manager = sl<CloudStreamManager>();
+    return ListenableBuilder(
+      listenable: manager,
+      builder: (context, _) => SourceUpdatesTab(
+        items: [
+          for (final g in manager.repoGroups)
+            if (g.url.isNotEmpty)
+              for (final u in manager.updatesFor(g.url))
+                SourceUpdateItem(
+                  id: '${g.url}|${u.internalName}',
+                  name: u.name,
+                  detail: 'v${u.installedVersion} → v${u.onlineVersion}',
+                  group: g.name.isNotEmpty ? g.name : null,
+                  apply: () => manager.updatePlugin(u, repoUrl: g.url),
+                ),
+        ],
       ),
     );
   }
@@ -276,6 +292,10 @@ Future<void> _showAddCsRepoDialog(BuildContext context) async {
           ),
         ),
       );
+  } on CsRepoShortcodeException catch (e) {
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text('$e')));
   } catch (e) {
     messenger
       ..clearSnackBars()
@@ -777,7 +797,8 @@ class _CsScreenRepoSectionState extends State<_CsScreenRepoSection> {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        // Windows keeps its 14px card; phone/TV take the refreshed 20px.
+        borderRadius: BorderRadius.circular(desktopPanelsEnabled ? 14 : 20),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -937,7 +958,9 @@ class _CsScreenRepoSectionState extends State<_CsScreenRepoSection> {
                             style: AppText.caption,
                           ),
                         )
-                      else
+                      // Windows keeps its eager list (one page scroll, no
+                      // inner viewport), exactly as before.
+                      else if (desktopPanelsEnabled)
                         for (final plugin in catalog) ...[
                           const Divider(
                             height: 0.5,
@@ -958,7 +981,52 @@ class _CsScreenRepoSectionState extends State<_CsScreenRepoSection> {
                                     group.url,
                                   ),
                           ),
-                        ],
+                        ]
+                      else
+                        // Phone/TV — lazy rows: a repo can hold hundreds of plugins and an
+                        // eager list built them all in one frame (scroll lag).
+                        // The capped height gives the list a real viewport so
+                        // only visible rows are built.
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+                          ),
+                          child: ListView.builder(
+                            padding: EdgeInsets.zero,
+                            shrinkWrap: true,
+                            itemCount: catalog.length,
+                            itemBuilder: (context, i) {
+                              final plugin = catalog[i];
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const Divider(
+                                    height: 0.5,
+                                    thickness: 0.5,
+                                    color: AppColors.hairline,
+                                  ),
+                                  _CsScreenPluginRow(
+                                    key: ValueKey(
+                                      '${group.url}|${plugin.internalName}',
+                                    ),
+                                    plugin: plugin,
+                                    repoUrl: group.url,
+                                    installed: manager.isPluginInstalled(
+                                      plugin.internalName,
+                                      repoUrl: group.url,
+                                    ),
+                                    update: isOther
+                                        ? null
+                                        : manager.updateFor(
+                                            plugin.internalName,
+                                            group.url,
+                                          ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
                     ],
                   ),
           ),
@@ -974,6 +1042,7 @@ class _CsScreenRepoSectionState extends State<_CsScreenRepoSection> {
 
 class _CsScreenPluginRow extends StatefulWidget {
   const _CsScreenPluginRow({
+    super.key,
     required this.plugin,
     required this.installed,
     this.repoUrl = '',
@@ -1125,7 +1194,19 @@ class _CsScreenPluginRowState extends State<_CsScreenPluginRow> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 2),
-                  Text(_meta, style: AppText.caption),
+                  // Adds "On this device" when another profile already has it
+                  // (per-profile sources): Install then needs no download.
+                  Text(
+                    !installed &&
+                            sl<CloudStreamManager>().isPluginInstalled(
+                              widget.plugin.internalName,
+                              repoUrl: widget.repoUrl,
+                              anyProfile: true,
+                            )
+                        ? '$_meta • $kOnDeviceTag'
+                        : _meta,
+                    style: AppText.caption,
+                  ),
                 ],
               ),
             ),
@@ -1154,6 +1235,7 @@ class _CsScreenPluginRowState extends State<_CsScreenPluginRow> {
                 updateAvailable: widget.update != null,
               )
             else if (installed && widget.update != null)
+              // Phone/TV only (Windows uses the menu above): refreshed pill.
               FilledButton(
                 onPressed: _update,
                 style: FilledButton.styleFrom(
@@ -1161,9 +1243,7 @@ class _CsScreenPluginRowState extends State<_CsScreenPluginRow> {
                   foregroundColor: Colors.white,
                   elevation: 0,
                   minimumSize: const Size(96, 36),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                  shape: const StadiumBorder(),
                 ),
                 child: Text(
                   context.l10n.updateArrowVersion(
@@ -1172,6 +1252,7 @@ class _CsScreenPluginRowState extends State<_CsScreenPluginRow> {
                 ),
               )
             else if (installed)
+              // Phone/TV only (Windows uses the menu above): refreshed pill.
               OutlinedButton(
                 onPressed: _uninstall,
                 style: OutlinedButton.styleFrom(
@@ -1180,24 +1261,34 @@ class _CsScreenPluginRowState extends State<_CsScreenPluginRow> {
                     color: AppColors.textSecondary.withValues(alpha: 0.4),
                   ),
                   minimumSize: const Size(96, 36),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                  shape: const StadiumBorder(),
                 ),
                 child: Text(context.l10n.installed),
               )
             else
               FilledButton(
                 onPressed: _install,
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  minimumSize: const Size(96, 36),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
+                // Windows keeps its solid accent 8px button; phone/TV take the
+                // refreshed tonal pill.
+                style: desktop
+                    ? FilledButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        minimumSize: const Size(96, 36),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      )
+                    : FilledButton.styleFrom(
+                        backgroundColor: AppColors.accent.withValues(
+                          alpha: 0.16,
+                        ),
+                        foregroundColor: AppColors.accent,
+                        elevation: 0,
+                        minimumSize: const Size(96, 36),
+                        shape: const StadiumBorder(),
+                      ),
                 child: Text(context.l10n.install),
               ),
           ],
@@ -1257,7 +1348,8 @@ class _CsScreenAddRepoDialogState extends State<_CsScreenAddRepoDialog> {
                 onSubmitted: (_) => _submit(),
                 decoration: InputDecoration(
                   labelText: context.l10n.repoUrl,
-                  hintText: context.l10n.repoUrlHint,
+                  // A repo URL or a CloudStream repository shortcode.
+                  hintText: context.l10n.repoUrlOrShortcodeHint,
                 ),
               ),
               const SizedBox(height: 10),

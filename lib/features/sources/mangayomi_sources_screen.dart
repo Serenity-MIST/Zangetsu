@@ -1,3 +1,4 @@
+import 'locked_sources_banner.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/app_mode.dart';
@@ -15,6 +16,7 @@ import 'package:zangetsu_source_bridge/zangetsu_source_bridge.dart';
 import 'source_language_sheet.dart';
 import 'source_prefs_screen.dart';
 import 'sources_search_field.dart'; // also brings the Windows kit
+import 'sources_ui.dart';
 
 import '../../core/models/source_pref.dart';
 import '../../l10n/l10n.dart';
@@ -47,7 +49,8 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this);
+    // Phone/TV add the Updates tab; Windows keeps Installed + Repositories.
+    _tabs = TabController(length: desktopPanelsEnabled ? 2 : 3, vsync: this);
     _typeTabs = TabController(length: 4, vsync: this);
     _manager.addListener(_changed);
     _langPrefs?.addListener(_changed);
@@ -445,6 +448,16 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
       ? kDesktopSourcesListPadding
       : const EdgeInsets.fromLTRB(16, 12, 16, 96);
 
+  /// Card corner radius: Windows keeps its 14px cards, phone/TV take the
+  /// refreshed 20px look.
+  double get _cardRadius => desktopPanelsEnabled ? 14 : 20;
+
+  /// Install / Update button shape: Windows keeps its 8px rounded rectangle,
+  /// phone/TV take the refreshed pill.
+  OutlinedBorder get _buttonShape => desktopPanelsEnabled
+      ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))
+      : const StadiumBorder();
+
   @override
   Widget build(BuildContext context) {
     final isTv = sl.isRegistered<AppMode>() && sl<AppMode>().isTv;
@@ -473,33 +486,15 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
               icon: const Icon(Icons.add_rounded),
             ),
         ],
-        bottom: TabBar(
-          controller: _tabs,
-          indicatorColor: AppColors.accent,
-          indicatorSize: TabBarIndicatorSize.label,
-          labelColor: AppColors.textPrimary,
-          unselectedLabelColor: AppColors.textSecondary,
-          labelStyle: AppText.headline,
-          unselectedLabelStyle: AppText.headline,
-          dividerHeight: 0,
-          tabs: const [
-            Tab(text: 'Installed'),
-            Tab(text: 'Repositories'),
-          ],
-        ),
+        bottom: sourcesTabBar(const [
+          'Installed',
+          'Repositories',
+          'Updates',
+        ], controller: _tabs),
       ),
       floatingActionButton: isTv
           ? null
-          : FloatingActionButton.extended(
-              backgroundColor: AppColors.accent,
-              foregroundColor: Colors.white,
-              onPressed: _addRepository,
-              icon: const Icon(Icons.add_rounded),
-              label: Text(
-                'Add repository',
-                style: AppText.button.copyWith(color: Colors.white),
-              ),
-            ),
+          : sourcesFab(onPressed: _addRepository, label: 'Add repository'),
       body: Column(
         children: [
           Padding(
@@ -514,16 +509,43 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
               onChanged: _onSearch,
             ),
           ),
+          const LockedSourcesBanner(),
           Expanded(
             child: TabBarView(
               controller: _tabs,
-              children: [_installedTab(), _repositoriesTab(offeredLangs)],
+              children: [
+                _installedTab(),
+                _repositoriesTab(offeredLangs),
+                _updatesTab(),
+              ],
             ),
           ),
         ],
       ),
     );
   }
+
+  /// Updates tab: installed sources whose repo lists a newer version.
+  Widget _updatesTab() => ListenableBuilder(
+    listenable: _manager,
+    builder: (context, _) {
+      final installedVersion = {
+        for (final item in _manager.installed)
+          item.source.key: item.source.version,
+      };
+      return SourceUpdatesTab(
+        items: [
+          for (final source in _manager.updates)
+            SourceUpdateItem(
+              id: source.key,
+              name: source.name,
+              detail: 'v${installedVersion[source.key]} → v${source.version}',
+              apply: () => _manager.install(source),
+            ),
+        ],
+      );
+    },
+  );
 
   Widget _installedTab() {
     var installed = _manager.installed
@@ -634,7 +656,7 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
                     color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(_cardRadius),
                   ),
                   child: Column(
                     children: [
@@ -758,7 +780,7 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(_cardRadius),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1035,7 +1057,7 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
             color: AppColors.textSecondary.withValues(alpha: 0.4),
           ),
           minimumSize: const Size(96, 36),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          shape: _buttonShape,
         ),
         child: const Text('Installed'),
       );
@@ -1071,9 +1093,7 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
             foregroundColor: Colors.white,
             elevation: 0,
             minimumSize: const Size(96, 36),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
+            shape: _buttonShape,
           ),
           child: Text(label),
         );

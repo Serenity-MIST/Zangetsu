@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'locked_sources_banner.dart' show kOnDeviceTag;
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive/hive.dart';
@@ -293,7 +294,7 @@ class _AniyomiRepoSectionState extends State<_AniyomiRepoSection> {
     try {
       if (Hive.isBoxOpen(AniyomiExtensionService.installedBoxName)) {
         final box = Hive.box<dynamic>(AniyomiExtensionService.installedBoxName);
-        _installedPkgs.addAll(box.keys.cast<String>());
+        _installedPkgs.addAll(box.keys.cast<String>().where(_ownsPkg));
       }
     } catch (_) {}
   }
@@ -304,12 +305,18 @@ class _AniyomiRepoSectionState extends State<_AniyomiRepoSection> {
     try {
       if (Hive.isBoxOpen(AniyomiExtensionService.installedBoxName)) {
         return Hive.box<dynamic>(
-          AniyomiExtensionService.installedBoxName,
-        ).containsKey(pkg);
+              AniyomiExtensionService.installedBoxName,
+            ).containsKey(pkg) &&
+            _ownsPkg(pkg);
       }
     } catch (_) {}
     return false;
   }
+
+  /// Installed for the ACTIVE profile (the APK itself is shared).
+  bool _ownsPkg(String pkg) =>
+      !GetIt.instance.isRegistered<AniyomiManager>() ||
+      GetIt.instance.get<AniyomiManager>().owns(pkg);
 
   Future<void> _fetchCatalog() async {
     try {
@@ -484,7 +491,8 @@ class _AniyomiRepoSectionState extends State<_AniyomiRepoSection> {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        // Windows keeps its 14px card; phone/TV take the refreshed 20px.
+        borderRadius: BorderRadius.circular(desktopPanelsEnabled ? 14 : 20),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -711,22 +719,68 @@ class _AniyomiRepoSectionState extends State<_AniyomiRepoSection> {
         ),
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final entry in entries) ...[
-          const Divider(height: 0.5, thickness: 0.5, color: AppColors.hairline),
-          _AniyomiExtensionRow(
-            entry: entry,
-            installed: _isInstalled(entry.pkg),
-            installFn: widget.installFn,
-            uninstallFn: widget.uninstallFn,
-            onInstalled: () => setState(() => _installedPkgs.add(entry.pkg)),
-            onUninstalled: () =>
-                setState(() => _installedPkgs.remove(entry.pkg)),
-          ),
+    // Windows keeps its eager list (one page scroll, no inner viewport),
+    // exactly as before.
+    if (desktopPanelsEnabled) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final entry in entries) ...[
+            const Divider(
+              height: 0.5,
+              thickness: 0.5,
+              color: AppColors.hairline,
+            ),
+            _AniyomiExtensionRow(
+              entry: entry,
+              installed: _isInstalled(entry.pkg),
+              installFn: widget.installFn,
+              uninstallFn: widget.uninstallFn,
+              onInstalled: () => setState(() => _installedPkgs.add(entry.pkg)),
+              onUninstalled: () =>
+                  setState(() => _installedPkgs.remove(entry.pkg)),
+            ),
+          ],
         ],
-      ],
+      );
+    }
+    // Phone/TV — lazy rows: a big repo has 1,000+ extensions, and an eager Column built
+    // them all in one frame (the scroll lag). The capped height gives the list
+    // a real viewport so only visible rows are built; a short repo still sizes
+    // to its content. Same approach as the Mihon tab.
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+      ),
+      child: ListView.builder(
+        padding: EdgeInsets.zero,
+        shrinkWrap: true,
+        itemCount: entries.length,
+        itemBuilder: (context, i) {
+          final entry = entries[i];
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Divider(
+                height: 0.5,
+                thickness: 0.5,
+                color: AppColors.hairline,
+              ),
+              _AniyomiExtensionRow(
+                key: ValueKey(entry.pkg),
+                entry: entry,
+                installed: _isInstalled(entry.pkg),
+                installFn: widget.installFn,
+                uninstallFn: widget.uninstallFn,
+                onInstalled: () =>
+                    setState(() => _installedPkgs.add(entry.pkg)),
+                onUninstalled: () =>
+                    setState(() => _installedPkgs.remove(entry.pkg)),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -737,6 +791,7 @@ class _AniyomiRepoSectionState extends State<_AniyomiRepoSection> {
 
 class _AniyomiExtensionRow extends StatefulWidget {
   const _AniyomiExtensionRow({
+    super.key,
     required this.entry,
     required this.installed,
     required this.onInstalled,
@@ -825,6 +880,14 @@ class _AniyomiExtensionRowState extends State<_AniyomiExtensionRow> {
     final parts = <String>[
       if (_entry.lang.isNotEmpty) _entry.lang,
       if (_entry.version.isNotEmpty) 'v${_entry.version}',
+      if (!widget.installed &&
+          GetIt.instance.isRegistered<AniyomiManager>() &&
+          GetIt.instance
+              .get<AniyomiManager>()
+              .allInstalled
+              .whereType<AniyomiProvider>()
+              .any((p) => p.info.pkg == _entry.pkg))
+        kOnDeviceTag,
     ];
     return parts.isEmpty ? 'aniyomi' : parts.join(' • ');
   }
@@ -944,6 +1007,14 @@ class _AniyomiExtensionRowState extends State<_AniyomiExtensionRow> {
   }
 
   Future<void> _defaultUninstall() async {
+    // Another profile may still have it: then only this profile's copy goes.
+    if (GetIt.instance.isRegistered<AniyomiManager>() &&
+        !await GetIt.instance.get<AniyomiManager>().releaseExtension(
+          _entry.pkg,
+        )) {
+      return;
+    }
+    // Last owner: removes the box entry and the APK (Windows runtime too).
     final failure = await AniyomiExtensionService.uninstall(_entry.pkg);
     if (failure != null) throw StateError(failure);
     // Remove from the manager so the source disappears from the picker.
@@ -1028,32 +1099,44 @@ class _AniyomiExtensionRowState extends State<_AniyomiExtensionRow> {
                 updateAvailable: _update != null,
               )
             else if (installed)
+              // Phone/TV only (Windows shows the status menu above): the
+              // refreshed lighter outline and pill shape.
               OutlinedButton(
                 onPressed: _uninstall,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.textSecondary,
                   side: BorderSide(
-                    color: AppColors.textSecondary.withValues(alpha: 0.4),
+                    color: AppColors.textSecondary.withValues(alpha: 0.3),
                   ),
                   minimumSize: const Size(96, 36),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                  shape: const StadiumBorder(),
                 ),
                 child: Text(context.l10n.installed),
               )
             else
               FilledButton(
                 onPressed: _install,
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  minimumSize: const Size(96, 36),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
+                // Windows keeps its solid accent 8px button; phone/TV take the
+                // refreshed tonal pill.
+                style: desktop
+                    ? FilledButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        minimumSize: const Size(96, 36),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      )
+                    : FilledButton.styleFrom(
+                        backgroundColor: AppColors.accent.withValues(
+                          alpha: 0.16,
+                        ),
+                        foregroundColor: AppColors.accent,
+                        elevation: 0,
+                        minimumSize: const Size(96, 36),
+                        shape: const StadiumBorder(),
+                      ),
                 child: Text(context.l10n.install),
               ),
           ],

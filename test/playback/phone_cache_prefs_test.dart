@@ -42,7 +42,9 @@ void main() {
     final prefs = PlaybackPrefs();
     await prefs.setPhoneNativeCacheMb(1000000);
     await prefs.setPhoneDiskCacheGb(-1);
-    expect(prefs.phoneNativeCacheMb, 512);
+    // The Buffer and cache page (phone/TV) raised the native cache ceiling
+    // from 512 MB to 2000 MB, so oversized input clamps to 2000.
+    expect(prefs.phoneNativeCacheMb, 2000);
     expect(prefs.phoneDiskCacheGb, 1);
     await Hive.box<dynamic>(
       PlaybackPrefs.boxName,

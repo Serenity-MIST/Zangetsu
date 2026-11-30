@@ -1,9 +1,14 @@
+import 'package:watch_app/core/notify/notify_sync.dart';
+import 'package:watch_app/core/notify/cs_notify.dart';
+import 'package:watch_app/core/backup/notifications_backup.dart';
+import 'package:watch_app/core/notify/episode_alert_log.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import '../desktop/extension_runtime.dart';
 import '../desktop/extension_boot_failures.dart';
 import '../desktop/desktop_prefs.dart';
+import 'package:watch_app/core/profiles/profile_sources.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
 import 'package:watch_app/core/hive/source_icon_store.dart';
 import 'package:watch_app/core/lnreader/novel_cloudflare.dart';
@@ -31,6 +36,7 @@ import '../playback/list_idle_runner.dart';
 import '../playback/list_status_store.dart';
 import '../playback/my_list.dart';
 import '../playback/playback_prefs.dart';
+import '../poster_source/custom_poster_prefs.dart';
 import '../playback/pinned_sources.dart';
 import '../playback/search_history.dart';
 import '../playback/search_prefs.dart';
@@ -316,8 +322,13 @@ Future<void> initDependencies({
         accessToken: cloudAccessToken,
       ),
       currentUserId: currentUserId,
-      onProfileDataDeleted: (owner, id) =>
-          sl<ProfileLockStore>().forgetDeletedProfile(owner, id),
+      onProfileDataDeleted: (owner, id) async {
+        await sl<ProfileLockStore>().forgetDeletedProfile(owner, id);
+        // A deleted profile must stop counting as a source owner.
+        if (sl.isRegistered<ProfileSources>()) {
+          await sl<ProfileSources>().forgetProfile(id);
+        }
+      },
       deleteAvatar: (url) async {
         final token =
             sl<SupabaseService>().client.auth.currentSession?.accessToken;
@@ -362,6 +373,16 @@ Future<void> initDependencies({
     ),
   );
   String currentProfileId() => sl<ViewerProfileStore>().dataProfileId;
+
+  // Which profile has which source on. The files stay shared; this is only
+  // the per-profile list (see ProfileSources).
+  await ProfileSources.init();
+  final profileSources = ProfileSources(activeProfileId: currentProfileId);
+  sl.registerSingleton<ProfileSources>(profileSources);
+  // Switching profile changes which sources are on, so caches must rebuild.
+  sl<ViewerProfileStore>().contextRevision.addListener(
+    profileSources.profileChanged,
+  );
 
   await ResumeStore.init();
   sl.registerSingleton<ResumeStore>(
@@ -476,6 +497,7 @@ Future<void> initDependencies({
   );
   await HomeCache.init();
   await PlaybackPrefs.init();
+  await CustomPosterPrefs.init();
   // One-time: Android phones default to the native ExoPlayer player. Absent
   // choices (fresh installs) AND the old Built-in default (empty string —
   // that was the default, not a stance) both move; real external apps stay.
@@ -757,12 +779,12 @@ Future<void> initDependencies({
   // source is restored via reapplySaved + a Home reload.
   await CloudStreamManager.init();
   onProgress?.call('initializing source runtimes');
-  final csManager = CloudStreamManager();
+  final csManager = CloudStreamManager(profiles: profileSources);
   sl.registerSingleton<CloudStreamManager>(csManager);
 
   // Aniyomi extension registry — empty on first launch; populated by the
   // guarded boot step below once the box and the channel are ready.
-  final aniyomiManager = AniyomiManager();
+  final aniyomiManager = AniyomiManager(profiles: profileSources);
   sl.registerSingleton<AniyomiManager>(aniyomiManager);
 
   // Mihon manga-extension registry — the manga twin of AniyomiManager above,
@@ -778,7 +800,7 @@ Future<void> initDependencies({
   // (MihonExtensionService.installFromRepo also constructs providers and is
   // deliberately NOT gated — like the anime path, its native call throws first
   // off-Android and its own try/catch degrades that to `[]`.)
-  final mihonManager = MihonManager();
+  final mihonManager = MihonManager(profiles: profileSources);
   sl.registerSingleton<MihonManager>(mihonManager);
 
   // LNReader novel-extension registry — the novel twin of MihonManager above.
@@ -799,6 +821,7 @@ Future<void> initDependencies({
     },
   );
   final lnrManager = LnReaderManager(
+    profiles: profileSources,
     service: lnrService,
     fetch: (url, init) async {
       // Send LNReader's own browser-like header block UNDER the plugin's
@@ -910,6 +933,7 @@ Future<void> initDependencies({
     // Windows has no native cookie channel; hand Mangayomi the cookies and
     // browser user agent saved by the desktop verification browser instead.
     sessionHeaders: Platform.isWindows ? _desktopSessionHeaders : null,
+    profiles: profileSources,
   );
   await mangayomiManager.init();
   sl.registerSingleton<MangayomiManager>(mangayomiManager);
@@ -918,13 +942,13 @@ Future<void> initDependencies({
   await ProviderReposRegistry.init();
   await ProviderRegistry.init();
   await ProviderSettingsRepository.init();
-
-  final repos = ProviderReposRegistry(dio: dio);
+  final repos = ProviderReposRegistry(dio: dio, profiles: profileSources);
   final settings = ProviderSettingsRepository();
   final registry = ProviderRegistry(
     downloader: downloader,
     manager: manager,
     repos: repos,
+    profiles: profileSources,
   );
   sl.registerSingleton<ProviderReposRegistry>(repos);
   sl.registerSingleton<ProviderSettingsRepository>(settings);
@@ -942,6 +966,13 @@ Future<void> initDependencies({
       ),
       LibraryBackup(),
       SettingsBackup(),
+      notifications: NotificationsBackup(
+        subscriptions: () => sl<SubscriptionStore>(),
+        announcements: () => sl<AnnouncementStore>(),
+        // CloudStream alerts run in a native background job, which has to learn
+        // about restored subscriptions.
+        onSubscriptionsChanged: CsNotify.sync,
+      ),
       stremio: () => sl<StremioBackup>(),
       authorize: () => (sl<ProfileLockStore>() as SyncedProfileLockStore)
           .requireBackupAccess(),
@@ -1236,7 +1267,9 @@ Future<void> initDependencies({
   );
 
   // Configured addon URLs stay in secure storage on this device.
-  final stremioManager = StremioManager();
+  final stremioManager = StremioManager(
+    profiles: sl.isRegistered<ProfileSources>() ? sl<ProfileSources>() : null,
+  );
   await stremioManager.init();
   await stremioManager.ensureDefaultMetadata();
   sl.registerSingleton<StremioManager>(stremioManager);
@@ -1317,14 +1350,43 @@ Future<void> initDependencies({
   // launch/resume.
   await SubscriptionStore.init();
   sl.registerSingleton<SubscriptionStore>(SubscriptionStore());
+  // The alert log writes into the Notifications list. The store is only a
+  // wrapper over its Hive box, which is opened a few lines below, before any
+  // check can run.
+  sl.registerSingleton<EpisodeAlertLog>(EpisodeAlertLog(AnnouncementStore()));
   sl.registerSingleton<SubscriptionChecker>(
-    SubscriptionChecker(sl<CatalogueRepository>(), sl<SubscriptionStore>()),
+    SubscriptionChecker(
+      sl<CatalogueRepository>(),
+      sl<SubscriptionStore>(),
+      log: sl<EpisodeAlertLog>(),
+    ),
   );
 
   // Developer announcements: read a public JSON feed on launch and surface new
   // messages as a bottom sheet + a Notifications-screen history entry.
   await AnnouncementStore.init();
   sl.registerSingleton<AnnouncementStore>(AnnouncementStore());
+  // Subscribed shows and the Notifications list follow the account, so they come
+  // back after a reinstall. Needs both stores above.
+  sl.registerSingleton<NotifySync>(
+    NotifySync(
+      remote: CloudNotifyRemote(
+        sl<SupabaseService>(),
+        vpsClient: vpsClient,
+        accessToken: cloudAccessToken,
+      ),
+      subscriptions: sl<SubscriptionStore>(),
+      announcements: sl<AnnouncementStore>(),
+      currentUserId: currentUserId,
+      // CloudStream's background job (native) has to learn about shows that
+      // arrived from the account.
+      onSubscriptionsChanged: CsNotify.sync,
+      sourceName: (id) {
+        final name = sl<CatalogueRepository>().displayName(id);
+        return name.isEmpty || name == id ? null : name;
+      },
+    )..start(),
+  );
   sl.registerSingleton<AnnouncementService>(
     AnnouncementService(sl<Dio>(), sl<AnnouncementStore>()),
   );

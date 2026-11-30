@@ -110,6 +110,14 @@ class _StubSourceRepository implements SourceRepository {
     ];
   }
 
+  // The phone mirror sheet (upstream v2.3.7) polls for more links after the
+  // fast resolve; this stub has nothing more, so the poll ends at once.
+  @override
+  Future<({List<VideoSource> sources, bool done})> polledSources(
+    String episodeUrl, {
+    String? sourceId,
+  }) async => (sources: const <VideoSource>[], done: true);
+
   @override
   void prefetch(String url, {String? sourceId}) {
     prefetchCalls.add(url);
@@ -134,6 +142,20 @@ class _FakeTitlePrefs extends TitlePrefsStore {
 
   @override
   Future<void> setCategory(String s, String u, String c) async {}
+
+  // _openPlayer now checks for a remembered Stremio link (upstream v2.3.7)
+  // before it routes reading titles to the reader; nothing is remembered here.
+  @override
+  bool hasStremioPreference(String episodeUrl, String showUrl) => false;
+
+  // "Choose link before playing" looks up a remembered server per title;
+  // none is remembered in these tests.
+  @override
+  String? sourceLabel(String sourceId, String showUrl) => null;
+
+  // A server picked from the mirror sheet is remembered; no box to write to.
+  @override
+  Future<void> setSourceLabel(String s, String u, String l) async {}
 }
 
 class _FakeMyListStore implements MyListStore {
@@ -391,6 +413,11 @@ class _FakePlaybackPrefs extends PlaybackPrefs {
 
   @override
   String get batchDownloadStyle => batchStyle;
+
+  // "Choose link before playing" (upstream v2.3.7) is read on every
+  // _openPlayer call; off, its real default.
+  @override
+  bool get chooseLinkFirst => false;
 }
 
 class _WarmupPool extends MpvPlayerPool {
@@ -1389,12 +1416,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 699));
     await tester.tap(find.text('Play').first);
     await tester.pumpAndSettle();
-    expect(find.text('Play mirror'), findsOneWidget);
+    // Upstream v2.3.7 retitled the phone mirror sheet "Choose a link" (the
+    // Windows docked panel still says "Play mirror"; tests run as Android).
+    expect(find.text('Choose a link'), findsOneWidget);
     expect(find.byType(PlayerScreen), findsNothing);
     expect(repository.sourceCalls, hasLength(1));
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('Play mirror'), findsNothing);
+    expect(find.text('Choose a link'), findsNothing);
     expect(find.byType(DetailScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

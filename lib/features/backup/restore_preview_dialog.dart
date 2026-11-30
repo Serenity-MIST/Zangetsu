@@ -58,6 +58,8 @@ String restoreBundleLabel(BackupBundle b) => switch (b) {
   BackupBundle.sources => appL10n.sourcesAndReposText,
   BackupBundle.library => appL10n.libraryLabel,
   BackupBundle.settings => appL10n.appSettingsBundle,
+  // Subscriptions and notifications bundle, merged from upstream.
+  BackupBundle.notifications => appL10n.notificationsBundle,
 };
 
 /// Translated "N things" text for one backup count. The labels from

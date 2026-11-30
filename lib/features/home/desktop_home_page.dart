@@ -24,6 +24,8 @@ import '../../core/metadata/streaming_service.dart';
 import '../../core/models/home_section.dart';
 import '../../core/models/media_item.dart';
 import '../../core/playback/playback_prefs.dart';
+import '../../core/poster_source/custom_poster_prefs.dart';
+import '../../core/poster_source/custom_poster_url_resolver.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_font_prefs.dart';
 import '../../core/theme/theme_controller.dart';
@@ -2302,13 +2304,53 @@ class _ResumeArtState extends State<_ResumeArt> {
   }
 
   @override
-  Widget build(BuildContext context) => DesktopMediaArtwork(
-    url: _art.url,
-    headers: _art.headers,
-    width: widget.width,
-    // Landscape card: TMDB art uses the wide-image sizes (TMDB serves them
-    // for posters too).
-    backdrop: true,
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    // Custom Poster Source: rebuilt when its settings change, so turning it
+    // on or off swaps the picture.
+    valueListenable: CustomPosterPrefs.revision,
+    builder: (context, _, _) {
+      final custom = desktopResumeCustomPoster(widget.entry);
+      return DesktopMediaArtwork(
+        url: custom ?? _art.url,
+        headers: custom != null ? null : _art.headers,
+        // A custom picture that fails to load falls back to the usual one.
+        fallbackUrl: custom != null ? _art.url : null,
+        fallbackHeaders: custom != null ? _art.headers : null,
+        width: widget.width,
+        // Landscape card: TMDB art uses the wide-image sizes (TMDB serves
+        // them for posters too).
+        backdrop: true,
+      );
+    },
+  );
+}
+
+/// Windows: the Custom Poster Source picture for a Continue card [entry],
+/// or null to keep [desktopResumeArtwork]'s. Works like
+/// `CustomPosterSource.urlForHistory`: the `zm://` show url gives the
+/// metadata id, source-native rows use their show id, and a pattern without
+/// `{shape}` is asked for a poster.
+String? desktopResumeCustomPoster(DesktopHomeResume entry) {
+  final pattern = CustomPosterPrefs.patternForSurface(
+    CustomPosterSurface.continueWatching,
+  );
+  if (pattern.isEmpty) return null;
+  final canonical =
+      ZmodeIds.parseShow(entry.showUrl ?? '') ??
+      ZmodeIds.parseShow(entry.showId ?? '');
+  final id = canonical?.id ?? entry.showId;
+  if (id == null || id.isEmpty) return null;
+  final shape = CustomPosterUrlResolver.patternSupportsShape(pattern)
+      ? 'landscape'
+      : 'poster';
+  return CustomPosterUrlResolver.resolve(
+    pattern,
+    CustomPosterUrlResolver.extractIds(
+      id,
+      explicitMalId: entry.malId?.toString(),
+    ),
+    canonical?.kind == ZKind.movie ? 'movie' : 'series',
+    shape: shape,
   );
 }
 

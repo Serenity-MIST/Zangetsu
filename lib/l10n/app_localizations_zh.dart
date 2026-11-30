@@ -2802,6 +2802,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playMirror => '播放镜像';
 
   @override
+  String get chooseLinkFirst => '播放前选择链接';
+
+  @override
+  String get chooseLinkFirstSubtitle => '每次播放剧集时都显示链接列表';
+
+  @override
   String get chooseTheSourceBeforeItStarts => '开始前选择来源';
 
   @override
@@ -3983,6 +3989,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appSettingsBundle => '应用程序设置';
 
   @override
+  String get notificationsBundle => '通知';
+
+  @override
+  String get subscribedShowsAndNotifications => '已订阅的节目和你的通知列表';
+
+  @override
   String get playerSubtitlesQualityPreferences => '播放器、字幕、质量和偏好设置';
 
   @override
@@ -4279,6 +4291,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get repoUrlHint => 'https://.../repo.json';
+
+  @override
+  String get repoUrlOrShortcodeHint => '仓库 URL 或短代码';
 
   @override
   String get customNameOptional => '自定义名称（可选）';
@@ -5619,22 +5634,23 @@ class AppLocalizationsZh extends AppLocalizations {
       'Normal buffering is automatic; extra cache is separate. Applies to direct video streams in the experimental Android player. HLS/DASH keep their current buffering. Changes apply when you open the player again.';
 
   @override
-  String get androidNativeCache => 'Extra memory cache';
+  String get androidNativeCache =>
+      'Android Player Native Memory (Experimental)';
 
   @override
   String get androidNativeCacheDescription =>
-      'Extra read-ahead memory outside the Java heap. Limited by available device memory.';
+      'Keep playback buffers in native memory instead of the Java heap, so large files can buffer further without memory pressure. Use more RAM.';
 
   @override
   String get androidNativeCacheUnavailable =>
       'Native memory caching is unavailable on this device.';
 
   @override
-  String get androidDiskCache => 'Storage cache';
+  String get androidDiskCache => 'VOD Disk Cache';
 
   @override
   String get androidDiskCacheDescription =>
-      'Reuse video data on phone storage. Old cached data is removed when the limit is reached. At least 512 MB of free storage is kept.';
+      'Save the current progressive stream to disk. Seek-back stays instant past the memory buffer and short network drops keep playing. HLS and DASH are not cached.';
 
   @override
   String get androidCacheClear => 'Clear playback cache';
@@ -5663,6 +5679,120 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get portraitVideoEdgeToEdge => 'Edge-to-edge portrait video';
+
+  @override
+  String get customPosterSection => '自定义海报来源';
+
+  @override
+  String get customPosterUse => '使用自定义海报';
+
+  @override
+  String get customPosterUseSub => '用外部服务的图片替换海报';
+
+  @override
+  String get customPosterHideLabels => '在自定义海报上隐藏标签';
+
+  @override
+  String get customPosterHideLabelsSub => '自定义图片通常自带评分——隐藏我们的徽章以免重叠';
+
+  @override
+  String customPosterHelp(String examples) {
+    return '输入来自外部服务（如 RPDB、PostersPlus）的海报 URL 模板。$examples 等占位符会按每部作品替换。如果某个占位符没有值，则保留原海报。';
+  }
+
+  @override
+  String get customPosterUrlLabel => 'URL 模板';
+
+  @override
+  String get customPosterActive => '自定义海报来源已启用';
+
+  @override
+  String get customPosterApplyTo => '将自定义海报应用于';
+
+  @override
+  String customPosterPlaceholders(String list, String optional, String pipe) {
+    return '支持的占位符：$list。可选形式：$optional。管道语法：$pipe。';
+  }
+
+  @override
+  String get customPosterSurfaceHome => '首页行';
+
+  @override
+  String get customPosterSurfaceContinue => '继续观看';
+
+  @override
+  String get customPosterSurfaceCollections => '合集';
+
+  @override
+  String get customPosterSurfaceLibrary => '我的列表 / 媒体库';
+
+  @override
+  String get customPosterSurfaceSearch => '搜索结果';
+
+  @override
+  String get customPosterSurfaceDetails => '详情页（推荐、关联作品）';
+
+  @override
+  String get customBuffer => '自定义播放缓冲';
+
+  @override
+  String get customBufferSummaryOn => '开启——使用你的设置';
+
+  @override
+  String get customBufferSummaryOff => '关闭——默认缓冲';
+
+  @override
+  String get customBufferDescription => '覆盖播放器的缓冲设置。关闭时，播放器使用其默认缓冲。';
+
+  @override
+  String get customBufferWarning => '这些数值会改变播放前和播放中的缓冲量。数值过小可能导致卡顿，过大可能占用更多内存。';
+
+  @override
+  String get customBufMin => '最小缓冲';
+
+  @override
+  String get customBufMax => '最大缓冲';
+
+  @override
+  String get customBufStart => '起播缓冲';
+
+  @override
+  String get customBufRebuffer => '卡顿后缓冲';
+
+  @override
+  String get customBufBack => '回退缓冲';
+
+  @override
+  String get customBufMemory => '目标缓冲大小';
+
+  @override
+  String get customBufNote => '起播缓冲和卡顿后缓冲适用于 Android 播放器。mpv 播放器使用最大缓冲和内存上限。';
+
+  @override
+  String get bufferAndCache => '缓冲与缓存';
+
+  @override
+  String get bufferAndCacheSummary => '内存、缓冲和磁盘缓存';
+
+  @override
+  String get bufferSectionMemory => '内存缓存';
+
+  @override
+  String get bufferSectionBuffer => '缓冲';
+
+  @override
+  String get bufferSectionDisk => '磁盘缓存';
+
+  @override
+  String bufferMemoryInfo(String gb, String mb) {
+    return '设备内存：$gb GB。安全缓冲上限：$mb MB。';
+  }
+
+  @override
+  String get bufferCacheSize => '缓存大小';
+
+  @override
+  String get bufferResetDefaults => '恢复默认值';
 
   @override
   String get noChaptersAvailableFromThisSource =>
@@ -5915,6 +6045,26 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get undo => 'Undo';
+
+  @override
+  String get notificationDeleted => '已删除通知';
+
+  @override
+  String get notificationsCleared => '已清除通知';
+
+  @override
+  String get clearAllNotificationsQuestion => '清除所有通知？';
+
+  @override
+  String get clearAllNotificationsMessage => '这会将此列表中的所有通知永久移除。你订阅的节目会保留。';
+
+  @override
+  String installSourceForAlerts(String source) {
+    return '安装 $source 以接收提醒';
+  }
+
+  @override
+  String get installShowSourceForAlerts => '安装此节目的来源以接收提醒';
 
   @override
   String get catalogue => 'Catalogue';
@@ -7278,6 +7428,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get moveDown => 'Move down';
+
+  @override
+  String get arrangeTabs => 'Arrange tabs';
 
   @override
   String get moveToBottom => 'Move to bottom';
@@ -10836,6 +10989,12 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get playMirror => '播放鏡像';
 
   @override
+  String get chooseLinkFirst => '播放前選擇連結';
+
+  @override
+  String get chooseLinkFirstSubtitle => '每次播放集數時都顯示連結清單';
+
+  @override
   String get chooseTheSourceBeforeItStarts => '開始前選擇來源';
 
   @override
@@ -11873,6 +12032,12 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get appSettingsBundle => '應用程式設定';
 
   @override
+  String get notificationsBundle => '通知';
+
+  @override
+  String get subscribedShowsAndNotifications => '已訂閱的節目和你的通知清單';
+
+  @override
   String get playerSubtitlesQualityPreferences => '播放器、字幕、品質和偏好設定';
 
   @override
@@ -12169,6 +12334,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get repoUrlHint => 'https://.../repo.json';
+
+  @override
+  String get repoUrlOrShortcodeHint => '儲存庫網址或短代碼';
 
   @override
   String get customNameOptional => '自訂名稱（可選）';
@@ -13069,6 +13237,141 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get closeConfirmExitImmediatelyLabel => '直接關閉－立即出口';
+
+  @override
+  String get customPosterSection => '自訂海報來源';
+
+  @override
+  String get customPosterUse => '使用自訂海報';
+
+  @override
+  String get customPosterUseSub => '以外部服務的圖片取代海報';
+
+  @override
+  String get customPosterHideLabels => '在自訂海報上隱藏標籤';
+
+  @override
+  String get customPosterHideLabelsSub => '自訂圖片通常自帶評分——隱藏我們的徽章以免重疊';
+
+  @override
+  String customPosterHelp(String examples) {
+    return '輸入來自外部服務（如 RPDB、PostersPlus）的海報網址範本。$examples 等預留位置會依每部作品取代。若某個預留位置沒有值，則保留原海報。';
+  }
+
+  @override
+  String get customPosterUrlLabel => '網址範本';
+
+  @override
+  String get customPosterActive => '自訂海報來源已啟用';
+
+  @override
+  String get customPosterApplyTo => '將自訂海報套用至';
+
+  @override
+  String customPosterPlaceholders(String list, String optional, String pipe) {
+    return '支援的預留位置：$list。選用形式：$optional。管線語法：$pipe。';
+  }
+
+  @override
+  String get customPosterSurfaceHome => '首頁列';
+
+  @override
+  String get customPosterSurfaceContinue => '繼續觀看';
+
+  @override
+  String get customPosterSurfaceCollections => '合輯';
+
+  @override
+  String get customPosterSurfaceLibrary => '我的清單 / 媒體庫';
+
+  @override
+  String get customPosterSurfaceSearch => '搜尋結果';
+
+  @override
+  String get customPosterSurfaceDetails => '詳細資料頁（推薦、相關作品）';
+
+  @override
+  String get customBuffer => '自訂播放緩衝';
+
+  @override
+  String get customBufferSummaryOn => '開啟——使用你的設定';
+
+  @override
+  String get customBufferSummaryOff => '關閉——預設緩衝';
+
+  @override
+  String get customBufferDescription => '覆寫播放器的緩衝設定。關閉時，播放器使用其預設緩衝。';
+
+  @override
+  String get customBufferWarning =>
+      '這些數值會改變播放前與播放中的緩衝量。數值過小可能造成卡頓，過大可能占用更多記憶體。';
+
+  @override
+  String get customBufMin => '最小緩衝';
+
+  @override
+  String get customBufMax => '最大緩衝';
+
+  @override
+  String get customBufStart => '起播緩衝';
+
+  @override
+  String get customBufRebuffer => '卡頓後緩衝';
+
+  @override
+  String get customBufBack => '回退緩衝';
+
+  @override
+  String get customBufMemory => '目標緩衝大小';
+
+  @override
+  String get customBufNote => '起播緩衝和卡頓後緩衝適用於 Android 播放器。mpv 播放器使用最大緩衝和記憶體上限。';
+
+  @override
+  String get bufferAndCache => '緩衝與快取';
+
+  @override
+  String get bufferAndCacheSummary => '記憶體、緩衝和磁碟快取';
+
+  @override
+  String get bufferSectionMemory => '記憶體快取';
+
+  @override
+  String get bufferSectionBuffer => '緩衝';
+
+  @override
+  String get bufferSectionDisk => '磁碟快取';
+
+  @override
+  String bufferMemoryInfo(String gb, String mb) {
+    return '裝置記憶體：$gb GB。安全緩衝上限：$mb MB。';
+  }
+
+  @override
+  String get bufferCacheSize => '快取大小';
+
+  @override
+  String get bufferResetDefaults => '還原預設值';
+
+  @override
+  String get notificationDeleted => '已刪除通知';
+
+  @override
+  String get notificationsCleared => '已清除通知';
+
+  @override
+  String get clearAllNotificationsQuestion => '清除所有通知？';
+
+  @override
+  String get clearAllNotificationsMessage => '這會將此清單中的所有通知永久移除。你訂閱的節目會保留。';
+
+  @override
+  String installSourceForAlerts(String source) {
+    return '安裝 $source 以接收提醒';
+  }
+
+  @override
+  String get installShowSourceForAlerts => '安裝此節目的來源以接收提醒';
 
   @override
   String get authSignUpAlreadyRegistered => '此電子郵件已有帳戶 - 請直接登入';

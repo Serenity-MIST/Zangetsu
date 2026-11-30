@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../desktop/desktop_row_scroller.dart';
+import '../../l10n/l10n.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import 'placement_slide.dart';
@@ -260,7 +261,13 @@ class _Header extends StatelessWidget {
       // a caption on the row above. Now that the poster title is a fixed two
       // lines, this gap is the same under every row instead of shifting with
       // how long the last title happened to be.
-      padding: const EdgeInsets.fromLTRB(16, 26, 16, 14),
+      //
+      // A "See All" row carries its own 48dp tap target, so its vertical
+      // padding is folded into that target instead of being added on top of it.
+      // Windows keeps its own fixed header spacing and plain text link.
+      padding: Platform.isWindows || onSeeAll == null
+          ? const EdgeInsets.fromLTRB(16, 26, 16, 14)
+          : const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -273,16 +280,35 @@ class _Header extends StatelessWidget {
             Row(
               children: [
                 Expanded(child: Text(title, style: AppText.headline)),
-                GestureDetector(
-                  onTap: onSeeAll,
-                  behavior: HitTestBehavior.opaque,
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.only(start: 8),
-                    child: Text(
-                      'See All',
-                      style: AppText.caption.copyWith(color: AppColors.accent),
+                // Windows keeps the plain text link (mouse, no 48dp target).
+                if (Platform.isWindows)
+                  GestureDetector(
+                    onTap: onSeeAll,
+                    behavior: HitTestBehavior.opaque,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 8),
+                      child: Text(
+                        context.l10n.seeAll2,
+                        style: AppText.caption.copyWith(
+                          color: AppColors.accent,
+                        ),
+                      ),
                     ),
+                  )
+                else
+                // A 48dp target instead of the bare ~17dp text: the label
+                // stays where it was, but the whole button is comfortably
+                // tappable. TextButton also gives it the normal ripple.
+                TextButton(
+                  onPressed: onSeeAll,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    foregroundColor: AppColors.accent,
+                    textStyle: AppText.caption,
+                    tapTargetSize: MaterialTapTargetSize.padded,
                   ),
+                  child: Text(context.l10n.seeAll2),
                 ),
               ],
             )

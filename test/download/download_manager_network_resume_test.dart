@@ -278,7 +278,11 @@ void main() {
     release.complete();
     final paused = await waitFor((r) => r.status == DownloadStatus.paused);
 
-    // Give the stopped worker its moment to save the final position.
+    // Wait for the stopped worker to finish its last save before reading the
+    // progress file. On Windows, reading the file while the worker renames
+    // its .tmp over it makes that rename fail; the worker skips the save
+    // quietly, so the file kept the older position (8) and the test failed.
+    await manager.foregroundHlsWorkCompleted.timeout(const Duration(seconds: 10));
     var next = -1;
     for (var i = 0; i < 100 && next < 0; i++) {
       final saved = await checkpoints();

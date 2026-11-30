@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/l10n.dart';
 import '../../core/di/injector.dart';
 import '../../core/metadata/tmdb.dart';
 import '../../core/models/media_item.dart';
 import '../../core/models/provider_info.dart';
 import '../../core/playback/playback_prefs.dart';
+import '../../core/poster_source/custom_poster_prefs.dart';
+import '../../core/poster_source/custom_poster_url_resolver.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/poster_card.dart';
@@ -330,6 +333,8 @@ class _PosterCardSettingsScreenState extends State<PosterCardSettingsScreen> {
                     ),
                   ],
                 ),
+                SettingsSectionLabel(context.l10n.customPosterSection),
+                const CustomPosterSourceSection(),
               ],
             ),
     );
@@ -451,6 +456,11 @@ class _PosterCardSettingsScreenState extends State<PosterCardSettingsScreen> {
             ),
           ],
         ),
+        // Custom Poster Source: the shared section, drawn flush like the
+        // other inspector panels (SettingsCard turns graphite on Windows).
+        const SizedBox(height: 16),
+        SettingsSectionLabel(context.l10n.customPosterSection),
+        const CustomPosterSourceSection(margin: EdgeInsets.zero),
       ],
     );
     return SingleChildScrollView(
@@ -617,4 +627,299 @@ class _PosterCardSettingsScreenState extends State<PosterCardSettingsScreen> {
       ],
     ),
   );
+}
+
+/// Settings for Custom Poster Source: the on/off switch, the URL pattern
+/// with Save / Clear / Reset, and which surfaces use it. Shared by the phone
+/// Poster cards page and the Windows inspector.
+class CustomPosterSourceSection extends StatefulWidget {
+  const CustomPosterSourceSection({super.key, this.margin});
+
+  /// Outer margin of the section card; null keeps the [SettingsCard] default.
+  /// The Windows inspector passes zero so it lines up with its other panels.
+  final EdgeInsetsGeometry? margin;
+  @override
+  State<CustomPosterSourceSection> createState() =>
+      CustomPosterSourceSectionState();
+}
+
+/// Holds the pattern being edited and its validation state for
+/// [CustomPosterSourceSection].
+class CustomPosterSourceSectionState extends State<CustomPosterSourceSection> {
+  late TextEditingController _controller;
+  String? _validationError;
+  bool _dirty = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: CustomPosterPrefs.pattern);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onPatternChanged(String value) {
+    setState(() {
+      _dirty = value != CustomPosterPrefs.pattern;
+      _validationError = CustomPosterUrlResolver.validatePattern(value);
+    });
+  }
+
+  Future<void> _save() async {
+    await CustomPosterPrefs.setPattern(_controller.text);
+    setState(() {
+      _dirty = false;
+      _controller.text = CustomPosterPrefs.pattern;
+    });
+  }
+
+  Future<void> _clear() async {
+    await CustomPosterPrefs.clearPattern();
+    setState(() {
+      _dirty = false;
+      _controller.clear();
+      _validationError = null;
+    });
+  }
+
+  Future<void> _reset() async {
+    await CustomPosterPrefs.reset();
+    setState(() {
+      _dirty = false;
+      _controller.text = CustomPosterPrefs.pattern;
+      _validationError = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final isActive = CustomPosterPrefs.pattern.trim().isNotEmpty;
+    // Windows settings draw inputs and buttons in the graphite style; the
+    // phone keeps the default Material look.
+    final graphite = DesktopSettingsScope.contains(context);
+    final graphiteShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(10),
+    );
+    final graphiteBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: BorderSide(color: GraphiteSettingsColors.dialogEdge),
+    );
+
+    return SettingsCard(
+      margin: widget.margin,
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ValueListenableBuilder<int>(
+              valueListenable: CustomPosterPrefs.revision,
+              builder: (context, _, _) {
+                return SettingsTile(
+                  icon: Icons.image_outlined,
+                  title: l10n.customPosterUse,
+                  subtitle: l10n.customPosterUseSub,
+                  subtitleMaxLines: 2,
+                  onTap: () =>
+                      CustomPosterPrefs.setEnabled(!CustomPosterPrefs.enabled),
+                  trailing: Switch.adaptive(
+                    value: CustomPosterPrefs.enabled,
+                    activeThumbColor: AppColors.accent,
+                    onChanged: (v) => CustomPosterPrefs.setEnabled(v),
+                  ),
+                );
+              },
+            ),
+            ValueListenableBuilder<int>(
+              valueListenable: CustomPosterPrefs.revision,
+              builder: (context, _, _) {
+                return SettingsTile(
+                  icon: Icons.label_off_outlined,
+                  title: l10n.customPosterHideLabels,
+                  subtitle: l10n.customPosterHideLabelsSub,
+                  subtitleMaxLines: 2,
+                  onTap: () => CustomPosterPrefs.setHideLabelsOnCustom(
+                    !CustomPosterPrefs.hideLabelsOnCustom,
+                  ),
+                  trailing: Switch.adaptive(
+                    value: CustomPosterPrefs.hideLabelsOnCustom,
+                    activeThumbColor: AppColors.accent,
+                    onChanged: CustomPosterPrefs.setHideLabelsOnCustom,
+                  ),
+                );
+              },
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Text(
+                l10n.customPosterHelp(
+                  '{imdb_id}, {tmdb_id}, {id}, {type}, {shape}',
+                ),
+                style: AppText.caption.copyWith(color: AppColors.textSecondary),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: TextField(
+                controller: _controller,
+                onChanged: _onPatternChanged,
+                maxLines: 2,
+                style: AppText.body.copyWith(fontFamily: 'monospace'),
+                cursorColor: graphite ? AppColors.accent : null,
+                decoration: InputDecoration(
+                  labelText: l10n.customPosterUrlLabel,
+                  hintText:
+                      'https://example.com/poster?id={imdb_id}&type={type}',
+                  errorText: _validationError,
+                  isDense: graphite ? true : null,
+                  filled: graphite ? true : null,
+                  fillColor: graphite ? GraphiteSettingsColors.inputFill : null,
+                  border: graphite
+                      ? graphiteBorder
+                      : const OutlineInputBorder(),
+                  enabledBorder: graphite ? graphiteBorder : null,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      style: graphite
+                          ? FilledButton.styleFrom(
+                              backgroundColor: AppColors.accent,
+                              foregroundColor: Colors.white,
+                              shape: graphiteShape,
+                            )
+                          : null,
+                      // Never persist a pattern the resolver would reject.
+                      onPressed: _dirty && _validationError == null
+                          ? _save
+                          : null,
+                      child: Text(l10n.save),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton(
+                      style: graphite
+                          ? OutlinedButton.styleFrom(shape: graphiteShape)
+                          : null,
+                      onPressed: isActive ? _clear : null,
+                      child: Text(l10n.clear),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  if (isActive)
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _reset,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.accent,
+                          side: BorderSide(color: AppColors.accent),
+                          shape: graphite ? graphiteShape : null,
+                        ),
+                        child: Text(l10n.reset),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (isActive) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Text(
+                  l10n.customPosterActive,
+                  style: AppText.caption.copyWith(color: AppColors.accent),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Text(
+                  l10n.customPosterApplyTo,
+                  style: AppText.body.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              ValueListenableBuilder<int>(
+                valueListenable: CustomPosterPrefs.revision,
+                builder: (context, _, _) {
+                  return Column(
+                    children: [
+                      for (final surface in CustomPosterSurface.values)
+                        _SurfaceToggleRow(surface: surface),
+                    ],
+                  );
+                },
+              ),
+            ],
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                l10n.customPosterPlaceholders(
+                  '{id}, {id_type}, {typed_id}, {type}, {shape}, {imdb_id}, {tmdb_id}, {tvdb_id}, {kitsu_id}, {anilist_id}, {mal_id}, {anidb_id}',
+                  '{imdb_id?}',
+                  '{imdb_id|tmdb_id|tvdb_id}',
+                ),
+                style: AppText.caption.copyWith(color: AppColors.textTertiary),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// One switch row turning Custom Poster Source on or off for [surface].
+class _SurfaceToggleRow extends StatelessWidget {
+  const _SurfaceToggleRow({required this.surface});
+
+  final CustomPosterSurface surface;
+
+  static String _label(BuildContext context, CustomPosterSurface surface) {
+    switch (surface) {
+      case CustomPosterSurface.home:
+        return context.l10n.customPosterSurfaceHome;
+      case CustomPosterSurface.continueWatching:
+        return context.l10n.customPosterSurfaceContinue;
+      case CustomPosterSurface.collections:
+        return context.l10n.customPosterSurfaceCollections;
+      case CustomPosterSurface.library:
+        return context.l10n.customPosterSurfaceLibrary;
+      case CustomPosterSurface.search:
+        return context.l10n.customPosterSurfaceSearch;
+      case CustomPosterSurface.details:
+        return context.l10n.customPosterSurfaceDetails;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = CustomPosterPrefs.isSurfaceEnabled(surface);
+    return SettingsTile(
+      icon: Icons.check_circle_outline,
+      title: _label(context, surface),
+      // No subtitle: an empty one draws a blank second line on Windows.
+      subtitle: null,
+      onTap: () {
+        CustomPosterPrefs.setSurfaceEnabled(surface, !enabled);
+      },
+      trailing: Switch.adaptive(
+        value: enabled,
+        activeThumbColor: AppColors.accent,
+        onChanged: (v) => CustomPosterPrefs.setSurfaceEnabled(surface, v),
+      ),
+    );
+  }
 }

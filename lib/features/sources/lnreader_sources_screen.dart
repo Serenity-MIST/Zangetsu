@@ -5,6 +5,8 @@ import 'package:watch_app/core/hive/safe_box.dart';
 
 import '../../core/desktop/desktop_context_menu.dart';
 import '../../core/desktop/desktop_sheet.dart';
+import '../../core/profiles/profile_sources.dart';
+import '../../core/ui/global_messenger.dart';
 import '../../core/di/injector.dart';
 import '../../core/ui/source_icon_tile.dart';
 import '../../core/lnreader/lnreader_extension_service.dart';
@@ -16,7 +18,10 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/states.dart';
 import 'sources_desktop_keys.dart';
+import 'locked_sources_banner.dart';
 import 'sources_search_field.dart';
+import 'sources_ui.dart';
+import '../../core/update/update_service.dart';
 import '../../l10n/l10n.dart';
 
 /// Windows-only behaviour on this screen (update banner, keys, right-click
@@ -219,7 +224,7 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
     if (!Hive.isBoxOpen(kLnReaderReposBoxName)) {
       await openBoxSafely<String>(kLnReaderReposBoxName);
     }
-    final urls = Hive.box<String>(kLnReaderReposBoxName).values.toList();
+    final urls = _visibleRepos(Hive.box<String>(kLnReaderReposBoxName));
     final service = sl<LnReaderExtensionService>();
     final fetched = await Future.wait(
       urls.map((url) async {
@@ -246,13 +251,35 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
     if (_windowsLnr) _lnrManager?.recordCatalog(_allCatalogEntries);
   }
 
+  /// The repos the ACTIVE profile has added (the list in the box is shared).
+  List<String> _visibleRepos(Box<String> box) =>
+      sl.isRegistered<ProfileSources>()
+      ? sl<ProfileSources>().ownedOf(ProfileSources.nsLnrRepo, box.values)
+      : box.values.toList();
+
   Future<void> _addRepo(String url) async {
     if (!Hive.isBoxOpen(kLnReaderReposBoxName)) {
       await openBoxSafely<String>(kLnReaderReposBoxName);
     }
     final box = Hive.box<String>(kLnReaderReposBoxName);
-    if (box.values.contains(url)) return;
-    await box.add(url);
+    final owners = sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>()
+        : null;
+    if (owners != null && owners.isLocked) {
+      showGlobalSnack(SourcesLockedException.message);
+      return;
+    }
+    final existed = box.values.contains(url);
+    if (existed &&
+        (owners == null || owners.isVisible(ProfileSources.nsLnrRepo, url))) {
+      return;
+    }
+    if (!existed) await box.add(url);
+    await owners?.addOwner(
+      ProfileSources.nsLnrRepo,
+      url,
+      alreadyOnDevice: existed,
+    );
     await _load(refresh: true);
   }
 
@@ -265,10 +292,21 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
         .where((e) => e.value == url)
         .map((e) => e.key)
         .firstOrNull;
-    if (key != null) await box.delete(key);
+    final owners = sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>()
+        : null;
+    if (owners != null && owners.isLocked) {
+      showGlobalSnack(SourcesLockedException.message);
+      return;
+    }
+    // Only this profile's copy goes; the repo is dropped when nobody has it.
+    final last =
+        owners == null ||
+        await owners.removeOwner(ProfileSources.nsLnrRepo, url);
+    if (key != null && last) await box.delete(key);
     if (mounted) {
       setState(() {
-        _repoUrls = box.values.toList();
+        _repoUrls = _visibleRepos(box);
         _catalogs.remove(url);
       });
     }
@@ -376,7 +414,7 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
   /// Phone (and TV) layout, unchanged.
   Widget _scaffold(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         backgroundColor: AppColors.bg,
         appBar: AppBar(
@@ -391,29 +429,15 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
                 onPressed: _openLanguageSheet,
               ),
           ],
-          bottom: TabBar(
-            indicatorColor: AppColors.accent,
-            indicatorSize: TabBarIndicatorSize.label,
-            labelColor: AppColors.textPrimary,
-            unselectedLabelColor: AppColors.textSecondary,
-            labelStyle: AppText.headline,
-            unselectedLabelStyle: AppText.headline,
-            dividerHeight: 0,
-            tabs: [
-              Tab(text: context.l10n.installed),
-              Tab(text: context.l10n.repositories),
-            ],
-          ),
+          bottom: sourcesTabBar([
+            context.l10n.installed,
+            context.l10n.repositories,
+            'Updates',
+          ]),
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          backgroundColor: AppColors.accent,
-          foregroundColor: Colors.white,
+        floatingActionButton: sourcesFab(
           onPressed: _showAddRepoDialog,
-          icon: const Icon(Icons.add),
-          label: Text(
-            context.l10n.addRepository,
-            style: AppText.button.copyWith(color: Colors.white),
-          ),
+          label: context.l10n.addRepository,
         ),
         body: Column(
           children: [
@@ -423,9 +447,10 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
                   ? FocusScope(node: _searchScope, child: _searchField(context))
                   : _searchField(context),
             ),
+            const LockedSourcesBanner(),
             Expanded(
               child: TabBarView(
-                children: [_installedTab(), _repositoriesTab()],
+                children: [_installedTab(), _repositoriesTab(), _updatesTab()],
               ),
             ),
           ],
@@ -489,13 +514,38 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
     );
   }
 
+  /// Updates tab (phone/TV only; Windows keeps its update banner): installed
+  /// plugins whose catalog entry has a newer version. Needs the catalogs
+  /// loaded (the Repositories tab's fetch), since LNReader keeps no update
+  /// list of its own.
+  Widget _updatesTab() {
+    final latest = {for (final m in _allCatalogEntries) m.id: m};
+    return SourceUpdatesTab(
+      items: [
+        for (final m in sl<LnReaderManager>().installedMetas())
+          if (latest[m.id] case final n?
+              when n.version.isNotEmpty &&
+                  UpdateService.compareVersions(n.version, m.version) > 0)
+            SourceUpdateItem(
+              id: m.id,
+              name: m.name,
+              detail: 'v${m.version} → v${n.version}',
+              apply: () async {
+                await sl<LnReaderManager>().install(n);
+                if (mounted) setState(() {});
+              },
+            ),
+      ],
+    );
+  }
+
   /// Installed tab: every installed plugin (regardless of whether its repo is
   /// still tracked), each with a Remove action. Reuses `_LnReaderCatalogCard`/
   /// `_LnReaderSourceRow` — an installed entry always renders as a context.l10n.removeDownloadTooltip
   /// row, same as an installed catalog entry does today.
   Widget _installedTab() {
-    final installed = sl<LnReaderExtensionService>()
-        .installed()
+    final installed = sl<LnReaderManager>()
+        .installedMetas()
         .where((m) => sourceSearchMatches(_query, m.name, m.lang))
         .toList();
     if (installed.isEmpty) {
@@ -633,8 +683,8 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
   /// a context.l10n.removeDownloadTooltip row here too (via [installedIds]), it just isn't given its
   /// own section.
   Widget _repositoriesList() {
-    final installedIds = sl<LnReaderExtensionService>()
-        .installed()
+    final installedIds = sl<LnReaderManager>()
+        .installedMetas()
         .map((m) => m.id)
         .toSet();
     final enabled = _enabledLangs;
@@ -830,7 +880,8 @@ class _LnReaderRepoSectionState extends State<_LnReaderRepoSection> {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        // Windows keeps its 14px card; phone/TV take the refreshed 20px.
+        borderRadius: BorderRadius.circular(desktopPanelsEnabled ? 14 : 20),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1030,7 +1081,8 @@ class _LnReaderCatalogCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        // Windows keeps its 14px card; phone/TV take the refreshed 20px.
+        borderRadius: BorderRadius.circular(desktopPanelsEnabled ? 14 : 20),
       ),
       child: rows,
     );
@@ -1080,7 +1132,9 @@ class _LnReaderSourceRowState extends State<_LnReaderSourceRow> {
       // `LnReaderExtensionService.install` always has — the last install of a
       // given id wins, whichever repo it came from. Acceptable: it just
       // overwrites the stored JS, never crashes.
-      await sl<LnReaderExtensionService>().install(widget.meta);
+      // Through the manager so the plugin is added to the active profile's
+      // own list (per-profile sources).
+      await sl<LnReaderManager>().install(widget.meta);
       // The install remains valid after navigation; its old row and parent do not.
       if (!mounted) return;
       widget.onChanged();
@@ -1282,9 +1336,12 @@ class _LnReaderSourceRowState extends State<_LnReaderSourceRow> {
                 foregroundColor: AppColors.textSecondary,
                 minimumSize: const Size(100, 36),
                 side: const BorderSide(color: AppColors.hairline),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
+                // Windows keeps its 8px rounded button; phone/TV the pill.
+                shape: desktopPanelsEnabled
+                    ? RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      )
+                    : const StadiumBorder(),
               ),
               child: Text(context.l10n.uninstall),
             )

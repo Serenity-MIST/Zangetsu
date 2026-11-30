@@ -1,0 +1,7 @@
+test/features/detail/reading_detail_routing_test.dart
+test/features/search/browse_source_filter_action_test.dart
+test/playback/phone_cache_prefs_test.dart
+test/download/download_manager_network_resume_test.dart
+test/core/notify/notify_sync_test.dart
+test/features/backup/backup_screen_restore_windows_test.dart
+test/features/backup/backup_screen_windows_test.dart

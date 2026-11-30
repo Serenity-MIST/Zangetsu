@@ -21,6 +21,7 @@ import '../../core/mangayomi/mangayomi_manager.dart';
 import '../../core/mihon/mihon_manager.dart';
 import '../../core/models/provider_info.dart';
 import '../../core/playback/source_health_store.dart';
+import '../../core/profiles/profile_sources.dart';
 import '../../core/provider/cloudstream_provider.dart';
 import '../../core/provider/provider_manager.dart';
 import '../../core/provider/provider_registry.dart';
@@ -384,11 +385,17 @@ Box<dynamic>? desktopOpenBox(String name) {
 /// URLs stored in a repo box, or empty when the box is not open. The
 /// manager opens the boxes once (see `DesktopSourcesManager`), so a closed
 /// box only means 'not loaded yet'.
-List<String> _repoBoxUrls(String boxName) {
+///
+/// Per-profile repo list, same as the ecosystem pages: only the URLs the
+/// active profile owns in namespace [ns] are listed.
+List<String> _repoBoxUrls(String boxName, String ns) {
   if (!Hive.isBoxOpen(boxName)) return const [];
   try {
-    return desktopOpenBox(boxName)?.values.map((v) => '$v').toList() ??
-        const [];
+    final all =
+        desktopOpenBox(boxName)?.values.map((v) => '$v') ?? const <String>[];
+    return sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>().ownedOf(ns, all)
+        : all.toList();
   } catch (_) {
     return const [];
   }
@@ -619,7 +626,10 @@ void _readAniyomi(
       ),
     );
   }
-  for (final url in _repoBoxUrls(kAniyomiReposBoxName)) {
+  for (final url in _repoBoxUrls(
+    kAniyomiReposBoxName,
+    ProfileSources.nsAniRepo,
+  )) {
     repoOut.add(
       DesktopRepoEntry(
         ecosystem: DesktopEcosystem.aniyomi,
@@ -655,7 +665,10 @@ void _readMihon(List<DesktopSourceEntry> out, List<DesktopRepoEntry> repoOut) {
       ),
     );
   }
-  for (final url in _repoBoxUrls(kMihonReposBoxName)) {
+  for (final url in _repoBoxUrls(
+    kMihonReposBoxName,
+    ProfileSources.nsMihonRepo,
+  )) {
     repoOut.add(
       DesktopRepoEntry(
         ecosystem: DesktopEcosystem.mihon,
@@ -696,7 +709,10 @@ void _readLnReader(
       ),
     );
   }
-  for (final url in _repoBoxUrls(LnReaderManager.reposBoxName)) {
+  for (final url in _repoBoxUrls(
+    LnReaderManager.reposBoxName,
+    ProfileSources.nsLnrRepo,
+  )) {
     repoOut.add(
       DesktopRepoEntry(
         ecosystem: DesktopEcosystem.lnreader,

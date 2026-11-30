@@ -1,5 +1,7 @@
 import '../desktop/extension_runtime.dart';
 import '../desktop/desktop_storage.dart';
+import '../profiles/profile_sources.dart';
+import '../ui/global_messenger.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -212,6 +214,10 @@ class AniyomiExtensionService {
     Directory? apkDirectory,
     Future<void> Function(String url, String savePath)? downloader,
     AniyomiManager? manager,
+
+    /// Add it to the active profile's list. Updates of an extension someone
+    /// already has pass false, so they can't hand it to the wrong profile.
+    bool claim = true,
   }) async {
     try {
       return await installFromRepoOrThrow(
@@ -220,6 +226,7 @@ class AniyomiExtensionService {
         apkDirectory: apkDirectory,
         downloader: downloader,
         manager: manager,
+        claim: claim,
       );
     } on ExtensionInstallFailure {
       // Already logged by installFromRepoOrThrow; this path keeps the old
@@ -235,7 +242,7 @@ class AniyomiExtensionService {
   /// "No source loaded" with nothing else to go on).
   ///
   /// [onProgress] reports the APK download (src-2 B); [cancelToken] lets the
-  /// row's Cancel button stop it.
+  /// row's Cancel button stop it. [claim] works as on [installFromRepo].
   Future<List<AniyomiProvider>> installFromRepoOrThrow(
     AniyomiRepoEntry entry, {
     Dio? dio,
@@ -244,8 +251,42 @@ class AniyomiExtensionService {
     AniyomiManager? manager,
     ExtensionInstallProgress? onProgress,
     CancelToken? cancelToken,
+    bool claim = true,
   }) async {
     try {
+      // Profiles: the APK is installed once for the whole device.
+      final owners = GetIt.instance.isRegistered<ProfileSources>()
+          ? GetIt.instance.get<ProfileSources>()
+          : null;
+      final deviceHas =
+          Hive.isBoxOpen(installedBoxName) &&
+          Hive.box<dynamic>(installedBoxName).containsKey(entry.pkg);
+      if (claim && owners != null) {
+        if (owners.isLocked) {
+          showGlobalSnack("This profile uses the main profile's sources.");
+          return [];
+        }
+        final mgr =
+            manager ??
+            (GetIt.instance.isRegistered<AniyomiManager>()
+                ? GetIt.instance.get<AniyomiManager>()
+                : null);
+        if (deviceHas &&
+            mgr != null &&
+            !owners.isVisible(ProfileSources.nsAni, entry.pkg)) {
+          // Already on the device for another profile: turning it on here needs
+          // no download.
+          await owners.addOwner(
+            ProfileSources.nsAni,
+            entry.pkg,
+            alreadyOnDevice: true,
+          );
+          return mgr.allInstalled
+              .whereType<AniyomiProvider>()
+              .where((p) => p.info.pkg == entry.pkg)
+              .toList();
+        }
+      }
       // 1. Resolve the APK save directory.
       final Directory apkDir;
       if (apkDirectory != null) {
@@ -307,6 +348,13 @@ class AniyomiExtensionService {
               ? GetIt.instance.get<AniyomiManager>()
               : null);
       effectiveManager?.registerAll(providers);
+      if (claim && owners != null) {
+        await owners.addOwner(
+          ProfileSources.nsAni,
+          entry.pkg,
+          alreadyOnDevice: deviceHas,
+        );
+      }
 
       // Nothing registered: say so instead of a silent empty success. Thrown
       // after steps 4-5 so the stored state matches what the never-throws

@@ -60,6 +60,7 @@ class SettingsBackup {
     'manga_lang_prefs',
     'aniyomi_lang_prefs',
     'mangayomi_lang_prefs',
+    'remote_prefs', // phone remote: show button names or icons only
   ];
 
   /// Per-title source matches. Only pinned (hand-made) entries and the title

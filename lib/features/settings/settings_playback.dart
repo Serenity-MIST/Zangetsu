@@ -111,11 +111,14 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
       ..showSnackBar(SnackBar(content: Text(context.l10n.cacheCleared)));
   }
 
+  /// Windows mpv buffer size presets (value, label).
   static List<(String, String)> _bufferSizeOptions(AppLocalizations l10n) => [
     ('low', l10n.bufferSizeLow),
     ('default', l10n.bufferSizeDefault),
     ('high', l10n.bufferSizeHigh),
   ];
+
+  /// Windows mpv buffer length presets (value, label).
   static List<(String, String)> _bufferLengthOptions(AppLocalizations l10n) => [
     ('low', l10n.bufferLengthLow),
     ('default', l10n.bufferLengthDefault),
@@ -123,6 +126,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     ('max', l10n.bufferLengthMax),
   ];
 
+  /// Picks the Windows video buffer size preset.
   Future<void> _pickBufferSize() async {
     final l10n = context.l10n;
     final picked = await _pick<String>(
@@ -135,6 +139,7 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
     if (mounted) setState(() {});
   }
 
+  /// Picks the Windows video buffer length preset.
   Future<void> _pickBufferLength() async {
     final l10n = context.l10n;
     final picked = await _pick<String>(
@@ -1487,26 +1492,46 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
           SettingsSectionLabel(context.l10n.sectionCache),
           SettingsCard(
             children: [
-              SettingsTile(
-                icon: Icons.memory_rounded,
-                title: context.l10n.videoBufferSize,
-                subtitle: _labelFor(
-                  _bufferSizeOptions(context.l10n),
-                  _prefs.videoBufferSize,
-                  context.l10n.bufferSizeDefault,
+              // Windows keeps its preset pickers; the Buffer and cache page
+              // (ExoPlayer sliders) is for phone/TV.
+              if (_windowsUi) ...[
+                SettingsTile(
+                  icon: Icons.memory_rounded,
+                  title: context.l10n.videoBufferSize,
+                  subtitle: _labelFor(
+                    _bufferSizeOptions(context.l10n),
+                    _prefs.videoBufferSize,
+                    context.l10n.bufferSizeDefault,
+                  ),
+                  onTap: _pickBufferSize,
                 ),
-                onTap: _pickBufferSize,
-              ),
-              SettingsTile(
-                icon: Icons.timelapse_rounded,
-                title: context.l10n.videoBufferLength,
-                subtitle: _labelFor(
-                  _bufferLengthOptions(context.l10n),
-                  _prefs.videoBufferLength,
-                  context.l10n.bufferLengthDefault,
+                SettingsTile(
+                  icon: Icons.timelapse_rounded,
+                  title: context.l10n.videoBufferLength,
+                  subtitle: _labelFor(
+                    _bufferLengthOptions(context.l10n),
+                    _prefs.videoBufferLength,
+                    context.l10n.bufferLengthDefault,
+                  ),
+                  onTap: _pickBufferLength,
                 ),
-                onTap: _pickBufferLength,
-              ),
+              ],
+              if (!_windowsUi)
+                SettingsTile(
+                  icon: Icons.tune_rounded,
+                  title: context.l10n.bufferAndCache,
+                  subtitle: context.l10n.bufferAndCacheSummary,
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => BufferCacheScreen(
+                          showCaches: Platform.isAndroid && !sl<AppMode>().isTv,
+                        ),
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
               // Windows (set-6): caches are sized and cleared in one place,
               // Storage, so this row links there instead of duplicating it.
               if (_windowsUi)
@@ -1530,23 +1555,6 @@ class _PlaybackSettingsScreenState extends State<PlaybackSettingsScreen> {
                 ),
             ],
           ),
-
-          if (Platform.isAndroid && !sl<AppMode>().isTv)
-            SettingsCard(
-              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              children: [
-                SettingsTile(
-                  icon: Icons.storage_rounded,
-                  title: context.l10n.androidPlayerCache,
-                  subtitle: context.l10n.androidPlayerCacheSummary,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const NativePlayerCacheScreen(),
-                    ),
-                  ),
-                ),
-              ],
-            ),
 
           // ── Subtitles ───────────────────────────────────────────────────
           SettingsSectionLabel(context.l10n.subtitles),

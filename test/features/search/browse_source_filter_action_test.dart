@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/di/injector.dart' show sl;
 import 'package:watch_app/core/models/home_section.dart';
+import 'package:watch_app/core/provider/provider_manager.dart';
 import 'package:watch_app/core/repository/source_repository.dart';
 import 'package:watch_app/core/state/active_source_cubit.dart';
 import 'package:watch_app/features/search/browse_source_screen.dart';
@@ -41,6 +42,18 @@ class _FakeRepo implements SourceRepository {
   String? languageFor(String sourceId) => null;
 }
 
+/// No JS providers loaded. The overflow menu's settings check
+/// (hasSourceSettings) now falls through to ProviderManager for any id that is
+/// not an extension source (upstream's Zangetsu-source settings), so the
+/// `lnr:` case needs one registered; returning null means "no settings".
+class _EmptyProviderManager implements ProviderManager {
+  @override
+  JsProvider? get(String id) => null;
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 void main() {
   const mihonChannel = MethodChannel('zangetsu/mihon');
   const aniChannel = MethodChannel('zangetsu/aniyomi');
@@ -52,6 +65,8 @@ void main() {
       ActiveSourceCubit(fallback: 'ani:1'),
     );
     sl.registerSingleton<SourceRepository>(_FakeRepo());
+    // Needed by hasSourceSettings for non-extension ids (see class above).
+    sl.registerSingleton<ProviderManager>(_EmptyProviderManager());
     for (final c in const [mihonChannel, aniChannel]) {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(c, (call) async {

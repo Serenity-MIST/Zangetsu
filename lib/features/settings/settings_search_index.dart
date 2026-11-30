@@ -397,13 +397,22 @@ final settingsLeaves = <SettingsLeaf>[
   ),
   SettingsLeaf(
     LeafParent.playback,
+    (l) => l.bufferAndCache,
+    keywords: 'buffer cache memory disk mb seconds minutes length size stall android player custom',
+    // The Buffer and cache page is phone/TV; Windows keeps its preset rows.
+    visible: _hiddenOnWindows,
+  ),
+  SettingsLeaf(
+    LeafParent.playback,
     (l) => l.videoBufferSize,
     keywords: 'cache memory mb',
+    visible: _windowsOnly,
   ),
   SettingsLeaf(
     LeafParent.playback,
     (l) => l.videoBufferLength,
     keywords: 'cache seconds',
+    visible: _windowsOnly,
   ),
   SettingsLeaf(
     LeafParent.playback,

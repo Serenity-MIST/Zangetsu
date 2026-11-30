@@ -2900,6 +2900,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get playMirror => 'Putar cermin';
 
   @override
+  String get chooseLinkFirst => 'Pilih tautan sebelum memutar';
+
+  @override
+  String get chooseLinkFirstSubtitle =>
+      'Tampilkan daftar tautan setiap kali kamu memutar episode';
+
+  @override
   String get chooseTheSourceBeforeItStarts => 'Pilih sumber sebelum mulai';
 
   @override
@@ -4110,6 +4117,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get appSettingsBundle => 'Pengaturan aplikasi';
 
   @override
+  String get notificationsBundle => 'Notifikasi';
+
+  @override
+  String get subscribedShowsAndNotifications =>
+      'Acara yang diikuti dan daftar notifikasimu';
+
+  @override
   String get playerSubtitlesQualityPreferences =>
       'Pemutar, subtitle, kualitas, dan preferensi';
 
@@ -4417,6 +4431,9 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get repoUrlHint => 'https://.../repo.json';
+
+  @override
+  String get repoUrlOrShortcodeHint => 'URL repositori atau kode singkat';
 
   @override
   String get customNameOptional => 'Nama kustom (opsional)';
@@ -5781,22 +5798,23 @@ class AppLocalizationsId extends AppLocalizations {
       'Normal buffering is automatic; extra cache is separate. Applies to direct video streams in the experimental Android player. HLS/DASH keep their current buffering. Changes apply when you open the player again.';
 
   @override
-  String get androidNativeCache => 'Extra memory cache';
+  String get androidNativeCache =>
+      'Android Player Native Memory (Experimental)';
 
   @override
   String get androidNativeCacheDescription =>
-      'Extra read-ahead memory outside the Java heap. Limited by available device memory.';
+      'Keep playback buffers in native memory instead of the Java heap, so large files can buffer further without memory pressure. Use more RAM.';
 
   @override
   String get androidNativeCacheUnavailable =>
       'Native memory caching is unavailable on this device.';
 
   @override
-  String get androidDiskCache => 'Storage cache';
+  String get androidDiskCache => 'VOD Disk Cache';
 
   @override
   String get androidDiskCacheDescription =>
-      'Reuse video data on phone storage. Old cached data is removed when the limit is reached. At least 512 MB of free storage is kept.';
+      'Save the current progressive stream to disk. Seek-back stays instant past the memory buffer and short network drops keep playing. HLS and DASH are not cached.';
 
   @override
   String get androidCacheClear => 'Clear playback cache';
@@ -5825,6 +5843,125 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get portraitVideoEdgeToEdge => 'Edge-to-edge portrait video';
+
+  @override
+  String get customPosterSection => 'Sumber Poster Kustom';
+
+  @override
+  String get customPosterUse => 'Gunakan poster kustom';
+
+  @override
+  String get customPosterUseSub =>
+      'Ganti poster dengan gambar dari layanan eksternal';
+
+  @override
+  String get customPosterHideLabels => 'Sembunyikan label pada poster kustom';
+
+  @override
+  String get customPosterHideLabelsSub =>
+      'Gambar kustom sering menyertakan ratingnya sendiri — sembunyikan lencana kami agar tidak bertumpuk';
+
+  @override
+  String customPosterHelp(String examples) {
+    return 'Masukkan pola URL poster dari layanan eksternal (mis. RPDB, PostersPlus). Placeholder seperti $examples diganti untuk tiap judul. Jika placeholder tidak punya nilai, poster asli tetap dipakai.';
+  }
+
+  @override
+  String get customPosterUrlLabel => 'Pola URL';
+
+  @override
+  String get customPosterActive => 'Sumber poster kustom aktif';
+
+  @override
+  String get customPosterApplyTo => 'Terapkan poster kustom ke';
+
+  @override
+  String customPosterPlaceholders(String list, String optional, String pipe) {
+    return 'Placeholder yang didukung: $list. Bentuk opsional: $optional. Sintaks pipa: $pipe.';
+  }
+
+  @override
+  String get customPosterSurfaceHome => 'Baris beranda';
+
+  @override
+  String get customPosterSurfaceContinue => 'Lanjutkan Menonton';
+
+  @override
+  String get customPosterSurfaceCollections => 'Koleksi';
+
+  @override
+  String get customPosterSurfaceLibrary => 'Daftarku / Pustaka';
+
+  @override
+  String get customPosterSurfaceSearch => 'Hasil pencarian';
+
+  @override
+  String get customPosterSurfaceDetails => 'Layar detail (Rekomendasi, Relasi)';
+
+  @override
+  String get customBuffer => 'Buffer Pemutaran Kustom';
+
+  @override
+  String get customBufferSummaryOn => 'Aktif — nilai milikmu';
+
+  @override
+  String get customBufferSummaryOff => 'Nonaktif — buffer bawaan';
+
+  @override
+  String get customBufferDescription =>
+      'Ganti buffer pemutar. Jika nonaktif, pemutar memakai buffer normalnya.';
+
+  @override
+  String get customBufferWarning =>
+      'Nilai ini mengubah seberapa banyak yang di-buffer sebelum dan selama pemutaran. Nilai yang terlalu kecil bisa membuat tersendat, dan yang terlalu besar bisa memakai lebih banyak memori.';
+
+  @override
+  String get customBufMin => 'Buffer Minimum';
+
+  @override
+  String get customBufMax => 'Buffer Maksimum';
+
+  @override
+  String get customBufStart => 'Buffer Awal';
+
+  @override
+  String get customBufRebuffer => 'Buffer Setelah Tersendat';
+
+  @override
+  String get customBufBack => 'Buffer Mundur';
+
+  @override
+  String get customBufMemory => 'Ukuran Target Buffer';
+
+  @override
+  String get customBufNote =>
+      'Buffer awal dan buffer setelah tersendat berlaku untuk pemutar Android. Pemutar mpv memakai buffer maksimum dan batas memori.';
+
+  @override
+  String get bufferAndCache => 'Buffer dan cache';
+
+  @override
+  String get bufferAndCacheSummary => 'Memori, buffering, dan cache disk';
+
+  @override
+  String get bufferSectionMemory => 'Cache memori';
+
+  @override
+  String get bufferSectionBuffer => 'Buffer';
+
+  @override
+  String get bufferSectionDisk => 'Cache disk';
+
+  @override
+  String bufferMemoryInfo(String gb, String mb) {
+    return 'Memori perangkat: $gb GB. Batas buffer aman: $mb MB.';
+  }
+
+  @override
+  String get bufferCacheSize => 'Ukuran Cache';
+
+  @override
+  String get bufferResetDefaults => 'Kembalikan ke bawaan';
 
   @override
   String get noChaptersAvailableFromThisSource =>
@@ -6077,6 +6214,28 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get undo => 'Undo';
+
+  @override
+  String get notificationDeleted => 'Notifikasi dihapus';
+
+  @override
+  String get notificationsCleared => 'Notifikasi dibersihkan';
+
+  @override
+  String get clearAllNotificationsQuestion => 'Bersihkan semua notifikasi?';
+
+  @override
+  String get clearAllNotificationsMessage =>
+      'Ini menghapus semua notifikasi dari daftar ini secara permanen. Acara yang kamu ikuti tetap ada.';
+
+  @override
+  String installSourceForAlerts(String source) {
+    return 'Pasang $source untuk mendapatkan peringatan';
+  }
+
+  @override
+  String get installShowSourceForAlerts =>
+      'Pasang sumber acara ini untuk mendapatkan peringatan';
 
   @override
   String get catalogue => 'Catalogue';
@@ -7440,6 +7599,9 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get moveDown => 'Move down';
+
+  @override
+  String get arrangeTabs => 'Arrange tabs';
 
   @override
   String get moveToBottom => 'Move to bottom';

@@ -2895,6 +2895,13 @@ class AppLocalizationsAr extends AppLocalizations {
   String get playMirror => 'تشغيل المرآة';
 
   @override
+  String get chooseLinkFirst => 'اختيار الرابط قبل التشغيل';
+
+  @override
+  String get chooseLinkFirstSubtitle =>
+      'عرض قائمة الروابط في كل مرة تشغّل فيها حلقة';
+
+  @override
   String get chooseTheSourceBeforeItStarts => 'اختر المصدر قبل بدء التشغيل';
 
   @override
@@ -4132,6 +4139,13 @@ class AppLocalizationsAr extends AppLocalizations {
   String get appSettingsBundle => 'إعدادات التطبيق';
 
   @override
+  String get notificationsBundle => 'الإشعارات';
+
+  @override
+  String get subscribedShowsAndNotifications =>
+      'العروض المشترك فيها وقائمة إشعاراتك';
+
+  @override
   String get playerSubtitlesQualityPreferences =>
       'المشغّل والترجمة والجودة والتفضيلات';
 
@@ -4439,6 +4453,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get repoUrlHint => 'https://.../repo.json';
+
+  @override
+  String get repoUrlOrShortcodeHint => 'رابط المستودع أو الرمز المختصر';
 
   @override
   String get customNameOptional => 'اسم مخصّص (اختياري)';
@@ -5841,22 +5858,23 @@ class AppLocalizationsAr extends AppLocalizations {
       'Normal buffering is automatic; extra cache is separate. Applies to direct video streams in the experimental Android player. HLS/DASH keep their current buffering. Changes apply when you open the player again.';
 
   @override
-  String get androidNativeCache => 'Extra memory cache';
+  String get androidNativeCache =>
+      'Android Player Native Memory (Experimental)';
 
   @override
   String get androidNativeCacheDescription =>
-      'Extra read-ahead memory outside the Java heap. Limited by available device memory.';
+      'Keep playback buffers in native memory instead of the Java heap, so large files can buffer further without memory pressure. Use more RAM.';
 
   @override
   String get androidNativeCacheUnavailable =>
       'Native memory caching is unavailable on this device.';
 
   @override
-  String get androidDiskCache => 'Storage cache';
+  String get androidDiskCache => 'VOD Disk Cache';
 
   @override
   String get androidDiskCacheDescription =>
-      'Reuse video data on phone storage. Old cached data is removed when the limit is reached. At least 512 MB of free storage is kept.';
+      'Save the current progressive stream to disk. Seek-back stays instant past the memory buffer and short network drops keep playing. HLS and DASH are not cached.';
 
   @override
   String get androidCacheClear => 'Clear playback cache';
@@ -5885,6 +5903,124 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get portraitVideoEdgeToEdge => 'Edge-to-edge portrait video';
+
+  @override
+  String get customPosterSection => 'مصدر ملصقات مخصص';
+
+  @override
+  String get customPosterUse => 'استخدام ملصقات مخصصة';
+
+  @override
+  String get customPosterUseSub => 'استبدال الملصقات بصور من خدمة خارجية';
+
+  @override
+  String get customPosterHideLabels => 'إخفاء التسميات على الملصقات المخصصة';
+
+  @override
+  String get customPosterHideLabelsSub =>
+      'غالبًا ما تتضمن الصور المخصصة تقييماتها الخاصة — أخفِ شاراتنا حتى لا تتداخل';
+
+  @override
+  String customPosterHelp(String examples) {
+    return 'أدخل نمط رابط ملصقات من خدمة خارجية (مثل RPDB أو PostersPlus). تُستبدل العناصر النائبة مثل $examples لكل عنوان. إذا لم تكن للعنصر النائب قيمة، يبقى الملصق الأصلي.';
+  }
+
+  @override
+  String get customPosterUrlLabel => 'نمط الرابط';
+
+  @override
+  String get customPosterActive => 'مصدر الملصقات المخصص مفعّل';
+
+  @override
+  String get customPosterApplyTo => 'تطبيق الملصقات المخصصة على';
+
+  @override
+  String customPosterPlaceholders(String list, String optional, String pipe) {
+    return 'العناصر النائبة المدعومة: $list. الصيغة الاختيارية: $optional. صيغة الشريط العمودي: $pipe.';
+  }
+
+  @override
+  String get customPosterSurfaceHome => 'صفوف الصفحة الرئيسية';
+
+  @override
+  String get customPosterSurfaceContinue => 'متابعة المشاهدة';
+
+  @override
+  String get customPosterSurfaceCollections => 'المجموعات';
+
+  @override
+  String get customPosterSurfaceLibrary => 'قائمتي / المكتبة';
+
+  @override
+  String get customPosterSurfaceSearch => 'نتائج البحث';
+
+  @override
+  String get customPosterSurfaceDetails => 'شاشة التفاصيل (التوصيات، العلاقات)';
+
+  @override
+  String get customBuffer => 'مخازن تشغيل مؤقتة مخصصة';
+
+  @override
+  String get customBufferSummaryOn => 'مفعّل — قيمك الخاصة';
+
+  @override
+  String get customBufferSummaryOff => 'معطّل — المخزن المؤقت الافتراضي';
+
+  @override
+  String get customBufferDescription =>
+      'تجاوز المخزن المؤقت للمشغّل. عند التعطيل، يستخدم المشغّل مخزنه المؤقت العادي.';
+
+  @override
+  String get customBufferWarning =>
+      'تغيّر هذه القيم مقدار ما يُخزَّن مؤقتًا قبل التشغيل وأثناءه. القيمة الصغيرة جدًا قد تسبب توقفًا، والكبيرة جدًا قد تستهلك ذاكرة أكثر.';
+
+  @override
+  String get customBufMin => 'الحد الأدنى للمخزن المؤقت';
+
+  @override
+  String get customBufMax => 'الحد الأقصى للمخزن المؤقت';
+
+  @override
+  String get customBufStart => 'مخزن البدء المؤقت';
+
+  @override
+  String get customBufRebuffer => 'المخزن المؤقت بعد التوقف';
+
+  @override
+  String get customBufBack => 'المخزن المؤقت الخلفي';
+
+  @override
+  String get customBufMemory => 'الحجم المستهدف للمخزن المؤقت';
+
+  @override
+  String get customBufNote =>
+      'ينطبق مخزن البدء والمخزن بعد التوقف على مشغّل أندرويد. يستخدم مشغّل mpv الحد الأقصى للمخزن المؤقت وحد الذاكرة.';
+
+  @override
+  String get bufferAndCache => 'المخزن المؤقت وذاكرة التخزين';
+
+  @override
+  String get bufferAndCacheSummary => 'الذاكرة والتخزين المؤقت وذاكرة القرص';
+
+  @override
+  String get bufferSectionMemory => 'ذاكرة التخزين في الذاكرة';
+
+  @override
+  String get bufferSectionBuffer => 'المخزن المؤقت';
+
+  @override
+  String get bufferSectionDisk => 'ذاكرة التخزين على القرص';
+
+  @override
+  String bufferMemoryInfo(String gb, String mb) {
+    return 'ذاكرة الجهاز: $gb غيغابايت. الحد الآمن للمخزن المؤقت: $mb ميغابايت.';
+  }
+
+  @override
+  String get bufferCacheSize => 'حجم ذاكرة التخزين';
+
+  @override
+  String get bufferResetDefaults => 'إعادة التعيين إلى الافتراضي';
 
   @override
   String get noChaptersAvailableFromThisSource =>
@@ -6137,6 +6273,28 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get undo => 'Undo';
+
+  @override
+  String get notificationDeleted => 'تم حذف الإشعار';
+
+  @override
+  String get notificationsCleared => 'تم مسح الإشعارات';
+
+  @override
+  String get clearAllNotificationsQuestion => 'مسح كل الإشعارات؟';
+
+  @override
+  String get clearAllNotificationsMessage =>
+      'يزيل هذا كل الإشعارات من هذه القائمة نهائيًا. تبقى العروض التي اشتركت فيها.';
+
+  @override
+  String installSourceForAlerts(String source) {
+    return 'ثبّت $source لتلقي التنبيهات';
+  }
+
+  @override
+  String get installShowSourceForAlerts =>
+      'ثبّت مصدر هذا العرض لتلقي التنبيهات';
 
   @override
   String get catalogue => 'Catalogue';
@@ -7500,6 +7658,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get moveDown => 'Move down';
+
+  @override
+  String get arrangeTabs => 'Arrange tabs';
 
   @override
   String get moveToBottom => 'Move to bottom';

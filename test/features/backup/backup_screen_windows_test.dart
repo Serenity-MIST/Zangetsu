@@ -141,7 +141,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(suggested, matches(RegExp(r'^zangetsu-backup-\d{8}-\d{4}\.json$')));
-    expect(service.built, {BackupBundle.library, BackupBundle.settings});
+    // Every part except the untouched Sources is ticked by default, including
+    // the notifications part merged from upstream.
+    expect(service.built, {
+      BackupBundle.library,
+      BackupBundle.settings,
+      BackupBundle.notifications,
+    });
     expect(target.existsSync(), isTrue);
     expect(find.text('Backup saved to ${target.path}'), findsOneWidget);
     // The phone "Downloads › Zangetsu" claim never appears on Windows.

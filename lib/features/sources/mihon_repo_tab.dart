@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'locked_sources_banner.dart' show kOnDeviceTag;
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive/hive.dart';
@@ -304,7 +305,7 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
     try {
       if (Hive.isBoxOpen(MihonExtensionService.installedBoxName)) {
         final box = Hive.box<dynamic>(MihonExtensionService.installedBoxName);
-        _installedPkgs.addAll(box.keys.cast<String>());
+        _installedPkgs.addAll(box.keys.cast<String>().where(_ownsPkg));
       }
     } catch (_) {}
   }
@@ -315,12 +316,18 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
     try {
       if (Hive.isBoxOpen(MihonExtensionService.installedBoxName)) {
         return Hive.box<dynamic>(
-          MihonExtensionService.installedBoxName,
-        ).containsKey(pkg);
+              MihonExtensionService.installedBoxName,
+            ).containsKey(pkg) &&
+            _ownsPkg(pkg);
       }
     } catch (_) {}
     return false;
   }
+
+  /// Installed for the ACTIVE profile (the APK itself is shared).
+  bool _ownsPkg(String pkg) =>
+      !GetIt.instance.isRegistered<MihonManager>() ||
+      GetIt.instance.get<MihonManager>().owns(pkg);
 
   Future<void> _fetchCatalog() async {
     try {
@@ -494,7 +501,8 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        // Windows keeps its 14px card; phone/TV take the refreshed 20px.
+        borderRadius: BorderRadius.circular(desktopPanelsEnabled ? 14 : 20),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -861,6 +869,12 @@ class _MihonExtensionRowState extends State<_MihonExtensionRow> {
     final parts = <String>[
       if (_entry.lang.isNotEmpty) _entry.lang,
       if (_entry.version.isNotEmpty) 'v${_entry.version}',
+      if (!widget.installed &&
+          GetIt.instance.isRegistered<MihonManager>() &&
+          GetIt.instance.get<MihonManager>().allInstalled.any(
+            (p) => p.pkg == _entry.pkg,
+          ))
+        kOnDeviceTag,
     ];
     return parts.isEmpty ? 'mihon' : parts.join(' • ');
   }
@@ -984,6 +998,13 @@ class _MihonExtensionRowState extends State<_MihonExtensionRow> {
     // actually resurrects the source — `loadInstalled` re-reads the directory
     // on every cold start — so deleting only the box entry left the extension
     // to come back on the next launch.
+    // Another profile may still have it: then only this profile's copy goes.
+    if (GetIt.instance.isRegistered<MihonManager>() &&
+        !await GetIt.instance.get<MihonManager>().releaseExtension(
+          _entry.pkg,
+        )) {
+      return;
+    }
     final failure = await MihonExtensionService.uninstall(_entry.pkg);
     // Remove from the manager so the source disappears from the picker.
     // Unlike AniyomiManager (whose store is Map<String, BaseProvider> and so
@@ -1084,9 +1105,9 @@ class _MihonExtensionRowState extends State<_MihonExtensionRow> {
                     color: AppColors.textSecondary.withValues(alpha: 0.4),
                   ),
                   minimumSize: const Size(96, 36),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                  // Phone/TV only (Windows shows the status menu above):
+                  // the refreshed pill shape.
+                  shape: const StadiumBorder(),
                 ),
                 child: Text(context.l10n.installed),
               )

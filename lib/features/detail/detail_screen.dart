@@ -158,6 +158,7 @@ import '../../core/ui/badge.dart';
 import '../../core/ui/route_observer.dart';
 import '../../core/ui/states.dart';
 import '../player/player_screen.dart';
+import '../companion/remote_session.dart';
 import '../player/episode_player_route.dart';
 import '../player/tv_playback_launch.dart';
 import '../reader/manga_reader_screen.dart';
@@ -1252,6 +1253,16 @@ class _DetailViewState extends State<_DetailView>
     // The phone banner only; the Windows card uses its own hero art.
     if (!_windowsDesktopUi) _loadTmdbBanner();
     _schedulePlayerWarmup();
+    // Phone remote: tell the paired TV which title the phone is looking at,
+    // so it can show an "On your phone" banner. Best effort; errors ignored.
+    final remote = RemoteSession.instance;
+    if (remote.remoteMode && remote.connected) {
+      unawaited(
+        remote
+            .command('browseStatus', {'title': widget.item.title})
+            .catchError((_) => <String, dynamic>{}),
+      );
+    }
     // Discord Rich Presence: "Looking at <title>" while this detail is open.
     // Windows: not while a video plays in the floating mini player; that
     // keeps showing "Watching".
@@ -1906,6 +1917,12 @@ class _DetailViewState extends State<_DetailView>
 
   /// Toggle new-episode (or new-chapter) alerts for this show. On subscribe we
   /// seed the baseline to the current count so only FUTURE ones alert.
+  /// The source's real name, or null when all we have is its id.
+  String? _knownSourceName(String sourceId) {
+    final name = sl<CatalogueRepository>().displayName(sourceId);
+    return name.isEmpty || name == sourceId ? null : name;
+  }
+
   Future<void> _toggleSubscribe(MediaDetail detail) async {
     final store = sl<SubscriptionStore>();
     final item = widget.item;
@@ -1926,6 +1943,8 @@ class _DetailViewState extends State<_DetailView>
           cover: item.cover,
           coverHeaders: item.coverHeaders,
           lastCount: detail.episodes.length,
+          // Kept so a restored show can name the source it needs.
+          sourceName: _knownSourceName(item.sourceId),
           mode: detail.type == ProviderType.novel
               ? ContentMode.novel
               : detail.type == ProviderType.manga
@@ -1961,18 +1980,14 @@ class _DetailViewState extends State<_DetailView>
 
   // ── Cross-source player launch — PRESERVED EXACTLY ────────────────────────
 
-  /// Resolve every mirror for an episode, behind a blocking spinner.
+  /// Windows: resolve every mirror for an episode, behind a blocking spinner.
+  /// (Phone/TV open the live mirror sheet from [_pickMirror] instead.)
   ///
   /// Deliberately not the fast path. Fast returns on the first usable link and
   /// leaves the rest resolving in the background, so a chooser built from it
   /// often shows one server out of several — you'd be picking from a list that
   /// isn't finished. Waiting costs a few seconds and shows the real choice.
-  /// Pass [fast] only when the caller keeps adding mirrors afterwards (the
-  /// phone/TV live mirror sheet).
-  Future<List<VideoSource>> _resolveWithProgress(
-    Episode ep, {
-    bool fast = false,
-  }) async {
+  Future<List<VideoSource>> _resolveWithProgress(Episode ep) async {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -1989,7 +2004,6 @@ class _DetailViewState extends State<_DetailView>
       return await sl<CatalogueRepository>().sources(
         ep.url,
         sourceId: widget.item.sourceId,
-        fast: fast,
       );
     } catch (_) {
       // A dead source shouldn't leave a spinner on screen; the caller reports
@@ -2546,48 +2560,37 @@ class _DetailViewState extends State<_DetailView>
 
       case EpisodeAction.playMirror:
         if (usesStremioLinks(widget.item.sourceId)) {
-          await _openPlayer(episodes, index, detail, category);
+          // Windows keeps its download-first Play mirror: a finished download
+          // plays from disk, otherwise the Stremio links panel opens.
+          if (_windowsDesktopUi) {
+            await _openPlayer(episodes, index, detail, category);
+            return;
+          }
+          // Always the sheet here, even when a link is remembered: this is
+          // how you choose again.
+          // [category] keeps the Windows "Download this link" entry.
+          final stremioPick = await _pickStremioSource(
+            episodes,
+            index,
+            detail,
+            category: category,
+          );
+          if (!mounted || stremioPick == null) return;
+          await _openPlayer(
+            episodes,
+            index,
+            detail,
+            category,
+            initialSource: stremioPick,
+          );
           return;
         }
-        // Phone/TV: fast resolve; cached/prefetched links are instant, a cold
-        // one returns on the first usable link. The sheet opens with that and
-        // the rest of the mirrors are added as they land (see
-        // _pollMoreMirrors). Windows waits for the full resolve behind the
-        // progress dialog and opens the panel with the complete list, as it
-        // always did: waiting costs a few seconds and shows the real choice.
-        final sources = await _resolveWithProgress(
-          ep,
-          fast: !_windowsDesktopUi,
-        );
-        if (!mounted) return;
-        if (sources.isEmpty) {
-          showAppToast(context, context.l10n.noSourcesFoundForThisEpisode);
-          return;
-        }
-        final VideoSource? picked;
-        if (_windowsDesktopUi) {
-          picked = await showMirrorSheet(
-            context,
-            episodeLabel: label,
-            sources: sources,
-          );
-        } else {
-          final live = ValueNotifier<List<VideoSource>>(sources);
-          final loadingMore = ValueNotifier<bool>(true);
-          var closed = false;
-          unawaited(_pollMoreMirrors(ep, live, loadingMore, () => closed));
-          picked = await showMirrorSheet(
-            context,
-            episodeLabel: label,
-            sources: sources,
-            live: live,
-            loadingMore: loadingMore,
-          );
-          closed = true;
-          live.dispose();
-          loadingMore.dispose();
-        }
+        // Windows: full resolve behind the progress dialog, then the panel with
+        // the complete list (as before). Phone/TV: the live sheet. See
+        // [_pickMirror].
+        final picked = await _pickMirror(ep, label);
         if (picked == null || !mounted) return;
+        _rememberPick(picked);
         // The pick applies to this episode and nothing else — no label saved.
         // Remembering it meant re-finding the mirror by label on the next
         // open, and when that list came back without it the language fallback
@@ -2799,6 +2802,92 @@ class _DetailViewState extends State<_DetailView>
     _snack(context.l10n.addedToDownloads);
   }
 
+  /// With "choose link before playing" on, a pick is also this title's
+  /// remembered server, so the next play (and auto-next) re-picks it without
+  /// asking. Same store the player's Sources sheet writes. Stremio does this
+  /// itself in the player.
+  void _rememberPick(VideoSource picked) {
+    final label = picked.label?.trim();
+    if (!sl<PlaybackPrefs>().chooseLinkFirst ||
+        label == null ||
+        label.isEmpty ||
+        IncognitoMode.on) {
+      return;
+    }
+    unawaited(
+      sl<TitlePrefsStore>()
+          .setSourceLabel(widget.item.sourceId, widget.item.url, label)
+          .catchError((_) {}),
+    );
+  }
+
+  /// Resolves [ep]'s links and lets the viewer pick one. Null when there are
+  /// none, or the sheet was dismissed. Shared by Play mirror and the
+  /// "choose link before playing" setting.
+  Future<VideoSource?> _pickMirror(Episode ep, String label) async {
+    // Windows: the full resolve behind the progress dialog, then the docked
+    // panel with the complete list, the way Play mirror always worked here.
+    if (_windowsDesktopUi) {
+      final sources = await _resolveWithProgress(ep);
+      if (!mounted) return null;
+      if (sources.isEmpty) {
+        showAppToast(context, context.l10n.noSourcesFoundForThisEpisode);
+        return null;
+      }
+      final picked = await showMirrorSheet(
+        context,
+        episodeLabel: label,
+        sources: sources,
+      );
+      return mounted ? picked : null;
+    }
+    // The sheet opens at once and fills in: a fast resolve first (cached or
+    // prefetched links are instant), then the rest as they land (see
+    // _pollMoreMirrors). Retry restarts the same load without closing it.
+    final live = ValueNotifier<List<VideoSource>>(const []);
+    final loadingMore = ValueNotifier<bool>(true);
+    var closed = false;
+    var run = 0;
+    Future<void> load() async {
+      final mine = ++run;
+      bool stale() => closed || mine != run;
+      live.value = const [];
+      loadingMore.value = true;
+      try {
+        // Through the router, like every other playback path on this screen
+        // (a zm:// url only resolves there).
+        final first = await sl<CatalogueRepository>().sources(
+          ep.url,
+          sourceId: widget.item.sourceId,
+          fast: true,
+        );
+        if (stale()) return;
+        live.value = first;
+      } catch (_) {
+        // A dead source just leaves the list empty; the sheet says so.
+      }
+      if (stale()) return;
+      await _pollMoreMirrors(ep, live, loadingMore, stale);
+    }
+
+    unawaited(load());
+    final picked = await showMirrorSheet(
+      context,
+      episodeLabel: label,
+      live: live,
+      loadingMore: loadingMore,
+      lastUsedLabel: sl<TitlePrefsStore>().sourceLabel(
+        widget.item.sourceId,
+        widget.item.url,
+      ),
+      onRetry: () => unawaited(load()),
+    );
+    closed = true;
+    live.dispose();
+    loadingMore.dispose();
+    return mounted ? picked : null;
+  }
+
   Future<void> _openPlayer(
     List<Episode> episodes,
     int index,
@@ -2885,7 +2974,20 @@ class _DetailViewState extends State<_DetailView>
       }
     }
     if (!mounted) return;
-    if (usesStremioLinks(widget.item.sourceId, initialSource: initialSource)) {
+    // A Stremio link played before (this episode, or the show's release group)
+    // is re-picked by the player itself, so the sheet only opens when there's
+    // nothing remembered. Play mirror (long-press) is how you choose again.
+    // Windows keeps opening its Stremio links panel every time, as before.
+    final stremioRemembered =
+        !_windowsDesktopUi &&
+        index >= 0 &&
+        index < episodes.length &&
+        sl<TitlePrefsStore>().hasStremioPreference(
+          episodes[index].url,
+          widget.item.url,
+        );
+    if (!stremioRemembered &&
+        usesStremioLinks(widget.item.sourceId, initialSource: initialSource)) {
       final picked = await _pickStremioSource(
         episodes,
         index,
@@ -2906,27 +3008,41 @@ class _DetailViewState extends State<_DetailView>
     // Only another app needs a link choice before launch; both in-app players
     // keep their automatic launch.
     final playerPackage =
-        playerOverride?.package ?? sl<PlaybackPrefs>().effectiveExternalPlayerPackage;
-    if (initialSource == null &&
+        playerOverride?.package ??
+        sl<PlaybackPrefs>().effectiveExternalPlayerPackage;
+    // "Choose link before playing": same sheet, for the built-in players too.
+    // Live channels have no mirrors to choose between.
+    // Once a server is remembered for this title the sheet steps aside and the
+    // player re-picks it; Play mirror (long-press) is how you choose again.
+    // Manga and novel chapters have no links to choose, so they never ask.
+    final askFirst =
+        sl<PlaybackPrefs>().chooseLinkFirst &&
+        !detail.isLive &&
+        detail.type != ProviderType.manga &&
+        detail.type != ProviderType.novel &&
+        widget.item.type != ProviderType.manga &&
+        widget.item.type != ProviderType.novel &&
+        sl<TitlePrefsStore>().sourceLabel(
+              widget.item.sourceId,
+              widget.item.url,
+            ) ==
+            null;
+    // Stremio has its own links sheet (above); a remembered Stremio link falls
+    // through here, and must go straight to the player, not this sheet.
+    if (widget.item.sourceId != stremioSourceId &&
+        initialSource == null &&
         index >= 0 &&
         index < episodes.length &&
-        playerPackage.isNotEmpty &&
-        playerPackage != PlaybackPrefs.androidPlayerId) {
+        (askFirst ||
+            (playerPackage.isNotEmpty &&
+                playerPackage != PlaybackPrefs.androidPlayerId))) {
       final ep = episodes[index];
-      final sources = await _resolveWithProgress(ep);
-      if (!mounted) return;
-      if (sources.isEmpty) {
-        showAppToast(context, context.l10n.noSourcesFoundForThisEpisode);
-        return;
-      }
-      final picked = await showMirrorSheet(
-        context,
-        episodeLabel: ep.title.isEmpty
-            ? detail.title
-            : '${detail.title} · ${ep.title}',
-        sources: sources,
+      final picked = await _pickMirror(
+        ep,
+        ep.title.isEmpty ? detail.title : '${detail.title} · ${ep.title}',
       );
       if (picked == null || !mounted) return;
+      _rememberPick(picked);
       await _openPlayer(
         episodes,
         index,

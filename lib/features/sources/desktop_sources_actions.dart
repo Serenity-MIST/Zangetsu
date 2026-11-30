@@ -21,6 +21,7 @@ import '../../core/mangayomi/mangayomi_manager.dart';
 import '../../core/mihon/mihon_extension_service.dart';
 import '../../core/mihon/mihon_manager.dart';
 import '../../core/playback/pinned_sources.dart';
+import '../../core/profiles/profile_sources.dart';
 import '../../core/prefs/source_lang_prefs.dart';
 import '../../core/provider/cloudstream_provider.dart';
 import '../../core/provider/provider_manager.dart';
@@ -366,6 +367,8 @@ abstract final class DesktopSourceActions {
           await AniyomiExtensionService().installFromRepoOrThrow(
             u.entry,
             manager: mgr,
+            // An update replaces the file without adding it to this profile's list.
+            claim: false,
           );
           mgr.clearUpdatesForPkg(u.pkg);
         case DesktopEcosystem.mihon:
@@ -375,6 +378,8 @@ abstract final class DesktopSourceActions {
           await MihonExtensionService().installFromRepoOrThrow(
             u.entry,
             manager: mgr,
+            // An update replaces the file without adding it to this profile's list.
+            claim: false,
           );
           mgr.clearUpdatesForPkg(u.pkg);
         case DesktopEcosystem.lnreader:
@@ -431,6 +436,8 @@ abstract final class DesktopSourceActions {
         displayName: source.name,
         version: source.version,
         force: true,
+        // An update replaces the file without adding it to this profile's list.
+        claim: false,
       );
 
   // -------------------------------------------------------------------------
@@ -482,6 +489,11 @@ abstract final class DesktopSourceActions {
         case DesktopEcosystem.aniyomi:
           // _AniScreenSourceRow._confirmUninstall.
           final pkg = entry.pkg;
+          // Another profile may still have it: then only this profile's copy goes.
+          if (pkg.isNotEmpty &&
+              !await sl<AniyomiManager>().releaseExtension(pkg)) {
+            return _releasedFromProfile;
+          }
           if (pkg.isNotEmpty) {
             final failure = await AniyomiExtensionService.uninstall(pkg);
             if (failure != null) throw StateError(failure);
@@ -494,6 +506,10 @@ abstract final class DesktopSourceActions {
         case DesktopEcosystem.mihon:
           // Mihon row _confirmUninstall: the manager entry goes either way,
           // a failure is still reported.
+          // Another profile may still have it: then only this profile's copy goes.
+          if (!await sl<MihonManager>().releaseExtension(entry.pkg)) {
+            return _releasedFromProfile;
+          }
           final failure = await MihonExtensionService.uninstall(entry.pkg);
           sl<MihonManager>().removeWhere((p) => p.pkg == entry.pkg);
           if (failure != null) throw StateError(failure);
@@ -511,6 +527,24 @@ abstract final class DesktopSourceActions {
       return false;
     }
   }
+
+  /// After releaseExtension kept the file (it showed its own snack): true when
+  /// the source left this profile's list (another profile still has it),
+  /// false when a locked profile changed nothing.
+  static bool get _releasedFromProfile => !_profileLocked;
+
+  /// Whether the active profile is on the main profile's sources.
+  static bool get _profileLocked =>
+      sl.isRegistered<ProfileSources>() && sl<ProfileSources>().isLocked;
+
+  /// The per-profile ownership namespace of [eco]'s repo URLs (Aniyomi,
+  /// Mihon and LNReader only).
+  static String? _repoNamespace(DesktopEcosystem eco) => switch (eco) {
+    DesktopEcosystem.aniyomi => ProfileSources.nsAniRepo,
+    DesktopEcosystem.mihon => ProfileSources.nsMihonRepo,
+    DesktopEcosystem.lnreader => ProfileSources.nsLnrRepo,
+    _ => null,
+  };
 
   // -------------------------------------------------------------------------
   // Repositories
@@ -543,7 +577,11 @@ abstract final class DesktopSourceActions {
       _ => null,
     };
     if (box == null) return {};
-    return desktopOpenBox(box)?.values.map((v) => '$v').toSet() ?? {};
+    final all = desktopOpenBox(box)?.values.map((v) => '$v') ?? const [];
+    // Per-profile repo list, same as the ecosystem pages.
+    final ns = _repoNamespace(eco);
+    if (ns == null || !sl.isRegistered<ProfileSources>()) return all.toSet();
+    return sl<ProfileSources>().ownedOf(ns, all).toSet();
   }
 
   /// Adds [url] as a repository of [eco]. Returns a short success message;
@@ -553,7 +591,9 @@ abstract final class DesktopSourceActions {
     if (u.isEmpty) throw const FormatException('Enter a repository link');
     switch (eco) {
       case DesktopEcosystem.zangetsu:
-        // RepoAdded -> ProviderReposRegistry.fetchAndCache.
+        // RepoAdded -> ProviderReposRegistry.fetchAndCache. A locked profile
+        // can't add to the main list (SourcesBloc._blocked).
+        if (_profileLocked) throw StateError(SourcesLockedException.message);
         try {
           final repo = await sl<ProviderReposRegistry>().fetchAndCache(u);
           return 'Added ${repo.displayName}';
@@ -574,8 +614,21 @@ abstract final class DesktopSourceActions {
           _ => LnReaderManager.reposBoxName,
         };
         final box = await _repoBox(name);
-        if (box.values.contains(u)) return 'This repository is already added';
-        await box.add(u);
+        // Per-profile repos, as in _addAniyomiRepo: the shared box holds every
+        // profile's URLs and the owner records say whose list each is on.
+        final ns = _repoNamespace(eco)!;
+        final owners = sl.isRegistered<ProfileSources>()
+            ? sl<ProfileSources>()
+            : null;
+        if (owners?.isLocked ?? false) {
+          throw StateError(SourcesLockedException.message);
+        }
+        final existed = box.values.contains(u);
+        if (existed && (owners == null || owners.isVisible(ns, u))) {
+          return 'This repository is already added';
+        }
+        if (!existed) await box.add(u);
+        await owners?.addOwner(ns, u, alreadyOnDevice: existed);
         if (eco == DesktopEcosystem.lnreader &&
             sl.isRegistered<LnReaderManager>()) {
           // Read the new catalogue so update badges know about it.

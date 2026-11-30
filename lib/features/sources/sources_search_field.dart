@@ -121,6 +121,8 @@ class _SourcesSearchFieldState extends State<SourcesSearchField> {
     final onChanged = widget.onChanged;
     final isTv = sl.isRegistered<AppMode>() && sl<AppMode>().isTv;
     final desktop = desktopPanelsEnabled;
+    // Windows and TV keep the 12px field; phone gets the pill.
+    final classic = isTv || desktop;
     final decoration = InputDecoration(
       // The shortcut hint teaches Ctrl+F on Windows only.
       // Key names stay as printed on the keyboard.
@@ -157,14 +159,16 @@ class _SourcesSearchFieldState extends State<SourcesSearchField> {
             ),
       isDense: true,
       filled: true,
-      fillColor: AppColors.surface,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      fillColor: classic ? AppColors.surface : AppColors.surface2,
+      contentPadding: classic
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+          : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(classic ? 12 : 28),
         borderSide: BorderSide.none,
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(classic ? 12 : 28),
         borderSide: BorderSide(color: AppColors.accent, width: 1.5),
       ),
     );

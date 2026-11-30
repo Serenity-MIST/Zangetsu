@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/di/injector.dart';
 import '../../core/profiles/profile_avatar_uploader.dart';
 import '../../core/profiles/profile_lock_store.dart';
+import '../../core/profiles/profile_sources.dart';
 import 'profile_lock_gate.dart';
 import '../../core/profiles/klipy_gif_service.dart';
 import '../../core/profiles/viewer_profile.dart';
@@ -26,6 +27,17 @@ import '../auth/auth_screens.dart' show requireLogin;
 import 'klipy_gif_picker.dart';
 import 'profile_unlock.dart' show hasLegacyPcPin, unlockWithLegacyPcPin;
 import '../../l10n/l10n.dart';
+
+/// Move [profileId] on or off the main profile's source list. Leaving it gives
+/// the profile a list of its own, which starts empty; going back keeps that list
+/// asleep until the switch is turned off again.
+Future<void> _applySourceMode(
+  String profileId, {
+  required bool usesPrimary,
+}) async {
+  if (!sl.isRegistered<ProfileSources>()) return;
+  await sl<ProfileSources>().setUsesPrimary(profileId, usesPrimary);
+}
 
 Future<void> openViewerProfileEditor(
   BuildContext context,
@@ -54,6 +66,9 @@ Future<void> openViewerProfileEditor(
       photoUrl: result.photoUrl,
       coverUrl: result.coverUrl,
     );
+    if (created != null && !result.usesPrimarySources) {
+      await _applySourceMode(created.id, usesPrimary: false);
+    }
     if (created == null &&
         (result.photoUrl != null || result.coverUrl != null)) {
       final token =
@@ -101,6 +116,12 @@ Future<void> openViewerProfileEditor(
         );
       }
       return;
+    }
+    if (!profile.isDefault) {
+      await _applySourceMode(
+        profile.id,
+        usesPrimary: result.usesPrimarySources,
+      );
     }
     final synced = await profiles.update(
       profile.id,
@@ -160,10 +181,13 @@ class ProfileEditorResult {
     required this.bio,
     required this.avatar,
     required this.isKids,
+    this.usesPrimarySources = true,
     this.photoUrl,
     this.coverUrl,
   });
 
+  /// Share the main profile's sources (the default) or keep a list of its own.
+  final bool usesPrimarySources;
   final String name;
   final String bio;
   final int avatar;
@@ -202,6 +226,10 @@ class _ViewerProfileEditorScreenState extends State<ViewerProfileEditorScreen> {
   );
   late final int _avatar = widget.profile?.avatar ?? widget.initialAvatar;
   late bool _isKids = widget.profile?.isKids ?? false;
+  late bool _usesPrimary = widget.profile == null
+      ? true
+      : (!sl.isRegistered<ProfileSources>() ||
+            sl<ProfileSources>().usesPrimary(widget.profile!.id));
   late String? _photoUrl = widget.profile?.photoUrl;
   late String? _coverUrl = widget.profile?.coverUrl;
   bool _uploading = false;
@@ -548,6 +576,7 @@ class _ViewerProfileEditorScreenState extends State<ViewerProfileEditorScreen> {
         bio: _bio.text.trim(),
         avatar: _avatar,
         isKids: _isKids,
+        usesPrimarySources: _usesPrimary,
         photoUrl: _photoUrl,
         coverUrl: _coverUrl,
       ),
@@ -920,6 +949,31 @@ class _ViewerProfileEditorScreenState extends State<ViewerProfileEditorScreen> {
                   ),
                 ],
               ),
+              // Per-profile sources: a non-main profile can share the main
+              // profile's sources or keep its own list (every platform).
+              if (sl.isRegistered<ProfileSources>() &&
+                  !(widget.profile?.isDefault ?? false)) ...[
+                const SizedBox(height: 10),
+                SettingsCard(
+                  key: const ValueKey('profile-editor-primary-sources-card'),
+                  margin: EdgeInsets.zero,
+                  children: [
+                    SettingsTile(
+                      icon: Icons.extension_rounded,
+                      title: 'Use primary sources',
+                      subtitle: _usesPrimary
+                          ? "Shares the main profile's sources. Only it can add or remove them."
+                          : 'This profile keeps its own list of sources, starting empty.',
+                      trailing: Switch.adaptive(
+                        value: _usesPrimary,
+                        onChanged: (value) =>
+                            setState(() => _usesPrimary = value),
+                      ),
+                      onTap: () => setState(() => _usesPrimary = !_usesPrimary),
+                    ),
+                  ],
+                ),
+              ],
               // The synced account lock, on every platform (Windows too): one
               // PIN locks the profile on phone, TV and PC.
               const SizedBox(height: 10),
