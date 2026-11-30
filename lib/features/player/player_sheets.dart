@@ -1,0 +1,2959 @@
+// Audio & subtitles, online subtitle search, subtitle styling and colour sheets.
+part of 'player_screen.dart';
+
+String _subtitleOutlineLabel(AppLocalizations l10n, String id) => switch (id) {
+  'none' => l10n.subtitleOutlineNone,
+  'soft' => l10n.subtitleOutlineSoft,
+  'outline' => l10n.subtitleOutlineOutline,
+  'bold' => l10n.subtitleOutlineBold,
+  'shadow' => l10n.subtitleOutlineShadow,
+  'glow' => l10n.subtitleOutlineGlow,
+  _ => id,
+};
+
+String _subtitleColourLabel(AppLocalizations l10n, String hex) => switch (hex) {
+  '#FFFFFFFF' => l10n.colourWhite,
+  '#FFFF00FF' => l10n.colourYellow,
+  '#00E5FFFF' => l10n.accentCyan,
+  '#7CFC00FF' => l10n.colourGreen,
+  '#FF6B6BFF' => l10n.colourRed,
+  '#000000FF' => l10n.colourBlack,
+  _ => hex,
+};
+
+/// Which half of the combined Audio|Subtitles sheet a portrait chip opens.
+/// Fullscreen passes nothing and keeps both columns side by side.
+enum AudioSubsFocus { audio, subtitles }
+
+/// Columns the sheet shows for [focus]: null keeps the fullscreen pair.
+({bool audio, bool subtitles}) audioSubsColumns(AudioSubsFocus? focus) => (
+  audio: focus != AudioSubsFocus.subtitles,
+  subtitles: focus != AudioSubsFocus.audio,
+);
+
+class _AudioSubsSheet extends StatefulWidget {
+  const _AudioSubsSheet({
+    required this.controller,
+    required this.onInteract,
+    required this.onLoadFile,
+    required this.onSearchOnline,
+    required this.onTranslate,
+    this.castMode = false,
+    this.focus,
+    this.onAfterChange,
+    this.onSoftSubPicked,
+    this.onSubtitlesOff,
+  });
+  final PlayerCubit controller;
+  final VoidCallback onInteract;
+  final VoidCallback onLoadFile;
+  final VoidCallback onSearchOnline;
+  final VoidCallback onTranslate;
+
+  /// Chromecast can't switch muxed in-stream tracks or apply local files.
+  final bool castMode;
+
+  /// Portrait entry point: show only the chosen column full-width instead of
+  /// the side-by-side pair. Null (every existing caller) keeps both columns.
+  final AudioSubsFocus? focus;
+  final VoidCallback? onAfterChange;
+  final ValueChanged<Subtitle>? onSoftSubPicked;
+  final VoidCallback? onSubtitlesOff;
+
+  @override
+  State<_AudioSubsSheet> createState() => _AudioSubsSheetState();
+}
+
+class _AudioSubsSheetState extends State<_AudioSubsSheet> {
+  late String _category = widget.controller.activeCategory;
+  String? _pendingAudio;
+  String? _pendingSubtitle;
+
+  Future<void> _selectTrack({
+    required String id,
+    required bool audio,
+    required Future<void> Function() apply,
+  }) async {
+    if ((audio ? _pendingAudio : _pendingSubtitle) != null) return;
+    setState(() {
+      if (audio) {
+        _pendingAudio = id;
+      } else {
+        _pendingSubtitle = id;
+      }
+    });
+    try {
+      await apply();
+    } catch (_) {
+      if (mounted) {
+        showAppToast(
+          context,
+          audio
+              ? 'Could not switch audio. Try again.'
+              : 'Could not switch subtitles. Try again.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          if (audio) {
+            _pendingAudio = null;
+          } else {
+            _pendingSubtitle = null;
+          }
+        });
+      }
+    }
+    if (mounted) widget.onInteract();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.controller.loadAddonSubtitles());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final h = MediaQuery.of(context).size.height;
+    final show = audioSubsColumns(widget.focus);
+    return StreamBuilder<Track>(
+      stream: c.player.stream.track,
+      builder: (context, snap) {
+        final track = snap.data ?? c.player.state.track;
+        final audioId = track.audio.id;
+        final subId = track.subtitle.id;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_DesktopPlayerPanel.of(context))
+                  _PanelTitleBar(
+                    title: switch (widget.focus) {
+                      AudioSubsFocus.audio => context.l10n.audio,
+                      AudioSubsFocus.subtitles => context.l10n.subtitles,
+                      null => context.l10n.audioSubs,
+                    },
+                  )
+                else
+                  Container(
+                    margin: const EdgeInsets.symmetric(vertical: 10),
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.surface2,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: h * 0.5),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (show.audio) Expanded(child: _audioColumn(c, audioId)),
+                      if (show.audio && show.subtitles)
+                        Container(
+                          width: 0.5,
+                          margin: const EdgeInsets.symmetric(vertical: 8),
+                          color: AppColors.hairline,
+                        ),
+                      if (show.subtitles) Expanded(child: _subColumn(c, subId)),
+                    ],
+                  ),
+                ),
+                if (!widget.castMode) ...[
+                  const Divider(color: AppColors.hairline, height: 18),
+                  _DelayAdjuster(
+                    label: context.l10n.subtitleDelay,
+                    initial: c.subtitleDelay,
+                    onChanged: (d) => c.setSubtitleDelay(d),
+                    // Aniyomi-style two-tap auto-sync (subtitle only). Captures
+                    // live on the controller so they survive closing the sheet.
+                    sync: (
+                      capture: c.captureSubSync,
+                      clear: c.clearSubSync,
+                      currentMs: () => c.subtitleDelay.inMilliseconds,
+                      voiceOn: () => c.subSyncVoiceMs != null,
+                      textOn: () => c.subSyncTextMs != null,
+                    ),
+                  ),
+                  _DelayAdjuster(
+                    label: context.l10n.audioDelay,
+                    initial: c.audioDelay,
+                    onChanged: (d) => c.setAudioDelay(d),
+                  ),
+                  // Hidden where the player cannot normalize audio (Windows
+                  // libmpv has no dynaudnorm filter).
+                  if (PlayerCubit.audioNormalizationSupported)
+                  _SheetRow(
+                    label: context.l10n.audioNormalization,
+                    subtitle: context.l10n.audioNormalizationSubtitle,
+                    active: sl<PlaybackPrefs>().audioNormalize,
+                    onTap: () async {
+                      await c.toggleAudioNormalize();
+                      if (mounted) setState(() {});
+                      widget.onInteract();
+                    },
+                  ),
+                  _SheetRow(
+                    label: context.l10n.subtitleStyle,
+                    icon: Icons.text_fields_rounded,
+                    active: false,
+                    onTap: () {
+                      widget.onInteract();
+                      if (_DesktopPlayerPanel.of(context)) {
+                        // Windows: swap docked panels rather than stacking
+                        // a second one over this one.
+                        final nav = Navigator.of(context);
+                        nav.pop();
+                        openSubtitleStyleSheet(
+                          nav.context,
+                          c,
+                          widget.onInteract,
+                        );
+                        return;
+                      }
+                      openSubtitleStyleSheet(context, c, widget.onInteract);
+                    },
+                  ),
+                  _SheetRow(
+                    label: context.l10n.styledSubtitlesLibass,
+                    subtitle: context.l10n.styledSubtitlesLibassSubtitle,
+                    toggleValue: c.styledSubtitlesOn,
+                    active: false,
+                    onTap: () {
+                      c.toggleStyledSubtitles();
+                      if (mounted) setState(() {});
+                      widget.onInteract();
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _audioColumn(PlayerCubit c, String audioId) {
+    final cats = c.categories;
+    final tracks = c.mediaAudioTracks;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _SheetSectionHeader(context.l10n.audio),
+        Flexible(
+          child: ListView(
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            children: [
+              if (cats.length > 1)
+                for (final cat in cats)
+                  _SheetRow(
+                    label: cat.toUpperCase(),
+                    active: _category == cat,
+                    onTap: () async {
+                      await c.switchCategory(cat);
+                      if (!mounted) return;
+                      setState(() => _category = cat);
+                      widget.onInteract();
+                      widget.onAfterChange?.call();
+                    },
+                  ),
+              if (!widget.castMode)
+                for (final (i, t) in tracks.indexed)
+                  _SheetRow(
+                    label: _trackLabel(
+                      t.title,
+                      t.language,
+                      '${context.l10n.audio} ${i + 1}',
+                      titleSaysSomething: _titlesSaySomething(
+                        tracks.map((t) => t.title),
+                      ),
+                    ),
+                    subtitle: c.audioDetail(t),
+                    active: audioId == t.id,
+                    loading: _pendingAudio == t.id,
+                    onTap: () => _selectTrack(
+                      id: t.id,
+                      audio: true,
+                      apply: () => c.setAudioTrack(t),
+                    ),
+                  ),
+              if (cats.length <= 1 && (widget.castMode || tracks.length <= 1))
+                _SheetRow(
+                  label: context.l10n.defaultLabel,
+                  active: true,
+                  onTap: () {},
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _subColumn(PlayerCubit c, String subId) =>
+      BlocBuilder<PlayerCubit, PlayerState>(
+        bloc: c,
+        builder: (context, state) => _subtitleChoices(c, subId),
+      );
+
+  Widget _subtitleChoices(PlayerCubit c, String subId) {
+    final embedded = c.mediaSubtitleTracks;
+    final soft = c.softSubs;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _SheetSectionHeader(context.l10n.subtitles),
+        Flexible(
+          child: ListView(
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            children: [
+              _SheetRow(
+                label: () {
+                  final p = sl<PlaybackPrefs>().subtitlePreference;
+                  final name = p.isEmpty
+                      ? context.l10n.auto
+                      : (p == 'off'
+                            ? context.l10n.off
+                            : (languageByPref(p)?.name ?? p.toUpperCase()));
+                  return context.l10n.preferredLanguageColon(name);
+                }(),
+                icon: Icons.language_rounded,
+                active: false,
+                onTap: () async {
+                  final picked = await showSubtitleLanguagePicker(
+                    context,
+                    sl<PlaybackPrefs>().subtitlePreference,
+                  );
+                  if (picked == null) return;
+                  await sl<PlaybackPrefs>().setSubtitlePreference(picked);
+                  c.reapplyPreferredSubtitle();
+                  widget.onInteract();
+                },
+              ),
+              _SheetRow(
+                label: context.l10n.off,
+                active: subId == 'no',
+                loading: _pendingSubtitle == 'no',
+                onTap: () => _selectTrack(
+                  id: 'no',
+                  audio: false,
+                  apply: () async {
+                    widget.onSubtitlesOff?.call();
+                    await c.subtitlesOff();
+                    widget.onAfterChange?.call();
+                  },
+                ),
+              ),
+              if (c.sourceId == stremioSourceId) ...[
+                if (c.state.loadingAddonSubtitles)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        SizedBox(width: 8),
+                        Expanded(child: Text('Loading addon subtitles…')),
+                      ],
+                    ),
+                  )
+                else
+                  _SheetRow(
+                    label: c.state.addonSubtitlesChecked && soft.isEmpty
+                        ? 'No addon subtitles found · Retry'
+                        : 'Reload addon subtitles',
+                    icon: Icons.refresh_rounded,
+                    active: false,
+                    onTap: () => unawaited(c.loadAddonSubtitles(retry: true)),
+                  ),
+              ],
+              if (!widget.castMode)
+                for (final t in embedded)
+                  _SheetRow(
+                    label: _trackLabel(
+                      t.title,
+                      t.language,
+                      t.id,
+                      titleSaysSomething: _titlesSaySomething(
+                        embedded.map((t) => t.title),
+                      ),
+                    ),
+                    subtitle: c.sourceId == stremioSourceId
+                        ? context.l10n.builtIn
+                        : null,
+                    active: subId == t.id,
+                    loading: _pendingSubtitle == t.id,
+                    onTap: () => _selectTrack(
+                      id: t.id,
+                      audio: false,
+                      apply: () => c.setSubtitle(t),
+                    ),
+                  ),
+              for (final s in soft)
+                _SheetRow(
+                  label: s.label ?? s.lang,
+                  subtitle: s.providerName,
+                  active: c.isSoftSubtitleSelected(s, subId),
+                  loading: _pendingSubtitle == s.url,
+                  onTap: () => _selectTrack(
+                    id: s.url,
+                    audio: false,
+                    apply: () async {
+                      widget.onSoftSubPicked?.call(s);
+                      await c.setSoftSub(s);
+                      widget.onAfterChange?.call();
+                    },
+                  ),
+                ),
+              if (!widget.castMode) ...[
+                _SheetRow(
+                  label: context.l10n.searchSubtitlesOnline,
+                  icon: Icons.search_rounded,
+                  active: false,
+                  onTap: widget.onSearchOnline,
+                ),
+                _SheetRow(
+                  label: context.l10n.loadFromFile,
+                  icon: Icons.upload_file,
+                  active: false,
+                  onTap: widget.onLoadFile,
+                ),
+                if (c.softSubs.isNotEmpty || c.canTranslateSub)
+                  _SheetRow(
+                    label: context.l10n.translateSubtitles,
+                    icon: Icons.translate_rounded,
+                    active: false,
+                    onTap: widget.onTranslate,
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Online subtitle search (OpenSubtitles). A query field (prefilled with the
+/// show title) + a results list; tapping a result downloads it and calls
+/// [onApply] with the local file path. Surfaces a loading state and readable
+/// errors (including the "add an API key" hint when no key is set).
+class _OnlineSubtitleSheet extends StatefulWidget {
+  const _OnlineSubtitleSheet({
+    required this.initialQuery,
+    required this.onApply,
+    this.initialLanguage = '',
+    this.imdbId,
+    this.tmdbId,
+    this.isTv = false,
+    this.season,
+    this.episode,
+  });
+  final String initialQuery;
+  final Future<void> Function(String localPath) onApply;
+
+  /// For a series, the exact episode being watched. With an id these make the
+  /// search return subtitles for this episode, not arbitrary ones from the show.
+  final bool isTv;
+  final int? season, episode;
+
+  /// ISO-639-1 code pre-selected in the language picker ('' = any language).
+  final String initialLanguage;
+
+  /// When non-null, passed to [SubtitleSearchService.search] for higher
+  /// accuracy (OpenSubtitles can search by IMDb/TMDB id in addition to title).
+  final String? imdbId;
+  final int? tmdbId;
+
+  @override
+  State<_OnlineSubtitleSheet> createState() => _OnlineSubtitleSheetState();
+}
+
+class _OnlineSubtitleSheetState extends State<_OnlineSubtitleSheet> {
+  final _service = SubtitleSearchService();
+  late final TextEditingController _query = TextEditingController(
+    text: widget.initialQuery,
+  );
+
+  /// ISO-639-1 code for the selected search language, or '' = any language.
+  late String _selectedLang = widget.initialLanguage;
+
+  bool _searching = false;
+  bool _downloading = false;
+  String? _error;
+  List<SubtitleSearchResult> _results = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialQuery.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _search());
+    }
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final q = _query.text.trim();
+    if (q.isEmpty || _searching) return;
+    DesktopFocusRepair.dropFocus(context);
+    setState(() {
+      _searching = true;
+      _error = null;
+      _results = const [];
+    });
+    try {
+      final results = await _service.search(
+        q,
+        language: _selectedLang.isEmpty ? '' : _selectedLang,
+        imdbId: widget.imdbId,
+        tmdbId: widget.tmdbId,
+        isTv: widget.isTv,
+        season: widget.season,
+        episode: widget.episode,
+      );
+      if (!mounted) return;
+      setState(() {
+        _results = results;
+        _searching = false;
+        if (results.isEmpty) {
+          _error = context.l10n.noSubtitlesFoundFor(q);
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _searching = false;
+        _error = e is SubtitleSearchException
+            ? e.message
+            : context.l10n.searchFailedWithError('$e');
+      });
+    }
+  }
+
+  Future<void> _pick(SubtitleSearchResult r) async {
+    if (_downloading) return;
+    setState(() {
+      _downloading = true;
+      _error = null;
+    });
+    try {
+      final path = await _service.download(r);
+      if (!mounted) return;
+      await widget.onApply(path);
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _error = e is SubtitleSearchException
+            ? e.message
+            : context.l10n.downloadFailedWithError('$e');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final h = MediaQuery.of(context).size.height;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(12, 0, 12, 10 + bottomInset),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_DesktopPlayerPanel.of(context))
+            _PanelTitleBar(title: context.l10n.searchSubtitlesOnline)
+          else ...[
+            Container(
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.surface2,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: Text(
+                context.l10n.searchSubtitlesOnline,
+                style: AppText.headline,
+              ),
+            ),
+          ],
+          // Language picker — defaults to the user's preferred subtitle
+          // language (when set in Settings) and lets the user change it
+          // per-search without leaving the sheet.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+            child: Row(
+              children: [
+                Text(
+                  context.l10n.language,
+                  style: AppText.caption.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                DropdownButton<String>(
+                  value: _selectedLang.isEmpty ? '' : _selectedLang,
+                  dropdownColor: AppColors.surface2,
+                  style: AppText.body.copyWith(color: AppColors.textPrimary),
+                  underline: const SizedBox.shrink(),
+                  items: [
+                    DropdownMenuItem(
+                      value: '',
+                      child: Text(
+                        context.l10n.any,
+                        style: AppText.body.copyWith(
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    for (final lang in kSubtitleLanguages)
+                      DropdownMenuItem(
+                        value: lang.iso1,
+                        child: Text(
+                          lang.name,
+                          style: AppText.body.copyWith(
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setState(() => _selectedLang = v);
+                  },
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: TextField(
+              controller: _query,
+              autofocus: widget.initialQuery.trim().isEmpty,
+              textInputAction: TextInputAction.search,
+              cursorColor: AppColors.accent,
+              style: AppText.body.copyWith(color: AppColors.textPrimary),
+              decoration: InputDecoration(
+                hintText: context.l10n.movieOrShowTitle,
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: IconButton(
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+                  tooltip: context.l10n.search,
+                  onPressed: _search,
+                ),
+              ),
+              onSubmitted: (_) => _search(),
+            ),
+          ),
+          const SizedBox(height: 6),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: h * 0.42),
+            child: _body(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body() {
+    if (_searching) {
+      return Padding(
+        padding: EdgeInsets.symmetric(vertical: 28),
+        child: Center(
+          child: SizedBox(
+            width: 26,
+            height: 26,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.4,
+              color: AppColors.accent,
+            ),
+          ),
+        ),
+      );
+    }
+    if (_error != null && _results.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 22),
+        child: Center(
+          child: Text(
+            _error!,
+            textAlign: TextAlign.center,
+            style: AppText.body.copyWith(color: AppColors.textSecondary),
+          ),
+        ),
+      );
+    }
+    return Stack(
+      children: [
+        ListView(
+          shrinkWrap: true,
+          padding: EdgeInsets.zero,
+          children: [
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
+                child: Text(
+                  _error!,
+                  style: AppText.caption.copyWith(color: AppColors.accent),
+                ),
+              ),
+            for (final r in _results)
+              _SheetRow(
+                label: r.language.isNotEmpty
+                    ? '[${r.language.toUpperCase()}] ${r.name}'
+                    : r.name,
+                active: false,
+                onTap: () => _pick(r),
+              ),
+          ],
+        ),
+        if (_downloading)
+          Positioned.fill(
+            child: ColoredBox(
+              color: Color(0x66000000),
+              child: Center(
+                child: SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: AppColors.accent,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// "Translate subtitles to…": the language list as a bottom sheet. Returns the
+/// ISO-639-1 code picked, or null when dismissed. Shared by both players.
+Future<String?> showTranslateLanguageSheet(
+  BuildContext context, {
+  required String current,
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
+  return showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      onRoute?.call(ModalRoute.of(sheetContext));
+      return _SheetSurface(
+        child: SafeArea(
+          top: false,
+          child: _SheetColumn(
+            header: sheetContext.l10n.translateSubtitlesTo,
+            children: [
+              for (final lang in kSubtitleLanguages)
+                _SheetRow(
+                  label: lang.name,
+                  active: lang.iso1 == current,
+                  onTap: () => Navigator.pop(sheetContext, lang.iso1),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Opens the online subtitle search (OpenSubtitles) as a bottom sheet. Shared
+/// by the MPV player and the native Android player; [onApply] gets the path of
+/// the downloaded subtitle file.
+Future<void> showOnlineSubtitleSheet(
+  BuildContext context, {
+  required String initialQuery,
+  required Future<void> Function(String localPath) onApply,
+  String? imdbId,
+  int? tmdbId,
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
+  // Default the manual search to the preferred language, falling back to
+  // English when none is set.
+  final preferred = sl<PlaybackPrefs>().preferredSubtitleLanguage;
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      onRoute?.call(ModalRoute.of(sheetContext));
+      return _SheetSurface(
+        blur: true,
+        opacity: 0.82,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        child: SafeArea(
+          top: false,
+          child: _OnlineSubtitleSheet(
+            initialQuery: initialQuery,
+            initialLanguage: preferred.isEmpty ? 'en' : preferred,
+            imdbId: imdbId,
+            tmdbId: tmdbId,
+            onApply: onApply,
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// True when in-player menus open as a right-docked Windows panel rather than
+/// a phone bottom sheet. TV builds (Android) never take this path.
+bool get playerMenusDocked =>
+    defaultTargetPlatform == TargetPlatform.windows &&
+    !(sl.isRegistered<AppMode>() && sl<AppMode>().isTv);
+
+/// Marks content shown inside [showDesktopPlayerPanel], so the shared sheet
+/// widgets swap the phone grabber for a title row with a close button.
+class _DesktopPlayerPanel extends InheritedWidget {
+  const _DesktopPlayerPanel({required super.child});
+
+  /// True when [context] sits inside a Windows docked player panel.
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_DesktopPlayerPanel>() != null;
+
+  @override
+  bool updateShouldNotify(_DesktopPlayerPanel oldWidget) => false;
+}
+
+/// Windows in-player menu: a graphite panel docked to the right edge over a
+/// light scrim, so the video stays visible. Clicking outside or Esc closes it
+/// (Esc is the dialog route's own DismissIntent).
+Future<T?> showDesktopPlayerPanel<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  double width = 440,
+  Key? dialogKey,
+}) {
+  // A row of the open More panel asked for this menu: show it inside that
+  // panel (with a back arrow) instead of stacking a second panel (player-15).
+  final host = _DesktopMorePanelState._capturing;
+  if (host != null && host.mounted) return host.pushSubPage<T>(builder);
+  return _showDockedPlayerPanel<T>(
+    context,
+    builder: builder,
+    width: width,
+    dialogKey: dialogKey,
+  );
+}
+
+/// The docked dialog itself, shared by [showDesktopPlayerPanel] and the More
+/// panel.
+Future<T?> _showDockedPlayerPanel<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  double width = 440,
+  Key? dialogKey,
+}) => showDialog<T>(
+  context: context,
+  useRootNavigator: false,
+  barrierColor: Colors.black26,
+  builder: (dialogContext) => Dialog(
+    key: dialogKey ?? const ValueKey('player-desktop-panel'),
+    alignment: Alignment.centerRight,
+    // Follows Pure black / Background colour; stock keeps the original grey.
+    backgroundColor: DesktopPanelColors.surface,
+    surfaceTintColor: Colors.transparent,
+    insetPadding: const EdgeInsets.all(24),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(20),
+      side: BorderSide(color: DesktopPanelColors.edge),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: width,
+        maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
+      ),
+      child: _DesktopPlayerPanel(
+        child: _EscCloses(
+          // Sheet bodies size to content; give them the panel's full width.
+          child: SizedBox(
+            width: width,
+            child: Builder(builder: builder),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+/// Esc closes the dialog it sits in. Needed because the window-level Esc
+/// binding (DesktopWindow: leave fullscreen, else pop the root navigator) sits
+/// above the dialog route and would otherwise take the key first. Autofocus
+/// puts focus inside the panel, so this handler sees Esc before that one.
+class _EscCloses extends StatelessWidget {
+  const _EscCloses({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.escape): () =>
+          Navigator.of(context).maybePop(),
+    },
+    child: Focus(autofocus: true, child: child),
+  );
+}
+
+/// Title row of a Windows docked panel: title, optional [actions], close.
+class _PanelTitleBar extends StatelessWidget {
+  const _PanelTitleBar({required this.title, this.actions = const []});
+
+  final String title;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    // Inside a More-panel sub-page: a back arrow returns to the More list.
+    final back = _DesktopMoreSubPage.backOf(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(back == null ? 20 : 6, 12, 8, 6),
+      child: Row(
+        children: [
+          if (back != null)
+            IconButton(
+              key: const ValueKey('player-panel-back'),
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              onPressed: back,
+              icon: const Icon(Icons.arrow_back_rounded),
+              color: AppColors.textSecondary,
+            ),
+          Expanded(
+            child: Text(
+              title,
+              style: AppText.headline.copyWith(
+                fontSize: 20,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+          ...actions,
+          IconButton(
+            key: const ValueKey('player-panel-close'),
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.close_rounded),
+            color: AppColors.textSecondary,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Windows More panel (player-15) ───────────────────────────────────────────
+
+/// Marks a sub-page shown inside the More panel and carries its back action,
+/// so [_PanelTitleBar] can draw a back arrow.
+class _DesktopMoreSubPage extends InheritedWidget {
+  const _DesktopMoreSubPage({
+    super.key,
+    required this.onBack,
+    required super.child,
+  });
+
+  final VoidCallback onBack;
+
+  /// The back action of the sub-page around [context], or null outside one.
+  static VoidCallback? backOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_DesktopMoreSubPage>()
+      ?.onBack;
+
+  @override
+  bool updateShouldNotify(_DesktopMoreSubPage oldWidget) =>
+      oldWidget.onBack != onBack;
+}
+
+/// Windows: the More menu as the standard docked panel. Decoder, enhancement,
+/// colour, sleep timer and external player open IN the panel (with a back
+/// arrow) instead of closing it and opening a second one.
+Future<void> showDesktopPlayerMorePanel({
+  required BuildContext context,
+  required String decoderLabel,
+  required bool enhanceActive,
+  required VoidCallback onDecoder,
+  required VoidCallback onEnhance,
+  required VoidCallback onColorProfile,
+  required VoidCallback onScreenshot,
+  required bool sleepActive,
+  required VoidCallback onSleep,
+  required VoidCallback? onPip,
+  PlayerCubit? controller,
+}) => _showDockedPlayerPanel<void>(
+  context,
+  dialogKey: const ValueKey('player-more-panel'),
+  builder: (panelContext) => _DesktopMorePanel(
+    outerContext: context,
+    decoderLabel: decoderLabel,
+    enhanceActive: enhanceActive,
+    onDecoder: onDecoder,
+    onEnhance: onEnhance,
+    onColorProfile: onColorProfile,
+    onScreenshot: onScreenshot,
+    sleepActive: sleepActive,
+    onSleep: onSleep,
+    onPip: onPip,
+    controller: controller,
+  ),
+);
+
+/// Body of the Windows More panel: the list of rows and, when one opens a
+/// menu in place, that menu as a sub-page.
+class _DesktopMorePanel extends StatefulWidget {
+  const _DesktopMorePanel({
+    required this.outerContext,
+    required this.decoderLabel,
+    required this.enhanceActive,
+    required this.onDecoder,
+    required this.onEnhance,
+    required this.onColorProfile,
+    required this.onScreenshot,
+    required this.sleepActive,
+    required this.onSleep,
+    required this.onPip,
+    required this.controller,
+  });
+
+  /// The player's context (outlives the panel; used for toasts after close).
+  final BuildContext outerContext;
+  final String decoderLabel;
+  final bool enhanceActive;
+  final VoidCallback onDecoder, onEnhance, onColorProfile, onScreenshot;
+  final bool sleepActive;
+  final VoidCallback onSleep;
+  final VoidCallback? onPip;
+
+  /// Source of the stream link / headers; null hides those rows.
+  final PlayerCubit? controller;
+
+  @override
+  State<_DesktopMorePanel> createState() => _DesktopMorePanelState();
+}
+
+/// State of [_DesktopMorePanel]: which sub-page shows and where focus sits.
+class _DesktopMorePanelState extends State<_DesktopMorePanel> {
+  /// Set only while a row's action runs, so the panel that action opens
+  /// lands in here (see [showDesktopPlayerPanel]).
+  static _DesktopMorePanelState? _capturing;
+
+  // The sub-page now showing (null = the More list) and its result.
+  WidgetBuilder? _sub;
+  Completer<Object?>? _subDone;
+
+  /// Runs [action]; a docked panel it opens synchronously becomes a
+  /// sub-page here.
+  void _runInPlace(VoidCallback action) {
+    _capturing = this;
+    try {
+      action();
+    } finally {
+      _capturing = null;
+    }
+  }
+
+  /// Shows [builder] as a sub-page; completes when it is left.
+  Future<T?> pushSubPage<T>(WidgetBuilder builder) {
+    _finishSub();
+    final done = Completer<Object?>();
+    setState(() {
+      _sub = builder;
+      _subDone = done;
+    });
+    _focusCurrent();
+    return done.future.then((v) => v is T ? v : null);
+  }
+
+  /// Completes the open sub-page's result (null) and forgets it.
+  void _finishSub() {
+    final done = _subDone;
+    _subDone = null;
+    if (done != null && !done.isCompleted) done.complete(null);
+  }
+
+  /// Back to the More list.
+  void _back() {
+    if (!mounted) return;
+    _finishSub();
+    setState(() => _sub = null);
+    _focusCurrent();
+  }
+
+  @override
+  void dispose() {
+    _finishSub();
+    _rootFocus.dispose();
+    _subFocus.dispose();
+    super.dispose();
+  }
+
+  /// Closes the panel, then runs [action] (for actions that act on the
+  /// video and must not leave the panel over it).
+  void _closeThen(VoidCallback action) {
+    Navigator.of(context).pop();
+    action();
+  }
+
+  /// The first key bound to shortcut [id], as text, or null when unbound.
+  String? _hint(String id) {
+    final keys = DesktopShortcuts.activatorsFor(id);
+    return keys.isEmpty ? null : DesktopShortcuts.describe(keys.first);
+  }
+
+  /// Title for an external player window: show and episode.
+  String? _externalTitle() {
+    final c = widget.controller;
+    if (c == null || c.episodes.isEmpty) return c?.showTitle;
+    final parts = [
+      c.showTitle,
+      c.currentEpisode.title,
+    ].whereType<String>().where((s) => s.trim().isNotEmpty);
+    return parts.isEmpty ? null : parts.join(' • ');
+  }
+
+  // Keyboard focus for the list and for the sub-page. Moved explicitly on
+  // every switch so Esc always reaches the right handler (back from a
+  // sub-page, close from the list) and never the window-level Esc.
+  final FocusNode _rootFocus = FocusNode(debugLabel: 'more-root');
+  final FocusNode _subFocus = FocusNode(debugLabel: 'more-sub');
+
+  @override
+  void initState() {
+    super.initState();
+    _focusCurrent();
+  }
+
+  /// Focuses the list or the sub-page after the switch has been laid out.
+  void _focusCurrent() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      (_sub == null ? _rootFocus : _subFocus).requestFocus();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sub = _sub;
+    if (sub == null) {
+      return Focus(focusNode: _rootFocus, child: _root());
+    }
+    return _DesktopMoreSubPage(
+      key: ValueKey(sub),
+      onBack: _back,
+      // Esc in a sub-page goes back to the list (the panel's own Esc binding
+      // sits higher up and would close everything).
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _back},
+        child: Focus(
+          focusNode: _subFocus,
+          child: Builder(builder: sub),
+        ),
+      ),
+    );
+  }
+
+  /// The More list itself (no sub-page open).
+  Widget _root() {
+    final l10n = context.l10n;
+    final c = widget.controller;
+    final url = c?.previewUri;
+    final hasLink = url != null && url.trim().isNotEmpty;
+    final onPip = widget.onPip;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _PanelTitleBar(title: l10n.more),
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _MoreRow(
+                  icon: Icons.memory_rounded,
+                  label: l10n.decoderColon(widget.decoderLabel),
+                  chevron: true,
+                  onTap: () => _runInPlace(widget.onDecoder),
+                ),
+                _MoreRow(
+                  icon: widget.enhanceActive
+                      ? Icons.auto_awesome_rounded
+                      : Icons.auto_awesome_outlined,
+                  label: l10n.anime4kEnhancement,
+                  chevron: true,
+                  onTap: () => _runInPlace(widget.onEnhance),
+                ),
+                _MoreRow(
+                  icon: Icons.palette_outlined,
+                  label: l10n.colour,
+                  chevron: true,
+                  onTap: () => _runInPlace(widget.onColorProfile),
+                ),
+                _MoreRow(
+                  icon: widget.sleepActive
+                      ? Icons.bedtime_rounded
+                      : Icons.bedtime_outlined,
+                  label: l10n.sleepTimer,
+                  chevron: true,
+                  onTap: () => _runInPlace(widget.onSleep),
+                ),
+                _MoreRow(
+                  icon: Icons.photo_camera_rounded,
+                  label: l10n.snapshot,
+                  // Closed first so the panel is not in the picture.
+                  onTap: () => _closeThen(widget.onScreenshot),
+                ),
+                const Divider(color: AppColors.hairline, height: 13),
+                // The player passes its floating mini player action; the old
+                // window-shrinking mini player is no longer opened. Without
+                // an action the row is left out instead of doing nothing.
+                if (onPip != null)
+                  _MoreRow(
+                    key: const ValueKey('more-mini-player'),
+                    icon: Icons.picture_in_picture_alt_rounded,
+                    label: context.l10n.shortcutPlayerMiniPlayer,
+                    hint: _hint('player.miniPlayer'),
+                    onTap: () => _closeThen(onPip),
+                  ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: DesktopWindow.alwaysOnTop,
+                  builder: (context, onTop, _) => _MoreRow(
+                    key: const ValueKey('more-always-on-top'),
+                    icon: onTop ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                    label: context.l10n.alwaysOnTop,
+                    hint: _hint('player.alwaysOnTop'),
+                    // Stays open: the switch shows the new state.
+                    trailing: IgnorePointer(
+                      child: Switch(
+                        value: onTop,
+                        activeThumbColor: AppColors.accent,
+                        onChanged: (_) {},
+                      ),
+                    ),
+                    onTap: () => DesktopWindow.setAlwaysOnTop(!onTop),
+                  ),
+                ),
+                if (c != null) ...[
+                  const Divider(color: AppColors.hairline, height: 13),
+                  _MoreRow(
+                    key: const ValueKey('more-copy-link'),
+                    icon: Icons.link_rounded,
+                    label: context.l10n.copyStreamLink,
+                    enabled: hasLink,
+                    onTap: () {
+                      final outer = widget.outerContext;
+                      Navigator.of(context).pop();
+                      copyStreamLinkWithHeaders(
+                        outer,
+                        url ?? '',
+                        c.previewHeaders,
+                      );
+                    },
+                  ),
+                  _MoreRow(
+                    key: const ValueKey('more-external-player'),
+                    icon: Icons.open_in_new_rounded,
+                    label: context.l10n.openInExternalPlayer,
+                    enabled: hasLink,
+                    chevron: true,
+                    onTap: () => pushSubPage<void>(
+                      (_) => _ExternalPlayersPage(
+                        controller: c,
+                        outerContext: widget.outerContext,
+                        title: _externalTitle(),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// More panel sub-page: the installed desktop players (mpv, VLC, MPC-HC).
+/// Picking one pauses the built-in player and opens the stream there.
+class _ExternalPlayersPage extends StatefulWidget {
+  const _ExternalPlayersPage({
+    required this.controller,
+    required this.outerContext,
+    required this.title,
+  });
+
+  final PlayerCubit controller;
+  final BuildContext outerContext;
+  final String? title;
+
+  @override
+  State<_ExternalPlayersPage> createState() => _ExternalPlayersPageState();
+}
+
+/// State of [_ExternalPlayersPage]: the detected players and the launch.
+class _ExternalPlayersPageState extends State<_ExternalPlayersPage> {
+  late Future<List<DesktopExternalPlayerApp>> _players =
+      DesktopExternalPlayers.detect();
+
+  /// Opens the stream in [app] and pauses the built-in player once it started.
+  Future<void> _open(DesktopExternalPlayerApp app) async {
+    final c = widget.controller;
+    final url = c.previewUri;
+    if (url == null || url.isEmpty) return;
+    final outer = widget.outerContext;
+    Navigator.of(context).pop();
+    final ok = await DesktopExternalPlayers.launch(
+      app,
+      url: url,
+      headers: c.previewHeaders,
+      title: widget.title,
+    );
+    // Only stop the built-in player once the other one really started.
+    if (ok && !c.isClosed && c.player.state.playing) c.togglePlay();
+    if (outer.mounted) {
+      showAppToast(
+        outer,
+        ok
+            ? outer.l10n.openedInApp(app.label)
+            : outer.l10n.couldNotStartApp(app.label),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final headers = widget.controller.previewHeaders;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _PanelTitleBar(title: context.l10n.openInExternalPlayer),
+        FutureBuilder<List<DesktopExternalPlayerApp>>(
+          future: _players,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            final apps = snap.data ?? const <DesktopExternalPlayerApp>[];
+            if (apps.isEmpty) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.l10n.noExternalPlayerFound,
+                      style: AppText.body.copyWith(
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      context.l10n.installExternalPlayerHint,
+                      style: AppText.caption.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      key: const ValueKey('external-players-rescan'),
+                      onPressed: () => setState(
+                        () => _players = DesktopExternalPlayers.detect(
+                          refresh: true,
+                        ),
+                      ),
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(context.l10n.lookAgain),
+                    ),
+                  ],
+                ),
+              );
+            }
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final app in apps)
+                    _MoreRow(
+                      key: ValueKey('external-player-${app.kind.name}'),
+                      icon: Icons.play_circle_outline_rounded,
+                      label: app.label,
+                      // Warn when this player cannot send a header the
+                      // stream needs (it may refuse to play there).
+                      subtitle: app.dropsHeaders(headers)
+                          ? context.l10n.playerMayNotPlayHeaders
+                          : null,
+                      onTap: () => _open(app),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// Test hooks: the shared list / chip menu bodies, which are private.
+@visibleForTesting
+Widget debugPlayerMenuList(
+  String header,
+  List<String> labels, {
+  int active = -1,
+  ValueChanged<int>? onSelect,
+}) => _SheetColumn(
+  header: header,
+  children: [
+    for (var i = 0; i < labels.length; i++)
+      _SheetRow(
+        label: labels[i],
+        active: i == active,
+        onTap: () => onSelect?.call(i),
+      ),
+  ],
+);
+
+/// Test hook: the shared chip menu body with the first chip selected.
+@visibleForTesting
+Widget debugPlayerMenuChips(String header, List<String> labels) =>
+    _SheetChips(header: header, labels: labels, selected: 0, onSelect: (_) {});
+
+/// Opens the Subtitle-style sheet (font / colour / background / position /
+/// size). Lives over whatever opened it; changes apply live via the controller.
+/// Opens the shared Subtitle-style sheet (live preview + all controls). Pass a
+/// [controller] from the player so changes apply to the video live; pass null
+/// from Settings, where there's no active player and it just persists prefs.
+Future<void> openSubtitleStyleSheet(
+  BuildContext context,
+  PlayerCubit? controller,
+  VoidCallback onInteract, {
+  Future<void> Function()? onStyleChanged,
+  ValueChanged<ModalRoute<dynamic>?>? onRoute,
+}) {
+  // Windows: a bounded graphite dialog instead of a phone drag-up sheet. From
+  // the player it docks to the right with a light scrim so the video and its
+  // subtitles stay visible while they are restyled live.
+  if (playerMenusDocked) {
+    final inPlayer = controller != null;
+    if (inPlayer) {
+      // Same right-docked panel as every other in-player menu.
+      return showDesktopPlayerPanel<void>(
+        context,
+        dialogKey: const ValueKey('subtitle-style-desktop-dialog'),
+        width: 520,
+        builder: (_) => _SubtitleStyleSheet(
+          controller: controller,
+          onInteract: onInteract,
+          onStyleChanged: onStyleChanged,
+          desktop: true,
+        ),
+      );
+    }
+    return showDialog<void>(
+      context: context,
+      useRootNavigator: false,
+      barrierColor: Colors.black54,
+      builder: (dialogContext) => Dialog(
+        key: const ValueKey('subtitle-style-desktop-dialog'),
+        alignment: Alignment.center,
+        backgroundColor: DesktopPanelColors.surface,
+        surfaceTintColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(24),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: DesktopPanelColors.edge),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 520,
+            maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
+          ),
+          child: _EscCloses(
+            child: _SubtitleStyleSheet(
+              controller: controller,
+              onInteract: onInteract,
+              onStyleChanged: onStyleChanged,
+              desktop: true,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      onRoute?.call(ModalRoute.of(sheetContext));
+      return _SheetSurface(
+        blur: true,
+        opacity: 0.82,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        child: SafeArea(
+          top: false,
+          child: _SubtitleStyleSheet(
+            controller: controller,
+            onInteract: onInteract,
+            onStyleChanged: onStyleChanged,
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Live subtitle styling: bundled-font picker, text colour swatches, a
+/// background-opacity slider, a vertical-position slider, and size. Each change
+/// persists to [PlaybackPrefs] and re-applies via [PlayerCubit.applySubtitleStyle].
+class _SubtitleStyleSheet extends StatefulWidget {
+  const _SubtitleStyleSheet({
+    required this.controller,
+    required this.onInteract,
+    this.onStyleChanged,
+    this.desktop = false,
+  });
+  final PlayerCubit? controller;
+  final VoidCallback onInteract;
+  final Future<void> Function()? onStyleChanged;
+
+  /// Windows dialog: no drag handle, a title row with a close button.
+  final bool desktop;
+
+  @override
+  State<_SubtitleStyleSheet> createState() => _SubtitleStyleSheetState();
+}
+
+class _SubtitleStyleSheetState extends State<_SubtitleStyleSheet> {
+  PlaybackPrefs get _prefs => sl<PlaybackPrefs>();
+
+  /// Which fonts are usable now (Default/bundled/downloaded). A font that isn't
+  /// downloaded yet is fetched on tap. Populated in [initState].
+  final Map<String, bool> _fontAvailable = {};
+
+  /// Fonts currently downloading — their row shows a spinner.
+  final Set<String> _downloading = {};
+
+  @override
+  void initState() {
+    super.initState();
+    () async {
+      // Only the player registers cached fonts on start, so opening this from
+      // Settings would preview every already-cached font in the default one.
+      await SubtitleFontService.instance.registerCached();
+      for (final f in kBundledSubtitleFonts) {
+        if (f.isEmpty) continue;
+        _fontAvailable[f] = await SubtitleFontService.instance.isAvailable(f);
+      }
+      if (mounted) setState(() {});
+    }();
+  }
+
+  /// Fonts the user added themselves, family → filename. Read fresh each build
+  /// so adding or removing one updates the list without extra bookkeeping.
+  Map<String, String> get _customFonts => _prefs.customSubtitleFonts;
+
+  /// Pick a .ttf/.otf and add it. The family is read out of the file, so the
+  /// name shown here is the one libass will match on.
+  Future<void> _addCustomFont() async {
+    try {
+      final picked = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: const ['ttf', 'otf'],
+      );
+      final path = picked?.path;
+      if (path == null) return;
+      final family = await SubtitleFontService.instance.addCustomFont(path);
+      if (!mounted) return;
+      if (family == null) {
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text(context.l10n.couldntAddFont)));
+        return;
+      }
+      // Select it straight away — picking a font you just added and having
+      // nothing change would read as a failure.
+      await _apply(() => _prefs.setSubtitleFont(family));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text(context.l10n.couldntAddFont)));
+      }
+    }
+  }
+
+  /// Remove a custom font. [SubtitleFontService.removeCustomFont] also resets
+  /// the selection when the removed font was the active one, so the sheet just
+  /// has to re-read and re-apply.
+  Future<void> _removeCustomFont(String family) async {
+    await SubtitleFontService.instance.removeCustomFont(family);
+    if (!mounted) return;
+    await _apply(() async {});
+  }
+
+  /// Apply a font — downloading it first (with a spinner on its row) if it
+  /// isn't cached yet.
+  Future<void> _pickFont(String f) async {
+    if (f.isNotEmpty && !(_fontAvailable[f] ?? true)) {
+      if (_downloading.contains(f)) return; // already fetching
+      setState(() => _downloading.add(f));
+      final ok = await SubtitleFontService.instance.ensure(f);
+      if (!mounted) return;
+      setState(() {
+        _downloading.remove(f);
+        _fontAvailable[f] = ok;
+      });
+      if (!ok) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(context.l10n.couldntDownloadFile(f))),
+        );
+        return;
+      }
+    }
+    await _apply(() => _prefs.setSubtitleFont(f));
+  }
+
+  // Text-colour swatches, stored as #RRGGBBAA (opaque).
+  static const List<String> _colorHexes = [
+    '#FFFFFFFF',
+    '#FFFF00FF',
+    '#00E5FFFF',
+    '#7CFC00FF',
+    '#FF6B6BFF',
+    '#000000FF',
+  ];
+  Future<void> _apply(Future<void> Function() mutate) async {
+    await mutate();
+    await widget.controller?.applySubtitleStyle();
+    await widget.onStyleChanged?.call();
+    if (mounted) setState(() {});
+    widget.onInteract();
+  }
+
+  /// Reset every subtitle-style pref to its default value.
+  Future<void> _resetToDefault() => _apply(() async {
+    await _prefs.setSubtitleFont('');
+    await _prefs.setSubtitleColorHex('#FFFFFFFF');
+    await _prefs.setSubtitleTextOpacity(1.0);
+    await _prefs.setSubtitleOutlineType('soft');
+    await _prefs.setSubtitleOutlineColorHex('#000000FF');
+    await _prefs.setSubtitleOutlineWidth(2.0);
+    await _prefs.setSubtitleBgOpacity(0.0);
+    await _prefs.setSubtitlePosition(95);
+    await _prefs.setSubtitleScale(1.0);
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final h = MediaQuery.of(context).size.height;
+    final font = _prefs.subtitleFont;
+    final colorHex = _prefs.subtitleColorHex.toUpperCase();
+    final size = _prefs.subtitleScale;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(8, widget.desktop ? 12 : 0, 8, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.desktop)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 4, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      context.l10n.subtitleStyle,
+                      style: AppText.headline.copyWith(
+                        fontSize: 22,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: MaterialLocalizations.of(
+                      context,
+                    ).closeButtonTooltip,
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                    color: AppColors.textSecondary,
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            Container(
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.surface2,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: Text(context.l10n.subtitleStyle, style: AppText.headline),
+            ),
+          ],
+          // Live WYSIWYG preview — built with the SAME buildSubtitleTextStyle as
+          // the real overlay, so what you see here is what renders on the video.
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+            height: 92,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              gradient: const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xFF33405E), Color(0xFF0E121B)],
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                context.l10n.theQuickBrownFox,
+                textAlign: TextAlign.center,
+                style: buildSubtitleTextStyle(_prefs, fontSize: 22.0 * size),
+              ),
+            ),
+          ),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                _SheetSectionHeader(context.l10n.font),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: h * 0.28),
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: EdgeInsets.zero,
+                    children: [
+                      for (final f in kBundledSubtitleFonts)
+                        _SheetRow(
+                          label: f.isEmpty ? context.l10n.defaultLabel : f,
+                          subtitle: _downloading.contains(f)
+                              ? context.l10n.downloading
+                              : ((_fontAvailable[f] ?? true)
+                                    ? null
+                                    : context.l10n.tapToDownloadFont),
+                          loading: _downloading.contains(f),
+                          active: font == f,
+                          onTap: () => _pickFont(f),
+                        ),
+                      // The user's own fonts. Always local, so they skip the
+                      // download/availability dance entirely.
+                      for (final f in _customFonts.keys)
+                        _SheetRow(
+                          label: f,
+                          active: font == f,
+                          onTap: () => _pickFont(f),
+                          onRemove: () => _removeCustomFont(f),
+                        ),
+                      _SheetRow(
+                        label: context.l10n.addFont,
+                        icon: Icons.upload_file,
+                        active: false,
+                        onTap: _addCustomFont,
+                      ),
+                    ],
+                  ),
+                ),
+                _SheetSectionHeader(context.l10n.textColour),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      for (final hex in _colorHexes)
+                        _ColorSwatch(
+                          color: _colorFromHex(hex),
+                          label: _subtitleColourLabel(context.l10n, hex),
+                          active: colorHex == hex,
+                          onTap: () =>
+                              _apply(() => _prefs.setSubtitleColorHex(hex)),
+                        ),
+                    ],
+                  ),
+                ),
+                _SheetSectionHeader(context.l10n.textOpacity),
+                _SliderRow(
+                  value: _prefs.subtitleTextOpacity,
+                  min: 0.1,
+                  max: 1,
+                  divisions: 9,
+                  label: '${(_prefs.subtitleTextOpacity * 100).round()}%',
+                  onChanged: (v) =>
+                      _apply(() => _prefs.setSubtitleTextOpacity(v)),
+                ),
+                _SheetSectionHeader(context.l10n.outlineStyle),
+                // Subtitles that carry their own styling (.ass signs, karaoke)
+                // keep it while styled subtitles are on — that is the whole
+                // point of that switch — so say so here rather than let this
+                // sheet look broken for those tracks.
+                if (_prefs.styledSubtitles)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+                    child: Text(
+                      context.l10n.ownStylingKept,
+                      style: AppText.caption.copyWith(
+                        color: AppColors.textTertiary,
+                      ),
+                    ),
+                  ),
+                for (final (id, _) in kSubtitleOutlineTypes)
+                  _SheetRow(
+                    label: _subtitleOutlineLabel(context.l10n, id),
+                    active: _prefs.subtitleOutlineType == id,
+                    onTap: () =>
+                        _apply(() => _prefs.setSubtitleOutlineType(id)),
+                  ),
+                _SheetSectionHeader(context.l10n.outlineColour),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      for (final hex in _colorHexes)
+                        _ColorSwatch(
+                          color: _colorFromHex(hex),
+                          label: _subtitleColourLabel(context.l10n, hex),
+                          active:
+                              _prefs.subtitleOutlineColorHex.toUpperCase() ==
+                              hex,
+                          onTap: () => _apply(
+                            () => _prefs.setSubtitleOutlineColorHex(hex),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                _SheetSectionHeader(context.l10n.outlineWidth),
+                _SliderRow(
+                  value: _prefs.subtitleOutlineWidth,
+                  min: 0,
+                  max: 8,
+                  divisions: 16,
+                  label: _prefs.subtitleOutlineWidth.toStringAsFixed(1),
+                  onChanged: (v) =>
+                      _apply(() => _prefs.setSubtitleOutlineWidth(v)),
+                ),
+                _SheetSectionHeader(context.l10n.background),
+                _SliderRow(
+                  value: _prefs.subtitleBgOpacity,
+                  min: 0,
+                  max: 1,
+                  divisions: 10,
+                  label: '${(_prefs.subtitleBgOpacity * 100).round()}%',
+                  onChanged: (v) =>
+                      _apply(() => _prefs.setSubtitleBgOpacity(v)),
+                ),
+                _SheetSectionHeader(context.l10n.positionLabel),
+                _SliderRow(
+                  value: _prefs.subtitlePosition.toDouble(),
+                  min: 0,
+                  max: 100,
+                  divisions: 100,
+                  label:
+                      '${_prefs.subtitlePosition}% · ${_prefs.subtitlePosition >= 50 ? context.l10n.positionBottom : context.l10n.positionTop}',
+                  onChanged: (v) =>
+                      _apply(() => _prefs.setSubtitlePosition(v.round())),
+                ),
+                _SheetSectionHeader(context.l10n.subtitleSize),
+                _SliderRow(
+                  value: size.clamp(0.25, 5.0),
+                  min: 0.25,
+                  max: 5.0,
+                  divisions: 95,
+                  label: '${(size * 100).round()}%',
+                  onChanged: (v) => _apply(() => _prefs.setSubtitleScale(v)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                  child: OutlinedButton.icon(
+                    onPressed: _resetToDefault,
+                    icon: const Icon(Icons.restart_alt_rounded, size: 19),
+                    label: Text(context.l10n.resetToDefault),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.textPrimary,
+                      side: BorderSide(color: AppColors.hairline),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static Color _colorFromHex(String hex) {
+    // Stored as #RRGGBBAA → Flutter wants 0xAARRGGBB.
+    final h = hex.replaceFirst('#', '');
+    if (h.length != 8) return Colors.white;
+    final rgb = h.substring(0, 6);
+    final a = h.substring(6, 8);
+    return Color(int.parse('$a$rgb', radix: 16));
+  }
+}
+
+/// A circular colour swatch with a label, accent-ringed when active.
+class _ColorSwatch extends StatelessWidget {
+  const _ColorSwatch({
+    required this.color,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+  final Color color;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: active ? AppColors.accent : AppColors.hairline,
+              width: active ? 3 : 1,
+            ),
+          ),
+          child: active
+              ? Icon(
+                  Icons.check_rounded,
+                  size: 18,
+                  color: color.computeLuminance() > 0.5
+                      ? Colors.black
+                      : Colors.white,
+                )
+              : null,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: AppText.caption.copyWith(
+            color: active ? AppColors.accent : AppColors.textSecondary,
+          ),
+        ),
+      ],
+    );
+    return GestureDetector(onTap: onTap, child: content);
+  }
+}
+
+/// A labelled slider row used inside the Subtitle-style sheet.
+class _SliderRow extends StatelessWidget {
+  const _SliderRow({
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.label,
+    required this.onChanged,
+  });
+  final double value;
+  final double min;
+  final double max;
+  final int divisions;
+  final String label;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                activeTrackColor: AppColors.accent,
+                thumbColor: AppColors.accent,
+                inactiveTrackColor: AppColors.surface2,
+              ),
+              child: Slider(
+                value: value.clamp(min, max),
+                min: min,
+                max: max,
+                divisions: divisions,
+                onChanged: onChanged,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 64,
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: AppText.body.copyWith(
+                color: AppColors.accent,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+/// Play/pause button whose icon MORPHS between play and pause (the YouTube
+/// style) instead of a hard swap. Driven by [playing]; sits in a soft ringed
+/// circle. Pure UI — [onTap] is the same togglePlay call as before.
+/// Soft, rounded play/pause — the stock [AnimatedIcons]
+/// morph uses sharp, blocky shapes; the `_rounded` variants have the pill
+/// corners we want. Cross-fades + gently scales between the two on toggle.
+class _SheetSurface extends StatelessWidget {
+  const _SheetSurface({
+    bool blur = true,
+    double opacity = 0.75,
+    BorderRadius? borderRadius,
+    required this.child,
+  });
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // The Windows docked panel is already the surface: no card inside a card.
+    if (_DesktopPlayerPanel.of(context)) return child;
+    final r = BorderRadius.circular(24);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        10,
+        0,
+        10,
+        MediaQuery.of(context).padding.bottom + 12,
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: r,
+                  border: Border.all(color: AppColors.hairline),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x66000000),
+                      blurRadius: 40,
+                      offset: Offset(0, 14),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(borderRadius: r, child: child),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Colour-adjustment sheet: quick-preset chips + individual sliders for mpv's
+/// video equalizer (brightness/contrast/saturation/gamma/hue, -100..100). Live
+/// preview on drag; persists on release.
+class _ColorSheet extends StatefulWidget {
+  const _ColorSheet({required this.controller, required this.onInteract});
+  final PlayerCubit controller;
+  final VoidCallback onInteract;
+  @override
+  State<_ColorSheet> createState() => _ColorSheetState();
+}
+
+class _ColorSheetState extends State<_ColorSheet> {
+  late int _b, _c, _s, _g, _h;
+
+  static const _quick = [
+    'natural',
+    'anime',
+    'anime_vibrant',
+    'vivid',
+    'cinema',
+    'grayscale',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    final p = sl<PlaybackPrefs>();
+    _b = p.colorBrightness;
+    _c = p.colorContrast;
+    _s = p.colorSaturation;
+    _g = p.colorGamma;
+    _h = p.colorHue;
+  }
+
+  void _applyPreset(ColorProfile prof) {
+    widget.controller.applyColorPreset(prof);
+    setState(() {
+      _b = prof.brightness;
+      _c = prof.contrast;
+      _s = prof.saturation;
+      _g = prof.gamma;
+      _h = prof.hue;
+    });
+    widget.onInteract();
+  }
+
+  Widget _slider(String label, String prop, int value, ValueChanged<int> set) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(label, style: AppText.body),
+              Text(
+                value > 0 ? '+$value' : '$value',
+                style: AppText.body.copyWith(
+                  color: value == 0 ? AppColors.textTertiary : AppColors.accent,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              activeTrackColor: AppColors.accent,
+              thumbColor: AppColors.accent,
+              inactiveTrackColor: AppColors.textSecondary.withValues(
+                alpha: 0.3,
+              ),
+              overlayColor: AppColors.accent.withValues(alpha: 0.2),
+            ),
+            child: Slider(
+              min: -100,
+              max: 100,
+              divisions: 200,
+              value: value.toDouble(),
+              label: '$value',
+              onChanged: (v) {
+                set(v.round());
+                widget.controller.previewColor(prop, v.round());
+              },
+              onChangeEnd: (v) => widget.controller.setColor(prop, v.round()),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final docked = _DesktopPlayerPanel.of(context);
+    final reset = TextButton(
+      onPressed: () {
+        widget.controller.resetColor();
+        setState(() => _b = _c = _s = _g = _h = 0);
+        widget.onInteract();
+      },
+      child: Text(context.l10n.reset),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (docked) ...[
+          _PanelTitleBar(title: context.l10n.colour, actions: [reset]),
+          // A mouse cannot drag a sideways strip, so the presets wrap here.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 2, 20, 0),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final id in _quick)
+                  Material(
+                    color: AppColors.surface2,
+                    shape: const StadiumBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => _applyPreset(ColorProfiles.byId(id)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        child: Text(
+                          ColorProfiles.byId(id).label,
+                          style: AppText.body,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ] else ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AppColors.surface2,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+                child: const SizedBox(width: 36, height: 4),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(context.l10n.colour, style: AppText.headline),
+                reset,
+              ],
+            ),
+          ),
+        ],
+        if (!docked)
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: [
+                for (final id in _quick)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: GestureDetector(
+                      onTap: () => _applyPreset(ColorProfiles.byId(id)),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface2,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Text(
+                          ColorProfiles.byId(id).label,
+                          style: AppText.body,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        Flexible(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+            children: [
+              _slider(
+                context.l10n.brightness,
+                'brightness',
+                _b,
+                (v) => setState(() => _b = v),
+              ),
+              _slider(
+                context.l10n.contrast,
+                'contrast',
+                _c,
+                (v) => setState(() => _c = v),
+              ),
+              _slider(
+                context.l10n.saturation,
+                'saturation',
+                _s,
+                (v) => setState(() => _s = v),
+              ),
+              _slider(
+                context.l10n.gamma,
+                'gamma',
+                _g,
+                (v) => setState(() => _g = v),
+              ),
+              _slider(
+                context.l10n.hue,
+                'hue',
+                _h,
+                (v) => setState(() => _h = v),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A sheet whose options are one wrapping row of chips rather than a vertical
+/// list. For short lists of short values — the kind where a full-height list
+/// costs the whole screen for six words. Same grab handle and header as
+/// [_SheetColumn] so the two read as the same family.
+class _SheetChips extends StatelessWidget {
+  const _SheetChips({
+    required this.header,
+    required this.labels,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final String header;
+  final List<String> labels;
+  final int selected; // -1 = nothing matches
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_DesktopPlayerPanel.of(context))
+          _PanelTitleBar(title: header)
+        else ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AppColors.surface2,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+                child: const SizedBox(width: 36, height: 4),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+            child: Text(header, style: AppText.headline),
+          ),
+        ],
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < labels.length; i++)
+                Material(
+                  color: i == selected ? AppColors.accent : Colors.transparent,
+                  shape: StadiumBorder(
+                    side: i == selected
+                        ? BorderSide.none
+                        : BorderSide(
+                            color: Colors.white.withValues(alpha: 0.16),
+                          ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onSelect(i),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      child: Text(
+                        labels[i],
+                        style: AppText.body.copyWith(
+                          color: i == selected
+                              ? Colors.white
+                              : AppColors.textSecondary,
+                          fontWeight: i == selected
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SheetColumn extends StatelessWidget {
+  const _SheetColumn({required this.header, required this.children});
+  final String header;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_DesktopPlayerPanel.of(context))
+          _PanelTitleBar(title: header)
+        else ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AppColors.surface2,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+                child: const SizedBox(width: 36, height: 4),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+            child: Text(header, style: AppText.headline),
+          ),
+        ],
+        // Cap the list height so a long sheet (e.g. the ~25-language translate
+        // list) scrolls instead of overflowing and clipping at whatever fits.
+        // Short sheets are shorter than the cap, so shrinkWrap still sizes them
+        // to their content and they look/behave exactly as before.
+        Flexible(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.6,
+            ),
+            child: ListView(shrinkWrap: true, children: children),
+          ),
+        ),
+        // Breathing room above the panel's bottom border.
+        if (_DesktopPlayerPanel.of(context)) const SizedBox(height: 10),
+      ],
+    );
+  }
+}
+
+/// Source-picker row label: the provider's per-source name with its resolution
+/// appended (e.g. "MovieBox (Hindi Audio) · 1080p"), so the quality shows even
+/// when the source carries its own name. Skips a non-resolution quality
+/// ("auto"/empty) and never doubles up a resolution the name already contains.
+String _sourceLabelWithQuality(String label, String? quality) {
+  final q = (quality ?? '').trim();
+  if (q.isEmpty || q.toLowerCase() == 'auto') return label;
+  if (label.toLowerCase().contains(q.toLowerCase())) return label;
+  return '$label · $q';
+}
+
+class _SheetRow extends StatelessWidget {
+  const _SheetRow({
+    required this.label,
+    required this.active,
+    required this.onTap,
+    this.icon,
+    this.subtitle,
+    this.toggleValue,
+    this.loading = false,
+    this.onRemove,
+    this.onLongPress,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  /// Optional trailing icon (e.g. upload for "Load from file…").
+  final IconData? icon;
+
+  /// Optional secondary line under the label — explains what a setting does
+  /// (e.g. for jargon like "Audio normalization") so it's self-describing.
+  final String? subtitle;
+
+  /// When non-null, the row is a toggle: renders a trailing Switch reflecting
+  /// this value (instead of the icon/check), and stays plain (no accent tint).
+  final bool? toggleValue;
+
+  /// Show a trailing spinner (e.g. while a font downloads).
+  final bool loading;
+
+  /// When non-null the row gets a trailing remove button — used by the fonts
+  /// the user added themselves, which are the only rows that can be deleted.
+  /// Kept as a button rather than a long-press so it is discoverable.
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    // Netflix-style: the selected row is tinted + accent-bold with a trailing
+    // check; others are plain.
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+      child: Material(
+        color: toggleValue == null && active
+            ? AppColors.accentSoft
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        label,
+                        style: AppText.body.copyWith(
+                          color: toggleValue == null && active
+                              ? AppColors.accent
+                              : AppColors.textPrimary,
+                          fontWeight: toggleValue == null && active
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle!,
+                          style: AppText.caption.copyWith(
+                            color: AppColors.textSecondary,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                if (loading)
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.accent,
+                    ),
+                  )
+                else if (toggleValue != null)
+                  Switch.adaptive(
+                    value: toggleValue!,
+                    onChanged: (_) => onTap(),
+                    activeThumbColor: AppColors.accent,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  )
+                else if (icon != null)
+                  Icon(icon, color: AppColors.textSecondary, size: 20)
+                else ...[
+                  if (active)
+                    Icon(
+                      Icons.check_circle_rounded,
+                      color: AppColors.accent,
+                      size: 20,
+                    ),
+                  if (onRemove != null)
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      // Free localised label so the bare icon isn't silent to
+                      // screen readers.
+                      tooltip: MaterialLocalizations.of(
+                        context,
+                      ).deleteButtonTooltip,
+                      color: AppColors.textSecondary,
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(),
+                      padding: const EdgeInsetsDirectional.only(start: 8),
+                      onPressed: onRemove,
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A −/value/+ stepper for a sync delay (subtitle or audio), in 0.25s steps.
+/// Holds its own value so the sheet updates live.
+class _DelayAdjuster extends StatefulWidget {
+  const _DelayAdjuster({
+    required this.label,
+    required this.initial,
+    required this.onChanged,
+    this.sync,
+  });
+  final String label;
+  final Duration initial;
+  final ValueChanged<Duration> onChanged;
+
+  /// When set, shows the Aniyomi-style two-tap auto-sync below the stepper.
+  /// [capture] records a tap (voice/text) and returns the applied delta (ms)
+  /// once both are set; [currentMs] reads the resulting delay; [voiceOn]/
+  /// [textOn] report which point is currently captured (for the highlight).
+  final ({
+    int? Function(bool voice) capture,
+    void Function() clear,
+    int Function() currentMs,
+    bool Function() voiceOn,
+    bool Function() textOn,
+  })?
+  sync;
+
+  @override
+  State<_DelayAdjuster> createState() => _DelayAdjusterState();
+}
+
+class _DelayAdjusterState extends State<_DelayAdjuster> {
+  late int _ms = widget.initial.inMilliseconds;
+  static const int _step = 250;
+
+  // The two-tap captures themselves live on the controller (via [widget.sync])
+  // so they survive closing the sheet; here we only hold the transient note.
+  String? _note;
+  Timer? _noteTimer;
+
+  @override
+  void dispose() {
+    _noteTimer?.cancel();
+    super.dispose();
+  }
+
+  void _bump(int delta) {
+    setState(() => _ms = (_ms + delta).clamp(-30000, 30000));
+    widget.onChanged(Duration(milliseconds: _ms));
+  }
+
+  void _capture(bool voice) {
+    final delta = widget.sync!.capture(voice);
+    if (delta != null) {
+      // Both points captured → the controller applied the offset; mirror it.
+      setState(() => _ms = widget.sync!.currentMs().clamp(-30000, 30000));
+      final s = (delta / 1000).toStringAsFixed(2);
+      _flashNote(context.l10n.alignedDelay('${delta >= 0 ? '+' : ''}$s'));
+    } else {
+      setState(() {}); // reflect the single-capture highlight
+    }
+  }
+
+  void _flashNote(String msg) {
+    _noteTimer?.cancel();
+    setState(() => _note = msg);
+    _noteTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _note = null);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final secs = (_ms / 1000).toStringAsFixed(2);
+    final shown = _ms > 0 ? '+${secs}s' : '${secs}s';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 12, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.label,
+                  style: AppText.body.copyWith(color: AppColors.textPrimary),
+                ),
+              ),
+              _stepBtn(
+                Icons.remove_rounded,
+                () => _bump(-_step),
+                semanticLabel: context.l10n.decreaseDelay(
+                  widget.label.toLowerCase(),
+                ),
+              ),
+              SizedBox(
+                width: 72,
+                child: Text(
+                  shown,
+                  textAlign: TextAlign.center,
+                  style: AppText.body.copyWith(
+                    color: _ms == 0
+                        ? AppColors.textSecondary
+                        : AppColors.accent,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              _stepBtn(
+                Icons.add_rounded,
+                () => _bump(_step),
+                semanticLabel: context.l10n.increaseDelay(
+                  widget.label.toLowerCase(),
+                ),
+              ),
+              IconButton(
+                tooltip: context.l10n.reset,
+                icon: const Icon(
+                  Icons.restart_alt_rounded,
+                  color: AppColors.textSecondary,
+                  size: 20,
+                ),
+                onPressed: _ms == 0 ? null : () => _bump(-_ms),
+              ),
+            ],
+          ),
+        ),
+        if (widget.sync != null) _syncSection(),
+      ],
+    );
+  }
+
+  Widget _syncSection() {
+    final s = widget.sync!;
+    final voiceOn = s.voiceOn();
+    final textOn = s.textOn();
+    // Progress-aware hint so it's obvious what to do next (and that a capture
+    // is still pending after you reopen the sheet).
+    final hint =
+        _note ??
+        (voiceOn
+            ? context.l10n.subtitleSyncVoiceCaptured
+            : textOn
+            ? context.l10n.subtitleSyncTextCaptured
+            : context.l10n.subtitleSyncHint);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  hint,
+                  style: AppText.caption.copyWith(
+                    color: (_note != null || voiceOn || textOn)
+                        ? AppColors.accent
+                        : AppColors.textTertiary,
+                  ),
+                ),
+              ),
+              // Cancel a pending capture without applying anything.
+              if (voiceOn || textOn)
+                InkWell(
+                  onTap: () {
+                    s.clear();
+                    _noteTimer?.cancel();
+                    setState(() => _note = null);
+                  },
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      context.l10n.clear,
+                      style: AppText.caption.copyWith(
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _syncBtn(
+                  context.l10n.voiceHeard,
+                  Icons.hearing_rounded,
+                  voiceOn,
+                  () => _capture(true),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _syncBtn(
+                  context.l10n.subtitleSeen,
+                  Icons.subtitles_rounded,
+                  textOn,
+                  () => _capture(false),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _syncBtn(String label, IconData icon, bool done, VoidCallback onTap) {
+    return Material(
+      color: done
+          ? AppColors.accent.withValues(alpha: 0.18)
+          : AppColors.surface2,
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: done ? AppColors.accent : AppColors.textSecondary,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.caption.copyWith(
+                    color: done ? AppColors.accent : AppColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _stepBtn(IconData icon, VoidCallback onTap, {String? semanticLabel}) =>
+      Semantics(
+        button: true,
+        label: semanticLabel,
+        child: Material(
+          color: AppColors.surface2,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Icon(icon, color: AppColors.textPrimary, size: 20),
+            ),
+          ),
+        ),
+      );
+}
+
+/// "Stats for nerds" info panel — shows the user-selected [fields] (keys from
+/// [kPlayerInfoFields]) in a translucent top-left card, refreshed ~1×/sec.
+/// Read-only; auto-shown with the controls.
+class _SheetSectionHeader extends StatelessWidget {
+  const _SheetSectionHeader(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 2),
+      child: Text(
+        label.toUpperCase(),
+        style: AppText.caption.copyWith(
+          color: AppColors.textTertiary,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.5,
+        ),
+      ),
+    );
+  }
+}
+
+/// What to call a track in the picker: its own name when that name says
+/// something, otherwise the language it reports, otherwise [fallback].
+///
+/// The language is spelled out rather than shown as the code the stream
+/// carries, so this reads "English" and not "eng".
+///
+/// [titleSaysSomething] is [_titlesSaySomething] over the whole list, because
+/// whether a title is worth showing cannot be judged one track at a time.
+String _trackLabel(
+  String? title,
+  String? language,
+  String fallback, {
+  bool titleSaysSomething = true,
+}) {
+  final name = title?.trim();
+  if (titleSaysSomething && name != null && name.isNotEmpty) return name;
+  final lang = language?.trim();
+  if (lang != null && lang.isNotEmpty) {
+    return languageOfSource(lang)?.name ?? lang;
+  }
+  return fallback;
+}
+
+/// Whether a set of track titles is worth showing at all.
+///
+/// Two ways they are not. A release can stamp its own branding into every
+/// track — one source labels all of its audio AND its subtitles
+/// a site name plus a dot, which names nothing and makes two audio tracks look
+/// identical — so a title shared by every track is no title. And a title with
+/// no spaces but a dot in it is a domain or a filename, not a name, which
+/// catches the same thing when there is only one track to compare.
+bool _titlesSaySomething(Iterable<String?> titles) {
+  final named = titles
+      .map((t) => t?.trim() ?? '')
+      .where((t) => t.isNotEmpty)
+      .toList();
+  if (named.isEmpty) return false;
+  if (named.every((t) => !t.contains(' ') && t.contains('.'))) return false;
+  return named.length < 2 || named.toSet().length > 1;
+}
