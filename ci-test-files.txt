@@ -1,0 +1,2 @@
+test/features/reader/desktop_page_scroller_test.dart
+test/features/reader/novel_reader_test.dart
