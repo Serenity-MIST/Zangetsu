@@ -1,0 +1,76 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+.build-tmp/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Internal docs (plans, specs, audits) — not part of the shipped app
+/AGENTS.md
+/docs/
+/HANDOFF-*.md
+# Built release artifacts (any version)
+release-v*/
+# Marketing/banner scratch (mockups, screenshots) — not part of the app
+banner/
+# Poster render scratch (build/render scripts, generated art) — not shipped
+poster/
+secrets.json
+
+# Local env files (secrets — never commit)
+.env
+.env.*
+*.local
+
+# FVM Version Cache
+.fvm/
+# Widget Preview related
+.widget_preview/
+
+# Local desktop integration backups, verification logs, and release packages.
+/merge-work/
+/outputs/
+
+# Locally staged, hash-pinned portable media engine (not source code).
+/windows/engines/
+
+# Discord's downloaded native SDK (install locally; not public source).
+/windows/discord-sdk
+
+# Machine-local dependency overrides.
+/pubspec_overrides.yaml

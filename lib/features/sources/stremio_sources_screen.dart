@@ -1,0 +1,689 @@
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/di/injector.dart';
+import '../../core/stremio/stremio_manager.dart';
+import '../../core/stremio/stremio_sync.dart';
+import '../../core/stremio/stremio_addon_icon.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_text.dart';
+import '../../l10n/l10n.dart';
+import 'sources_search_field.dart'; // also brings the Windows kit
+
+/// Addon manager: install by URL, enable/disable, configure and remove.
+class StremioSourcesScreen extends StatefulWidget {
+  const StremioSourcesScreen({super.key});
+
+  @override
+  State<StremioSourcesScreen> createState() => _StremioSourcesScreenState();
+}
+
+class _StremioSourcesScreenState extends State<StremioSourcesScreen> {
+  final _url = TextEditingController();
+  var _busy = false;
+  String _filter = 'All';
+
+  /// Windows search over installed addons (src-3 B toolbar).
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  StremioManager get _manager => sl<StremioManager>();
+
+  @override
+  void dispose() {
+    _url.dispose();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  /// Windows 'Add addon': a dialog that pre-fills a link from the clipboard
+  /// and accepts a dropped link (src-12 B), then installs it as before.
+  Future<void> _addFromDialog() async {
+    final url = await showDialog<String>(
+      context: context,
+      builder: (_) => const _StremioAddAddonDialog(),
+    );
+    if (!mounted || url == null || url.trim().isEmpty) return;
+    _url.text = url;
+    await _add();
+  }
+
+  /// Right-click actions of one addon card on Windows (src-13 B).
+  List<DesktopMenuItem<Object?>> _addonMenu(
+    StremioInstallation installation,
+    List<StremioInstallation> all,
+  ) => [
+    DesktopMenuItem<Object?>(
+      label: installation.enabled ? appL10n.disable : appL10n.enable,
+      icon: installation.enabled
+          ? Icons.toggle_off_outlined
+          : Icons.toggle_on_outlined,
+      enabled: !_busy,
+      onTap: () => _run(
+        () => _manager.setEnabled(installation.id, !installation.enabled),
+        installation.enabled ? 'Addon disabled' : 'Addon enabled',
+      ),
+    ),
+    if (installation.configurable)
+      DesktopMenuItem<Object?>(
+        label: 'Configure addon',
+        icon: Icons.settings_outlined,
+        enabled: !_busy,
+        onTap: () => _openConfiguration(installation),
+      ),
+    DesktopMenuItem<Object?>(
+      label: 'Update URL',
+      icon: Icons.edit_outlined,
+      enabled: !_busy,
+      onTap: () => _configure(installation),
+    ),
+    DesktopMenuItem<Object?>(
+      label: 'Move up',
+      icon: Icons.arrow_upward_rounded,
+      enabled: !_busy && all.first.id != installation.id,
+      onTap: () =>
+          _run(() => _manager.move(installation.id, -1), 'Addon moved'),
+    ),
+    DesktopMenuItem<Object?>(
+      label: 'Move down',
+      icon: Icons.arrow_downward_rounded,
+      enabled: !_busy && all.last.id != installation.id,
+      onTap: () => _run(() => _manager.move(installation.id, 1), 'Addon moved'),
+    ),
+    const DesktopMenuItem<Object?>.divider(),
+    DesktopMenuItem<Object?>(
+      label: 'Remove',
+      icon: Icons.delete_outline,
+      destructive: true,
+      enabled: !_busy,
+      onTap: () => _remove(installation),
+    ),
+  ];
+
+  Future<void> _run(Future<void> Function() action, String success) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(success)));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(_message(error))));
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  static String _message(Object error) {
+    if (error is StremioInstallException) return error.message;
+    return 'Addon request failed';
+  }
+
+  Future<void> _add() async {
+    if (_url.text.trim().isEmpty) return;
+    await _run(() async {
+      await _manager.install(_url.text);
+      if (mounted) _url.clear();
+    }, 'Addon installed');
+  }
+
+  Future<void> _configure(StremioInstallation installation) async {
+    final controller = TextEditingController();
+    final url = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+              title: Text('Update ${installation.name}'),
+              content: TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Configured addon URL',
+                  hintText: 'Paste the URL from the addon settings page',
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialog).pop(),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialog).pop(controller.text),
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+    );
+    controller.dispose();
+    if (!mounted || url == null || url.trim().isEmpty) return;
+    await _run(() => _manager.configure(installation.id, url), 'Addon updated');
+  }
+
+  Future<void> _remove(StremioInstallation installation) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+              title: const Text('Remove addon?'),
+              content: Text(installation.name),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialog).pop(false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialog).pop(true),
+                  child: const Text('Remove'),
+                ),
+              ],
+            ),
+    );
+    if (ok != true) return;
+    await _run(() => _manager.remove(installation.id), 'Addon removed');
+  }
+
+  Future<void> _openConfiguration(StremioInstallation installation) async {
+    final raw = installation.configurationUrl;
+    final base = raw == null ? await _manager.baseUri(installation.id) : null;
+    if (!mounted) return;
+    final uri = raw == null
+        ? base?.replace(path: '${base.path}/configure')
+        : Uri.tryParse(raw);
+    if (uri == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This addon has no settings page')),
+      );
+      return;
+    }
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open the settings page')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Windows: desktop settings look whatever opened it (src-3 A), with
+    // Ctrl+F / Esc / F5 (src-13 A; F5 re-syncs addons).
+    return DesktopProviderScope(
+      child: DesktopSourcesKeys(
+        onRefresh: sl.isRegistered<StremioSync>()
+            ? () => sl<StremioSync>().refresh()
+            : null,
+        child: Builder(builder: _buildScreen),
+      ),
+    );
+  }
+
+  Widget _buildScreen(BuildContext context) {
+    // Windows layout: settings app bar + shared toolbar (src-3).
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      appBar: desktopSourcesAppBar('Stremio Addons'),
+      body: ListenableBuilder(
+        listenable: _manager,
+        builder: (context, _) {
+          final all = _manager.installations;
+          final installations = all
+              .where(
+                (i) => switch (_filter) {
+                  'Catalogues' => i.catalogs.isNotEmpty,
+                  'Metadata' => i.supports('meta'),
+                  'Streams' => i.supports('stream'),
+                  'Subtitles' => i.supports('subtitles'),
+                  _ => true,
+                },
+              )
+              // Windows search box.
+              .where((i) => sourceSearchMatches(_query, i.name))
+              .toList();
+          final list = ListView(
+            padding: kDesktopSourcesListPadding,
+            children: [
+              if (sl.isRegistered<StremioSync>())
+                ListenableBuilder(
+                  listenable: sl<StremioSync>(),
+                  builder: (context, _) => sl<StremioSync>().lastError == null
+                      ? const SizedBox.shrink()
+                      : _panel(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Addon sync pending',
+                                style: AppText.headline,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                sl<StremioSync>().lastError!,
+                                style: AppText.body,
+                              ),
+                              TextButton.icon(
+                                onPressed: () {
+                                  sl<StremioSync>().refresh();
+                                },
+                                icon: const Icon(Icons.sync),
+                                label: const Text('Retry sync'),
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
+              _sectionLabel('Overview'),
+              _panel(
+                child: IntrinsicHeight(
+                  child: Row(
+                    children: [
+                      _stat('${all.length}', 'Addons'),
+                      const VerticalDivider(width: 1),
+                      _stat('${all.where((i) => i.enabled).length}', 'Active'),
+                      const VerticalDivider(width: 1),
+                      _stat(
+                        '${all.where((i) => i.enabled).fold<int>(0, (sum, i) => sum + i.catalogs.length)}',
+                        'Catalogues',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 22),
+              // Windows adds addons from the toolbar's 'Add addon' dialog.
+              _sectionLabel('Installed Addons'),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final filter in [
+                      'All',
+                      'Catalogues',
+                      'Metadata',
+                      'Streams',
+                      'Subtitles',
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(filter),
+                          selected: _filter == filter,
+                          showCheckmark: false,
+                          shape: const StadiumBorder(),
+                          side: BorderSide.none,
+                          backgroundColor: AppColors.surface,
+                          selectedColor: AppColors.accentSoft,
+                          labelStyle: AppText.caption.copyWith(
+                            color: _filter == filter
+                                ? AppColors.textPrimary
+                                : AppColors.textSecondary,
+                            fontWeight: _filter == filter
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          onSelected: (_) => setState(() => _filter = filter),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (installations.isEmpty)
+                Text(
+                  'No addons yet. Add an addon to get started.',
+                  style: AppText.caption,
+                ),
+              for (final installation in installations)
+                // The gap below each card lives outside the hover wrapper, so
+                // the Windows hover highlight covers only the card itself
+                // (same spacing as before on every platform).
+                Padding(
+                  // Keyed like the card so a reorder moves the whole row.
+                  key: ValueKey('stremio-addon-row:${installation.id}'),
+                  padding: const EdgeInsets.only(bottom: 12),
+                  // Windows: hover highlight + right-click actions (src-13 B).
+                  child: DesktopSourceRow(
+                    items: () => _addonMenu(installation, all),
+                    // Same radius as the card below, so the hover outline
+                    // follows the card's rounded shape exactly.
+                    cardRadius: BorderRadius.circular(28),
+                    child: Card(
+                      margin: EdgeInsets.zero,
+                      color: AppColors.surface,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(28),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.bg.withValues(alpha: .25),
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                  child: StremioAddonIcon(
+                                    url: installation.logo,
+                                    size: 44,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        installation.name,
+                                        style: AppText.title,
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'Version ${installation.version}',
+                                        style: AppText.caption,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Switch(
+                                  value: installation.enabled,
+                                  activeThumbColor: AppColors.accent,
+                                  onChanged: _busy
+                                      ? null
+                                      : (enabled) => _run(
+                                          () => _manager.setEnabled(
+                                            installation.id,
+                                            enabled,
+                                          ),
+                                          enabled
+                                              ? 'Addon enabled'
+                                              : 'Addon disabled',
+                                        ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              alignment: WrapAlignment.end,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Move up',
+                                  icon: const Icon(Icons.arrow_upward_rounded),
+                                  onPressed:
+                                      _busy || all.first.id == installation.id
+                                      ? null
+                                      : () => _run(
+                                          () => _manager.move(
+                                            installation.id,
+                                            -1,
+                                          ),
+                                          'Addon moved',
+                                        ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Move down',
+                                  icon: const Icon(
+                                    Icons.arrow_downward_rounded,
+                                  ),
+                                  onPressed:
+                                      _busy || all.last.id == installation.id
+                                      ? null
+                                      : () => _run(
+                                          () =>
+                                              _manager.move(installation.id, 1),
+                                          'Addon moved',
+                                        ),
+                                ),
+                                if (installation.configurable)
+                                  IconButton(
+                                    tooltip: 'Configure addon',
+                                    onPressed: _busy
+                                        ? null
+                                        : () =>
+                                              _openConfiguration(installation),
+                                    icon: const Icon(Icons.settings_outlined),
+                                  ),
+                                IconButton(
+                                  tooltip: 'Update URL',
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _configure(installation),
+                                  icon: const Icon(Icons.edit_outlined),
+                                ),
+                                IconButton(
+                                  tooltip: 'Remove',
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _remove(installation),
+                                  icon: const Icon(Icons.delete_outline),
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 28),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                _badge(
+                                  installation.enabled ? 'Active' : 'Disabled',
+                                ),
+                                _badge(
+                                  '${installation.resources.length} resources',
+                                ),
+                                _badge(
+                                  '${installation.catalogs.length} catalogues',
+                                ),
+                                if (installation.configurable)
+                                  _badge('Configurable'),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _capabilities(installation),
+                              style: AppText.caption,
+                            ),
+                            if (installation.description?.isNotEmpty ==
+                                true) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                installation.description!,
+                                style: AppText.caption,
+                              ),
+                            ],
+                            if (installation.catalogs.any(
+                              (c) => !c.extras.any((e) => e.isRequired),
+                            ))
+                              ExpansionTile(
+                                tilePadding: EdgeInsets.zero,
+                                title: const Text('Home rows'),
+                                subtitle: const Text(
+                                  'Hide rows while keeping metadata available',
+                                ),
+                                children: [
+                                  for (final catalog in installation.catalogs)
+                                    if (!catalog.extras.any(
+                                      (e) => e.isRequired,
+                                    ))
+                                      SwitchListTile(
+                                        title: Text(
+                                          '${catalog.name} · ${catalog.type == 'series' ? 'Series' : 'Movies'}',
+                                        ),
+                                        value: installation.isCatalogVisible(
+                                          catalog.type,
+                                          catalog.id,
+                                        ),
+                                        onChanged: _busy
+                                            ? null
+                                            : (visible) => _run(
+                                                () =>
+                                                    _manager.setCatalogVisible(
+                                                      installation.id,
+                                                      catalog.type,
+                                                      catalog.id,
+                                                      visible,
+                                                    ),
+                                                visible
+                                                    ? 'Home row shown'
+                                                    : 'Home row hidden',
+                                              ),
+                                      ),
+                                ],
+                              ),
+                            const SizedBox(height: 8),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Text(
+                'Addons supply catalogues, metadata, links and subtitles. '
+                'Configured URLs are stored only on this device.',
+                style: AppText.caption,
+              ),
+            ],
+          );
+          // Windows: the shared toolbar (search + Add addon) above the list.
+          return Column(
+            children: [
+              DesktopSourcesToolbar(
+                addLabel: context.l10n.addAddon,
+                addKey: const ValueKey('desktop-add-stremio-addon'),
+                onAdd: _busy ? null : _addFromDialog,
+                search: SourcesSearchField(
+                  controller: _searchCtrl,
+                  hint: context.l10n.searchAddons,
+                  onChanged: (q) => setState(() => _query = q),
+                ),
+              ),
+              Expanded(child: list),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Text(text, style: AppText.overline),
+  );
+
+  Widget _panel({required Widget child}) => Container(
+    padding: const EdgeInsets.all(20),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(28),
+    ),
+    child: child,
+  );
+
+  Widget _stat(String value, String label) => Expanded(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        children: [
+          Text(value, style: AppText.title),
+          const SizedBox(height: 4),
+          Text(label, style: AppText.caption),
+        ],
+      ),
+    ),
+  );
+
+  Widget _badge(String text) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    decoration: BoxDecoration(
+      color: AppColors.bg.withValues(alpha: .3),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Text(text, style: AppText.caption.copyWith(fontSize: 11)),
+  );
+
+  static String _capabilities(StremioInstallation installation) {
+    final catalogs = installation.catalogs.length;
+    final parts = <String>[
+      if (catalogs > 0) '$catalogs catalogue${catalogs == 1 ? '' : 's'}',
+      if (installation.supports('stream')) 'streams',
+      if (installation.supports('meta')) 'metadata',
+      if (installation.supports('subtitles')) 'subtitles',
+    ];
+    final serves = parts.isEmpty ? 'No browsable resources' : parts.join(' · ');
+    if (catalogs == 0) {
+      return '$serves — add a catalogue addon to browse';
+    }
+    return serves;
+  }
+}
+
+/// Windows 'Add addon' dialog (src-3 B toolbar + src-12 B): a URL field that
+/// is pre-filled from the clipboard when it holds an addon link (including
+/// `stremio://` install links) and takes a dropped link or file. Owns its
+/// controller so it outlives the exit animation. Returns the URL or null.
+class _StremioAddAddonDialog extends StatefulWidget {
+  const _StremioAddAddonDialog();
+
+  @override
+  State<_StremioAddAddonDialog> createState() => _StremioAddAddonDialogState();
+}
+
+class _StremioAddAddonDialogState extends State<_StremioAddAddonDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final url = _controller.text.trim();
+    if (url.isNotEmpty) Navigator.of(context).pop(url);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    backgroundColor: AppColors.surface,
+    title: Text(context.l10n.addAddon, style: AppText.headline),
+    content: SizedBox(
+      width: 480,
+      child: DesktopAddRepoAssist(
+        controller: _controller,
+        child: TextField(
+          controller: _controller,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          enableSuggestions: false,
+          onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(
+            labelText: context.l10n.addonUrl,
+            // A URL pattern, the same in every language.
+            hintText: 'https://…/manifest.json',
+          ),
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: Text(context.l10n.cancel),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('Install Addon')),
+    ],
+  );
+}

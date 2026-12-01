@@ -1,0 +1,402 @@
+import 'package:flutter/material.dart';
+
+import '../desktop/desktop_chrome_colors.dart';
+import '../theme/app_colors.dart';
+import '../theme/app_text.dart';
+import 'desktop_settings_surface.dart';
+import 'settings_search_target.dart';
+
+/// Compact, flat app bar for pushed settings screens — an 18px title with a
+/// bottom hairline, matching the in-tab section header so drilling deeper keeps
+/// the same header. Inherits the transparent/flat [AppBarTheme].
+/// Set [showBack] false when the screen is a nav-shell TAB rather than a pushed
+/// page — there's nothing to pop back to, and the implicit arrow would be dead.
+PreferredSizeWidget settingsAppBar(
+  String title, {
+  List<Widget>? actions,
+  bool showBack = true,
+  VoidCallback? onBack,
+}) {
+  // Plain app bar used outside the Windows settings workspace.
+  final fallback = AppBar(
+    titleSpacing: showBack ? 4 : 16,
+    automaticallyImplyLeading: showBack && onBack == null,
+    toolbarHeight: kToolbarHeight,
+    title: Text(title, style: AppText.barTitle),
+    actions: actions,
+    leading: showBack && onBack != null
+        ? IconButton(
+            tooltip: 'Back',
+            onPressed: onBack,
+            icon: const Icon(Icons.arrow_back),
+          )
+        : null,
+    bottom: const PreferredSize(
+      preferredSize: Size.fromHeight(1),
+      child: Divider(height: 1, thickness: 1, color: AppColors.hairline),
+    ),
+  );
+  return _ScopedSettingsAppBar(
+    fallback: fallback,
+    title: title,
+    actions: actions,
+    showBack: showBack,
+    onBack: onBack,
+  );
+}
+
+/// Resolves the nested desktop header at build time, where the workspace scope
+/// is available. Outside that scope the plain fallback app bar is used.
+class _ScopedSettingsAppBar extends StatelessWidget
+    implements PreferredSizeWidget {
+  const _ScopedSettingsAppBar({
+    required this.fallback,
+    required this.title,
+    required this.showBack,
+    this.actions,
+    this.onBack,
+  });
+
+  final AppBar fallback;
+  final String title;
+  final bool showBack;
+  final List<Widget>? actions;
+  final VoidCallback? onBack;
+
+  @override
+  Size get preferredSize => fallback.preferredSize;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!DesktopSettingsScope.contains(context)) {
+      return fallback;
+    }
+    return AppBar(
+      // Same frame colour as the settings workspace, so Pure black and the
+      // Background colour reach the page headers too.
+      backgroundColor: DesktopChrome.frame,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      automaticallyImplyLeading: false,
+      titleSpacing: showBack ? 10 : 24,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(18)),
+      ),
+      leading: showBack
+          ? Padding(
+              padding: const EdgeInsets.all(6),
+              child: IconButton(
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                onPressed: onBack ?? () => Navigator.of(context).maybePop(),
+                style: IconButton.styleFrom(
+                  backgroundColor: const Color(0xFF24252D),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: const Icon(Icons.arrow_back_rounded, size: 20),
+              ),
+            )
+          : null,
+      title: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: AppText.headline.copyWith(
+          fontSize: 23,
+          color: AppColors.textPrimary,
+        ),
+      ),
+      actions: actions,
+    );
+  }
+}
+
+/// Page background for a pushed settings screen. Inside the Windows settings
+/// workspace it is the same [DesktopChrome.frame] as the header and canvas,
+/// so page, header and sidebar read as one surface (and follow Pure black /
+/// Background colour together); elsewhere it is [AppColors.bg].
+Color settingsPageBackground(BuildContext context) =>
+    DesktopSettingsScope.contains(context)
+    ? DesktopChrome.frame
+    : AppColors.bg;
+
+/// One settings list row inside a [SettingsCard]: a rounded tinted icon tile +
+/// title with an optional description under it + trailing chevron / switch /
+/// value. Set [destructive] for the danger tint, or [iconAccent] to tint the
+/// icon tile with the accent (used for a card's lead row).
+///
+class SettingsTile extends StatelessWidget {
+  const SettingsTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.semanticLabel,
+    this.trailing,
+    this.onTap,
+    this.destructive = false,
+    this.subtitleMaxLines = 1,
+    this.iconAccent = false,
+    this.iconHeroTag,
+    this.autofocus = false,
+    this.leading,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+
+  /// Optional status announcement. Kept for callers; Windows rows ignore it.
+  final String? semanticLabel;
+
+  /// Max description lines before ellipsis. Default 1 (compact tile); pass null
+  /// to let a long description wrap fully (used by toggle rows).
+  final int? subtitleMaxLines;
+
+  /// Rendered on the right. When null and [onTap] is set, a chevron is
+  /// drawn instead.
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  /// Renders the icon + title in the coral danger tint.
+  final bool destructive;
+
+  /// Accent-tint the icon tile (a card's lead row).
+  final bool iconAccent;
+
+  /// Optional Hero source for the leading icon.
+  final Object? iconHeroTag;
+
+  /// Kept for callers; Windows rows ignore it.
+  final bool autofocus;
+
+  /// Custom leading widget. When null, the standard [icon] box is drawn.
+  final Widget? leading;
+
+  @override
+  Widget build(BuildContext context) {
+    final tap = onTap;
+
+    if (DesktopSettingsScope.contains(context)) {
+      // Windows settings workspace: the graphite row. Still a search target,
+      // so a settings search result scrolls to and highlights it.
+      return SettingsSearchTarget.reveal(
+        context,
+        title,
+        (_) => GraphiteSettingsControl(
+          icon: icon,
+          title: title,
+          subtitle: subtitle,
+          trailing: trailing,
+          leading: iconHeroTag == null
+              ? leading
+              : Hero(tag: iconHeroTag!, child: leading ?? Icon(icon)),
+          destructive: destructive,
+          onTap: tap,
+        ),
+      );
+    }
+
+    return SettingsSearchTarget.reveal(context, title, (_) => _row(onTap: tap));
+  }
+
+  /// Plain Material row used outside the Windows settings workspace.
+  Widget _row({required VoidCallback? onTap}) {
+    final fg = destructive ? AppColors.accent : null;
+    final accented = destructive || iconAccent;
+
+    Widget? trailingWidget;
+    if (trailing != null) {
+      trailingWidget = trailing;
+    } else if (this.onTap != null) {
+      trailingWidget = const Icon(
+        Icons.chevron_right_rounded,
+        color: AppColors.textTertiary,
+        size: 20,
+      );
+    }
+
+    Widget leading =
+        this.leading ??
+        Container(
+          width: 34,
+          height: 34,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: accented
+                ? AppColors.accent.withValues(alpha: 0.14)
+                : Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(
+            icon,
+            color: accented ? AppColors.accent : AppColors.textSecondary,
+            size: 19,
+          ),
+        );
+    if (iconHeroTag != null) {
+      leading = Hero(tag: iconHeroTag!, child: leading);
+    }
+
+    final body = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+      child: Row(
+        children: [
+          leading,
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: AppText.headline.copyWith(
+                    color: fg ?? AppColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 15.5,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    style: AppText.caption.copyWith(
+                      color: AppColors.textSecondary,
+                      fontSize: 12.8,
+                    ),
+                    maxLines: subtitleMaxLines,
+                    overflow: subtitleMaxLines == null
+                        ? TextOverflow.clip
+                        : TextOverflow.ellipsis,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (trailingWidget != null) ...[
+            const SizedBox(width: 12),
+            trailingWidget,
+          ],
+        ],
+      ),
+    );
+
+    if (onTap == null) return body;
+
+    return InkWell(
+      onTap: onTap,
+      splashColor: AppColors.accent.withValues(alpha: 0.12),
+      highlightColor: AppColors.accent.withValues(alpha: 0.10),
+      child: body,
+    );
+  }
+}
+
+/// Groups its rows into one rounded surface card with inset hairline dividers
+/// between them (iOS-grouped style). Category separation comes from the
+/// [SettingsSectionLabel] above it.
+///
+class SettingsCard extends StatelessWidget {
+  const SettingsCard({
+    super.key,
+    required this.children,
+    this.margin,
+    this.radius = 16,
+  });
+
+  final List<Widget> children;
+  final EdgeInsetsGeometry? margin;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    if (DesktopSettingsScope.contains(context)) {
+      return GraphiteSettingsPanel(
+        margin: margin ?? const EdgeInsets.symmetric(horizontal: 22),
+        children: children,
+      );
+    }
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) {
+        rows.add(
+          const Padding(
+            // Inset past the 34px icon tile so the divider starts at the text.
+            padding: EdgeInsetsDirectional.only(start: 63),
+            child: Divider(height: 1, thickness: 1, color: AppColors.hairline),
+          ),
+        );
+      }
+      rows.add(children[i]);
+    }
+    return Padding(
+      padding:
+          margin ??
+          const EdgeInsets.fromLTRB(16, 0, 16, 0),
+      child: Material(
+        color: AppColors.settingsCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+        ),
+        // Paint row ink on this surface, clipped to the rounded corners.
+        clipBehavior: Clip.antiAlias,
+        child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+      ),
+    );
+  }
+}
+
+/// Material-You category header: a small uppercase accent label above a
+/// [SettingsCard]. No divider — the boxed cards separate the groups.
+class SettingsSectionLabel extends StatelessWidget {
+  const SettingsSectionLabel(
+    this.label, {
+    super.key,
+    this.first = false,
+    this.muted = false,
+  });
+  final String label;
+
+  /// The topmost section: tighter top padding.
+  final bool first;
+
+  /// Render in a quiet grey instead of the accent — for showcase screens (the
+  /// About page) where accent-on-everything reads busy.
+  final bool muted;
+
+  @override
+  Widget build(BuildContext context) {
+    if (DesktopSettingsScope.contains(context)) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(24, first ? 12 : 24, 24, 12),
+        child: Text(
+          label,
+          style: AppText.body.copyWith(
+            color: AppColors.textPrimary,
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(28, first ? 4 : 22, 22, 9),
+      child: Text(
+        label.toUpperCase(),
+        style: TextStyle(
+          fontFamily: AppText.fontFamily,
+          fontFamilyFallback: AppText.fontFamilyFallback,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.6,
+          color: muted ? AppColors.textTertiary : AppColors.accent,
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,5188 @@
+{
+	"@@locale": "en",
+	"cancel": "Cancel",
+	"ok": "OK",
+	"save": "Save",
+	"close": "Close",
+	"retry": "Retry",
+	"search": "Search",
+	"off": "Off",
+	"on": "On",
+	"done": "Done",
+	"next": "Next",
+	"back": "Back",
+	"edit": "Edit",
+	"delete": "Delete",
+	"share": "Share",
+	"copy": "Copy",
+	"play": "Play",
+	"pause": "Pause",
+	"yes": "Yes",
+	"no": "No",
+	"all": "All",
+	"none": "None",
+	"auto": "Auto",
+	"add": "Add",
+	"remove": "Remove",
+	"install": "Install",
+	"uninstall": "Uninstall",
+	"reset": "Reset",
+	"clear": "Clear",
+	"resume": "Resume",
+	"download": "Download",
+	"update": "Update",
+	"apply": "Apply",
+	"enable": "Enable",
+	"create": "Create",
+	"rename": "Rename",
+	"move": "Move",
+	"join": "Join",
+	"leave": "Leave",
+	"skip": "Skip",
+	"later": "Later",
+	"dismiss": "Dismiss",
+	"dragDownToDismiss": "Drag down to dismiss",
+	"releaseToDismiss": "Release to dismiss",
+	"refresh": "Refresh",
+	"more": "More",
+	"info": "Info",
+	"filter": "Filter",
+	"connect": "Connect",
+	"disconnect": "Disconnect",
+	"signIn": "Sign in",
+	"logOut": "Log out",
+	"tryAgain": "Try again",
+	"showDetails": "Show details",
+	"hideDetails": "Hide details",
+	"notNow": "Not now",
+	"change": "Change",
+	"go": "Go",
+	"read": "Read",
+	"web": "Web",
+	"live": "Live",
+	"sub": "Sub",
+	"dub": "Dub",
+	"nsfw": "NSFW",
+	"system": "System",
+	"custom": "Custom",
+	"customRange": "Custom range",
+	"defaultLabel": "Default",
+	"selected": "selected",
+	"loading": "Loading…",
+	"searching": "Searching",
+	"searchingEllipsis": "searching…",
+	"downloading": "Downloading…",
+	"updating": "Updating…",
+	"testing": "Testing…",
+	"searchOk": "Search OK",
+	"working": "Working",
+	"dead": "Dead",
+	"error": "Error",
+	"appLanguage": "App language",
+	"appLanguageSubtitle": "Interface language",
+	"appLanguageSystem": "System (auto)",
+	"appLanguageSystemSubtitle": "System ({name})",
+	"@appLanguageSystemSubtitle": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"appLanguageKeywords": "language locale translation i18n interface japanese chinese spanish german french italian",
+	"settingsTitle": "Settings",
+	"settingsSearchHint": "Search settings",
+	"settingsNoMatch": "No settings match \"{query}\"",
+	"@settingsNoMatch": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"settingsSectionAccount": "Account & sync",
+	"settingsSectionSources": "Sources",
+	"settingsSectionPlayback": "Playback",
+	"settingsSectionReading": "Reading",
+	"settingsSectionHistory": "History",
+	"settingsSectionDownloads": "Downloads",
+	"settingsSectionInterface": "Interface",
+	"settingsSectionNotifications": "Notifications",
+	"settingsSectionAdvanced": "Advanced",
+	"settingsSectionAbout": "About",
+	"settingsSectionAccountSummary": "Trackers, Discord, backup, sync",
+	"settingsSectionSourcesSummary": "Providers, active source, updates",
+	"settingsSectionPlaybackSummary": "Quality, autoplay, speed",
+	"settingsSectionReadingSummary": "Manga & novel reader defaults",
+	"settingsSectionHistorySummary": "Shows you've watched",
+	"settingsSectionDownloadsSummary": "Downloads, storage, torrents",
+	"settingsSectionInterfaceSummary": "Appearance, language, search layout",
+	"settingsSectionNotificationsSummary": "New-episode alerts",
+	"settingsSectionAdvancedSummary": "DNS, privacy, logs",
+	"settingsSectionAboutSummary": "Updates, support, version",
+	"couldNotExportLogs": "Could not export logs",
+	"logsShareSubject": "Zangetsu logs",
+	"signInSubtitle": "Sync your list, history & continue watching",
+	"signInSubtitleTv": "Sync your list & continue watching",
+	"connections": "Connections",
+	"discord": "Discord",
+	"discordSubtitle": "Rich Presence — show your status",
+	"discordActivityStatus": "Activity status",
+	"discordOnlineStatus": "Discord status",
+	"presenceInvisible": "Invisible",
+	"presenceOnline": "Online",
+	"presenceIdle": "Idle",
+	"presenceDnd": "Do not disturb",
+	"presenceNameShows": "Name shows",
+	"presenceDetailsShows": "Details show",
+	"presenceStateShows": "State shows",
+	"presenceSourceApp": "App name",
+	"presenceSourceTitle": "Title",
+	"presenceSourceEpisode": "Episode",
+	"presenceLargeImage": "Large image",
+	"presenceSmallImage": "Small image",
+	"presenceImagePoster": "Poster",
+	"presenceImageLogo": "App logo",
+	"presenceImageOff": "Off",
+	"presenceShowButton": "Open button",
+	"presenceButtonLabel": "Button label",
+	"presenceButtonLabelHint": "Open in Zangetsu",
+	"presenceShowWhenPaused": "Show when paused",
+	"presenceBrowsingTitle": "Show browsing title",
+	"presencePreview": "Preview",
+	"watchParty": "Watch Party",
+	"watchPartySubtitle": "Create or join a watch party with friends",
+	"signInToWatchTogether": "Sign in to watch together",
+	"syncLibraryToCloud": "Sync library to cloud",
+	"syncLibraryToCloudSubtitle": "Re-upload history & list to this account",
+	"signInFirst": "Sign in first",
+	"reconnectToSyncLibrary": "Reconnect to sync your library.",
+	"syncingLibraryToCloud": "Syncing your library to cloud…",
+	"backupAndRestore": "Backup & Restore",
+	"backupAndRestoreSubtitle": "Save your sources, list & settings",
+	"providers": "Providers",
+	"providersEnabledCount": "{count} enabled",
+	"@providersEnabledCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"activeSource": "Active source",
+	"streamingServices": "Streaming Services",
+	"streamingServicesSubtitle": "Browse what each service carries where you are",
+	"streamingServicesEmpty": "No services listed for this country",
+	"streamingServicesMetadataNote": "Browsing only — titles still play through your own sources",
+	"pinAsHomeRow": "Pin as home row",
+	"unpinHomeRow": "Unpin",
+	"pinLimitReached": "You can pin up to {count} services",
+	"@pinLimitReached": { "placeholders": { "count": { "type": "int" } } },
+	"streamingRegion": "Streaming region",
+	"streamingRegionSubtitle": "Which country's catalogue to show",
+	"sourceHealth": "Source health",
+	"sourceHealthSubtitle": "Test which sources are working",
+	"sourceUpdates": "Source updates",
+	"sourceUpdatesSubtitle": "Notify when installed sources have updates",
+	"autoUpdateExtensions": "Auto-update extensions",
+	"autoUpdateExtensionsSubtitle": "Update installed sources automatically on launch",
+	"playback": "Playback",
+	"playbackSubtitle": "Quality, autoplay, speed",
+	"reader": "Reader",
+	"readerSubtitle": "Manga & novel reading defaults",
+	"history": "History",
+	"historySubtitle": "Shows you've watched",
+	"downloads": "Downloads",
+	"downloadsSubtitle": "Manage your downloaded episodes",
+	"downloadsSubtitleTv": "Watch offline",
+	"storage": "Storage",
+	"storageSubtitle": "Manage space used by the app",
+	"torrents": "Torrents",
+	"torrentsSubtitle": "Streaming & data settings",
+	"appearance": "Appearance",
+	"appearanceSubtitle": "Accent colour, poster badges",
+	"searchLayout": "Search layout",
+	"searchLayoutSubtitle": "How cross-source results are shown",
+	"searchLayoutBlurb": "How cross-source results are shown. Vertical = a grid per source; Horizontal = a scrolling row per source.",
+	"searchLayoutVertical": "Vertical (grid)",
+	"searchLayoutHorizontal": "Horizontal (rows)",
+	"batchDownloadStyle": "Batch download style",
+	"batchDownloadStyleSubtitle": "How the multi-episode sheet looks",
+	"batchDownloadStyleBlurb": "The sheet shown when you download a whole season. Both download exactly the same — only the picker looks different.",
+	"batchDownloadClassic": "Classic",
+	"batchDownloadClassicBlurb": "The full sheet with a per-episode thumbnail grid.",
+	"batchDownloadMinimal": "Minimal",
+	"batchDownloadMinimalBlurb": "A number wheel — pick how many episodes to grab.",
+	"notifications": "Notifications",
+	"notificationsSubtitle": "New-episode alerts for subscribed shows",
+	"dns": "DNS",
+	"dnsSubtitle": "Bypass ISP blocks on CS sources",
+	"dnsBlurb": "Encrypted DNS for CloudStream sources — helps bypass ISP blocking. Off = your normal connection.",
+	"dnsOffTvSubtitle": "Off · bypass ISP blocks on CS sources",
+	"privacy": "Privacy",
+	"privacySubtitle": "NSFW sources",
+	"shareLogs": "Share logs",
+	"shareLogsSubtitle": "Send a diagnostic log to help fix an issue",
+	"sendingReport": "Sending report…",
+	"reportSent": "Report sent",
+	"reportSentBody": "Thanks. If you tell us what happened, quote this code: {ref}",
+	"@reportSentBody": {
+		"placeholders": {
+			"ref": { "type": "String" }
+		}
+	},
+	"about": "About",
+	"versionLabel": "v{version}",
+	"@versionLabel": {
+		"placeholders": {
+			"version": {
+				"type": "String"
+			}
+		}
+	},
+	"contributors": "Contributors",
+	"website": "Website",
+	"communityChat": "Community chat",
+	"joinTheServer": "Join the server",
+	"viewTheSourceCode": "View the source code",
+	"howItWorks": "How it works",
+	"howItWorksSubtitle": "New here? A quick guide",
+	"checkForUpdates": "Check for updates",
+	"checkForUpdatesSubtitle": "Get the latest version from GitHub",
+	"checkingForUpdates": "Checking for updates…",
+	"betaUpdates": "Beta updates",
+	"betaUpdatesSubtitle": "Get pre-release builds early — may be unstable",
+	"supportTheApp": "Support the app",
+	"buyMeACoffee": "Buy me a coffee",
+	"leadDeveloper": "Lead Developer",
+	"addCloudStreamRepository": "Add CloudStream repository",
+	"installCloudStreamSources": "Install CloudStream sources",
+	"connectionsTvSubtitle": "AniList, MyAnimeList, Simkl",
+	"profile": "Profile",
+	"profileLock": "Profile lock",
+	"profileLockSubtitle": "Ask for a PIN before opening this profile",
+	"unlockProfile": "Unlock profile",
+	"enterProfilePin": "Enter the PIN for {name}",
+	"wrongPin": "Wrong PIN, try again",
+	"setProfilePin": "Set profile PIN",
+	"confirmProfilePin": "Confirm PIN",
+	"pinMismatch": "PINs do not match",
+	"pinTooShort": "Use at least 4 characters",
+	"changeProfilePin": "Change PIN",
+	"removeProfileLock": "Remove lock",
+	"useFingerprint": "Use fingerprint",
+	"changeProfile": "Change profile?",
+	"chooseWhoIsWatching": "Choose who is watching.",
+	"home": "Home",
+	"myList": "My List",
+	"schedule": "Schedule",
+	"pressBackAgainToExit": "Press BACK again to exit",
+	"pressBackAgainToExitTv": "Press back again to exit",
+	"selectSource": "Select Source",
+	"accentWallpaper": "Wallpaper",
+	"accentCoral": "Coral",
+	"accentBlue": "Blue",
+	"accentViolet": "Violet",
+	"accentEmerald": "Emerald",
+	"accentAmber": "Amber",
+	"accentRose": "Rose",
+	"accentCyan": "Cyan",
+	"accentCrimson": "Crimson",
+	"shaderOff": "Off",
+	"shaderOffDesc": "No enhancement",
+	"shaderSharpen": "Sharpen",
+	"shaderSharpenDesc": "Restore detail — best for clean sources",
+	"shaderDeblur": "De-blur",
+	"shaderDeblurDesc": "Softer restore — for blurry / soft sources",
+	"shaderDenoise": "Denoise",
+	"shaderDenoiseDesc": "Clean up grain — for compressed sources",
+	"shaderTierHigh": "High-end GPU",
+	"shaderTierHighDesc": "Heavier VL upscalers + HQ scaling — needs a strong GPU",
+	"shaderTierMid": "Mid-range GPU",
+	"shaderTierMidDesc": "Light upscalers + deband — smooth on most phones",
+	"playerInfoResolution": "Resolution",
+	"playerInfoSource": "Source",
+	"playerInfoQuality": "Quality",
+	"playerInfoVideoCodec": "Video codec",
+	"playerInfoAudioCodec": "Audio codec",
+	"playerInfoFrameRate": "Frame rate",
+	"playerInfoVideoBitrate": "Video bitrate",
+	"playerInfoBuffer": "Buffer",
+	"playerInfoDroppedFrames": "Dropped frames",
+	"playerInfoDecoder": "Decoder",
+	"playerInfoSpeed": "Speed",
+	"playerInfoAudioTrack": "Audio track",
+	"playerInfoSubtitleTrack": "Subtitle track",
+	"playerInfoAudioBoost": "Audio boost",
+	"statusPlanToWatch": "Plan to Watch",
+	"statusWatching": "Watching",
+	"statusCompleted": "Completed",
+	"statusPaused": "Paused",
+	"statusDropped": "Dropped",
+	"statusPlanning": "Planning",
+	"statusReading": "Reading",
+	"statusPlanToRead": "Plan to Read",
+	"providerHavingAMoment": "{name} is having a moment",
+	"@providerHavingAMoment": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"providerHavingAMomentBody": "It's not answering right now. Give it a minute — or switch metadata provider in Settings.",
+	"sourceNotAnswering": "{name} isn't answering",
+	"@sourceNotAnswering": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceNotAnsweringBody": "It may be down or blocking requests. Try again, or switch to another source from the top.",
+	"providerNeedsBreather": "{name} needs a breather",
+	"@providerNeedsBreather": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"providerNeedsBreatherBody": "We asked a bit too often. Try again in {seconds}s.",
+	"@providerNeedsBreatherBody": {
+		"placeholders": {
+			"seconds": {
+				"type": "int"
+			}
+		}
+	},
+	"showingWhatWeHave": "Might be down, or your network is blocking it. Here's what we already had.",
+	"titleLanguage": "Title language",
+	"titleLanguageSubtitle": "How AniList titles are shown",
+	"titleLanguageNative": "Native",
+	"homeRowsLayout": "Editing",
+	"homeRows": "Customise Home",
+	"homeRowsSubtitle": "Choose what shows on Home",
+	"homeRowsFromYourLists": "From your lists",
+	"homeRowsDiscover": "Discover",
+	"homeRowsHelp": "Drag to reorder. Turn a row off to hide it.",
+	"homeRowTrackerContinue": "Continue on {tracker}",
+	"@homeRowTrackerContinue": {
+		"placeholders": {
+			"tracker": {
+				"type": "String"
+			}
+		}
+	},
+	"trackerCaughtUp": "Caught up",
+	"homeRowNewEpisodes": "New Episodes",
+	"modeStreaming": "Streaming",
+	"modeManga": "Manga",
+	"modeNovel": "Novel",
+	"relativeToday": "Today",
+	"relativeYesterday": "Yesterday",
+	"relativeDaysAgo": "{count, plural, one {{count} day ago} other {{count} days ago}}",
+	"@relativeDaysAgo": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"relativeWeeksAgo": "{count, plural, one {{count} week ago} other {{count} weeks ago}}",
+	"@relativeWeeksAgo": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"relativeMonthsAgo": "{count, plural, one {{count} month ago} other {{count} months ago}}",
+	"@relativeMonthsAgo": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"relativeYearsAgo": "{count, plural, one {{count} year ago} other {{count} years ago}}",
+	"@relativeYearsAgo": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"bootErrorTitle": "Zangetsu didn't finish starting",
+	"bootErrorBody": "Something saved on this device is stopping it from opening. Nothing is lost — your account and anything synced to the cloud are safe.",
+	"resetAppData": "Reset app data",
+	"resetAppDataTitle": "Reset app data?",
+	"resetAppDataBody": "This clears what Zangetsu has saved on this device so it can start fresh.\n\nYour account and anything synced to the cloud are not touched — sign in again and your library comes back.",
+	"resetAppDataDone": "Close Zangetsu completely and open it again.",
+	"detailsCopied": "Details copied — send them to us",
+	"copyDetails": "Copy details",
+	"goodToHaveYouHere": "Good to have you here.",
+	"onboardingIntro": "Anime, manga and novels — all in one app, set up your way.",
+	"youChooseWhatsInside": "You choose what's inside",
+	"addTheSourcesYouWant": "Add the sources you want — here's how.",
+	"openProviders": "Open Providers",
+	"pickStreamingMangaOrNovels": "Pick streaming, manga or novels",
+	"pasteInARepositoryLink": "Paste in a repository link",
+	"browseAndGrab": "Browse it and grab what looks good",
+	"readyWhenYouAre": "Ready when you are.",
+	"addSourcesNow": "Add sources now",
+	"illDoItLater": "I'll do it later",
+	"howToUseTheApp": "How to use the app",
+	"aFewTapsToAnything": "A few taps to anything.",
+	"findSomething": "Find something",
+	"watchIt": "Watch it",
+	"ifItWontLoad": "If it won't load",
+	"saveForOffline": "Save for offline",
+	"commonQuestions": "Common questions",
+	"noCommunityContributorsYet": "No community contributors yet.",
+	"paged": "Paged",
+	"vertical": "Vertical",
+	"tapZonesReset": "Tap zones reset",
+	"noUPIAppFoundUPIIDCopiedPasteItInYourUPIApp": "No UPI app found — UPI ID copied, paste it in your UPI app",
+	"donateWithPayPal": "Donate with PayPal",
+	"payViaUPI": "Pay via UPI",
+	"copyUPIID": "Copy UPI ID",
+	"readingMode": "Reading mode",
+	"fit": "Fit",
+	"background": "Background",
+	"colourFilter": "Colour filter",
+	"orientationLock": "Orientation lock",
+	"openEpisodesIn": "Open episodes in",
+	"openingLayoutWatchPage": "Watch page",
+	"openingLayoutFullscreen": "Fullscreen",
+	"watchServer": "Server",
+	"watchUpNext": "Up next",
+	"watchAllEpisodes": "All episodes ({count})",
+	"@watchAllEpisodes": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"watchComments": "Comments",
+	"watchEpisodes": "Episodes",
+	"watchComingSoon": "Coming soon",
+	"watchAutoplay": "Auto-play",
+	"watchSeeMore": "See more",
+	"watchSeeLess": "See less",
+	"watchReverseOrder": "Reverse order",
+	"doublePageLandscape": "Double-page (landscape)",
+	"pairFacingPagesInALandscapeSpread": "Pair facing pages in a landscape spread",
+	"cropBorders": "Crop borders",
+	"trimNearUniformEdgeMarginsFromAPage": "Trim near-uniform edge margins from a page",
+	"preloadPages": "Preload pages",
+	"showPageNumber": "Show page number",
+	"keepScreenOn": "Keep screen on",
+	"readerFullscreen": "Fullscreen",
+	"tapZones": "Tap zones",
+	"whatTappingEachPartOfThePageDoes": "What tapping each part of the page does",
+	"font": "Font",
+	"addFont": "Add font",
+	"couldntAddFont": "Couldn't add that font",
+	"theme": "Theme",
+	"fontSize": "Font size",
+	"lineHeight": "Line height",
+	"margin": "Margin",
+	"justifyText": "Justify text",
+	"textDirection": "Text direction",
+	"paragraphSpacing": "Paragraph spacing",
+	"paginated": "Paginated",
+	"bookStylePagesInsteadOfAContinuousScroll": "Book-style pages instead of a continuous scroll",
+	"enableNSFWSources": "Enable NSFW sources?",
+	"showNSFWAniyomiSources": "Show NSFW Aniyomi sources?",
+	"incognitoMode": "Incognito mode",
+	"pauseHistoryTrackingDiscordPresence": "Pause history, tracking & Discord presence",
+	"enableNSFWSources2": "Enable NSFW sources",
+	"showSourcesMarked18": "Show sources marked 18+",
+	"showNSFWSources": "Show NSFW sources",
+	"adultAniyomiExtensions": "Adult Aniyomi extensions",
+	"opensubtitlesAPIKey": "OpenSubtitles API key",
+	"pasteYourKey": "Paste your key",
+	"createAFreeKeyAtOpensubtitlesComConsumers": "Create a free key at opensubtitles.com → Consumers.",
+	"shaderDownloadFailedCheckNetwork": "Shader download failed — check network",
+	"anime4kEnhancement": "Anime4K Enhancement",
+	"anime4kGPUTier": "Anime4K GPU tier",
+	"cacheCleared": "Cache cleared",
+	"videoBufferSize": "Video buffer size",
+	"videoBufferLength": "Video buffer length",
+	"playerInfoOverlay": "Player info overlay",
+	"defaultQuality": "Default quality",
+	"videoDecoder": "Video decoder",
+	"videoRenderer": "Video renderer",
+	"defaultAudio": "Default audio",
+	"defaultSpeed": "Default speed",
+	"doubleTapSkip": "Double-tap skip",
+	"closeConfirmation": "Close confirmation",
+	"megaskipDuration": "MegaSkip duration",
+	"defaultPlayer": "Default player",
+	"defaultAudioAnimeSubDub": "Default audio (anime sub/dub)",
+	"builtIn": "Built-in",
+	"playerControls": "Player controls",
+	"reorderOrHideTheButtonsOnThePlayerBar": "Reorder or hide the buttons on the player bar",
+	"resumePlayback": "Resume playback",
+	"continueFromWhereYouLeftOff": "Continue from where you left off",
+	"askBeforeJumping": "Ask before jumping",
+	"autoAddToMyList": "Auto-add to My List",
+	"addATitleToMyListWhenYouStartWatchingIt": "Add a title to My List when you start watching it",
+	"autoTrack": "Auto-track",
+	"confirm": "confirm",
+	"autoplayNextEpisode": "Autoplay next episode",
+	"autoSkipFillerEpisodes": "Auto-skip filler episodes",
+	"autoplayTrailer": "Autoplay trailer",
+	"playATitleSTrailerOnItsDetailPage": "Play a title's trailer on its detail page",
+	"playTrailersInHD": "Play trailers in HD",
+	"skipIntroButton": "Skip intro button",
+	"showSkipOpeningEndingOnAnimeWhenDetected": "Show Skip opening/ending on anime (when detected)",
+	"autoSkipOpening": "Auto-skip opening",
+	"jumpPastTheOPOnItsOwnNoTap": "Jump past the OP on its own, no tap",
+	"autoSkipRecap": "Auto-skip recap",
+	"jumpPastThePreviouslyOnRecapNoTap": "Jump past the \"previously on\" recap, no tap",
+	"autoSkipEnding": "Auto-skip ending",
+	"jumpPastTheEDOnItsOwnNoTap": "Jump past the ED on its own, no tap",
+	"megaskipButton": "MegaSkip button",
+	"aJumpForwardButtonInThePlayerAnyVideo": "A jump-forward button in the player (any video)",
+	"seekButton": "Show video seek buttons",
+	"seekButtonDescription": "Show forward and backward seek buttons in the player",
+	"seekButtonDuration": "Seek Duration",
+	"selectSeekButtonDurationDescription": "Select the seek duration for the seek buttons",
+	"nativeTVPlayer": "Native TV player",
+	"tvDecoderMode": "TV decoder priority",
+	"tvDecoderHardwareOnly": "Hardware only",
+	"tvDecoderHardwareFirst": "Hardware first (software fallback)",
+	"tvDecoderSoftwareFirst": "Software first (hardware fallback)",
+	"softwareAudioDolbyDTS": "Software audio (Dolby/DTS)",
+	"seekPreviewOnline": "Seek preview (online)",
+	"thumbnailsWhileScrubbingStreamsCostsExtraData": "Thumbnails while scrubbing streams — costs extra data",
+	"inAppMiniPlayer": "In-app mini-player",
+	"inAppMiniPlayerSubtitle": "Keep watching while browsing Zangetsu. Pinch to resize.",
+	"autoPictureInPicture": "Auto picture-in-picture",
+	"shrinkToAFloatingWindowWhenYouLeaveTheApp": "Shrink to a floating window when you leave the app",
+	"showQualityLabel": "Show quality label",
+	"plainQualityTextEG1080pOnTheTopBarRight": "Plain quality text (e.g. 1080p) on the top-bar right",
+	"gestureControls": "Gesture controls",
+	"swipeLeftForBrightnessRightForVolume": "Swipe left for brightness, right for volume",
+	"swipeToSeek": "Swipe to seek",
+	"dragLeftOrRightAcrossTheVideoToScrub": "Drag left or right across the video to scrub",
+	"holdFor2Speed": "Hold for 2× speed",
+	"longPressTheVideoToPlayAt2WhileHeld": "Long-press the video to play at 2× while held",
+	"clearImageVideoCache": "Clear image & video cache",
+	"styledSubtitlesLibass": "Styled subtitles (libass)",
+	"subtitleStyle": "Subtitle style",
+	"requiredForOnlineSubtitleSearch": "Required for online subtitle search",
+	"subtitleLanguage": "Subtitle language",
+	"autoDownloadSubtitles": "Auto-download subtitles",
+	"whenTheSourceHasNoSubtitleInYourLanguage": "When the source has no subtitle in your language",
+	"autoTranslateSubtitles": "Auto-translate subtitles",
+	"translateToYourLanguageOnPlayWhenTheSourceHasNone": "Translate to your language on play (when the source has none)",
+	"translateSubtitlesTo": "Translate subtitles to",
+	"pickALanguage": "Pick a language",
+	"customColour": "Custom colour",
+	"materialYou": "Material You",
+	"coloursFromYourWallpaper": "Colours from your wallpaper",
+	"pureBlackBackground": "Pure black background",
+	"trueBlackForOLED": "True black for OLED",
+	"posterBadges": "Poster badges",
+	"qualityAndSubDubBadges": "Score, quality and Sub/Dub badges",
+	"animateLists": "Animate lists",
+	"cardsFadeInAsYouScroll": "Cards fade in as you scroll",
+	"animationStyle": "Animation style",
+	"turnOffMaterialYouToPickAColourYourself": "Turn off Material You to pick a colour yourself",
+	"downloadsZangetsu": "Downloads › Zangetsu",
+	"removableDrive": "Removable drive",
+	"chooseFolder": "Choose folder…",
+	"resetToDefault": "Reset to default",
+	"connected": "Connected",
+	"imageCacheCleared": "Image cache cleared",
+	"providerCacheCleared": "Provider cache cleared",
+	"clearImageCache": "Clear image cache",
+	"clearProviderCache": "Clear provider cache",
+	"showTitleE2": "Show title · E2",
+	"pinned": "Pinned",
+	"exoplayerSpikeDev": "ExoPlayer spike (dev)",
+	"sp0TestSurfaceViewPlaybackSmoothness": "SP0 — test SurfaceView playback smoothness",
+	"pasteDiscordToken": "Paste Discord token",
+	"yourDiscordUserToken": "Your Discord user token",
+	"pasteToken": "Paste token",
+	"useMobileDataForTorrents": "Use mobile data for torrents",
+	"discordConnected": "Discord connected",
+	"disconnectDiscord": "Disconnect Discord?",
+	"notConfigured": "Not configured",
+	"aDiscordApplicationIDMustBeSetInTheBuildFirst": "A Discord Application ID must be set in the build first.",
+	"richPresence": "Rich Presence",
+	"showWhatYouReWatchingOnYourProfile": "Show what you're watching on your profile",
+	"signInToLinkYourAccount": "Sign in to link your account",
+	"autoSync": "Auto-sync",
+	"disconnectingHereOnlySignsThisTrackerOutOnTheTVYourPhoneStaysConnected": "Disconnecting here only signs this tracker out on the TV — your phone stays connected.",
+	"continueWatching": "Continue Watching",
+	"continueReading": "Continue Reading",
+	"seeAll": "See all",
+	"libraryLabel": "Library",
+	"sortBy": "Sort by",
+	"newEpisodeBadges": "New episode badges",
+	"comingSoonShort": "Soon",
+	"newCategory": "New category",
+	"personaGym": "Persona, Gym, …",
+	"deleteCategory": "Delete category",
+	"yourTitlesStayOnlyTheLabelGoes": "Your titles stay — only the label goes",
+	"renameCategory": "Rename category",
+	"manageTrackers": "Manage trackers",
+	"trackers": "Trackers",
+	"showLabel": "Show",
+	"couldnTLoadPullToRefresh": "Couldn’t load — pull to refresh",
+	"noTitlesInThisList": "No titles in this list",
+	"signInToBuildYourList": "Sign in to build your list",
+	"titlesYouAddAppearHere": "Titles you add appear here",
+	"couldnTLoadTryAgainFromSettings": "Couldn’t load — try again from Settings",
+	"search2": "Search…",
+	"voiceSearch": "Voice search",
+	"voiceSearchListening": "Listening…",
+	"voiceSearchPreparing": "Getting ready…",
+	"voiceSearchProcessing": "Finding the words…",
+	"voiceSearchPermission": "Allow microphone access to use voice search.",
+	"voiceSearchSpeechPermission": "Allow speech recognition in Settings to use voice search.",
+	"voiceSearchTypingAvailable": "You can still type your search.",
+	"voiceSearchServiceNotice": "Voice recognition uses your device’s speech service.",
+	"voiceSearchFailed": "Voice search failed. Please try again.",
+	"voiceSearchNoMatch": "Couldn’t hear a title. Please try speaking again.",
+	"allSources": "All sources",
+	"currentSource": "Current source",
+	"searchFailedTryAgain": "Search failed — try again",
+	"searchForSomethingToWatch": "Search for something to watch",
+	"recentSearches": "Recent searches",
+	"clearSearchHistory": "Clear search history",
+	"checkTheSpellingOrTryADifferentTitle": "Check the spelling or try a different title.",
+	"browseSources": "Browse sources",
+	"thisSourceHasNoFilters": "This source has no filters",
+	"searchIn": "Search in",
+	"filters": "Filters",
+	"sourceFilters": "Source filters",
+	"clearFilters": "Clear filters",
+	"topPicks": "Top picks",
+	"anime": "Anime",
+	"moviesSeries": "Movies & Series",
+	"noSourcesInstalled": "No sources installed",
+	"fromYourResults": "· from your results",
+	"any": "Any",
+	"someSourcesDonTProvideGenres": "some sources don't provide genres",
+	"searchInSources": "Search in sources",
+	"turnAllOff": "Turn all off",
+	"extensionsUpdated": "Extensions updated",
+	"incognito": "Incognito",
+	"reconnectToSync": "Reconnect to sync",
+	"yourSessionExpiredTapToSignInAndSyncYourLibrary": "Your session expired — tap to sign in and sync your library.",
+	"solveCloudflare": "Solve Cloudflare",
+	"switchSource": "Switch source",
+	"moviesTV": "Movies & TV",
+	"couldnTLoadComingSoonPullToRefresh": "Couldn't load coming soon — pull to refresh.",
+	"streamURL": "Stream URL",
+	"exoplayerSurfaceViewSpikeSP0": "ExoPlayer SurfaceView spike (SP0)",
+	"episodes": "Episodes",
+	"season": "Season",
+	"jumpToEpisode": "Jump to episode…",
+	"preferredLanguage": "Preferred language…",
+	"searchOnline": "Search online…",
+	"onlineSubtitles": "Online subtitles",
+	"audioSubs": "Audio & Subs",
+	"nextEpisode": "Next Episode",
+	"colour": "Colour",
+	"snapshot": "Snapshot",
+	"sleepTimer": "Sleep timer",
+	"pictureInPicture": "Picture-in-picture",
+	"switchPlayer": "Switch Player",
+	"cast": "Cast",
+	"playbackStats": "Playback stats",
+	"sleepTimerOn": "Sleep timer on",
+	"lockControls": "Lock controls",
+	"chat": "Chat",
+	"previousEpisode": "Previous episode",
+	"nextEpisode2": "Next episode",
+	"translated": "Translated",
+	"thisSourceCanTBeCastTryAnotherSource": "This source can't be cast — try another source.",
+	"rewind10Seconds": "Rewind 10 seconds",
+	"forward10Seconds": "Forward 10 seconds",
+	"stopCasting": "Stop casting",
+	"usingTheBuiltInPlayerForThisSource": "Using the built-in player for this source.",
+	"closeVideo": "Close video?",
+	"areYouSureYouWantToCloseTheVideo": "Are you sure you want to close the video?",
+	"downloadInSettings": "Download in Settings",
+	"getTheAnime4KShaders06MBThenTurnItOn": "Get the Anime4K shaders (~0.6 MB), then turn it on",
+	"gpuTIER": "GPU TIER",
+	"endOfEpisode": "End of episode",
+	"closeAppWhenTimerEnds": "Close app when timer ends",
+	"exitTheAppToSaveBattery": "Exit the app to save battery",
+	"playNow": "Play now",
+	"skipRecap": "Skip recap",
+	"unlockControls": "Unlock controls",
+	"tapToUnlock": "Tap to unlock",
+	"subtitleDelay": "Subtitle delay",
+	"audioDelay": "Audio delay",
+	"androidPlayer": "Android Player",
+	"androidPlayerUnavailable": "Android Player could not start",
+	"audioNormalization": "Audio normalization",
+	"searchSubtitlesOnline": "Search subtitles online",
+	"loadFromFile": "Load from file…",
+	"translateSubtitles": "Translate subtitles…",
+	"language": "Language:",
+	"movieOrShowTitle": "Movie or show title",
+	"theQuickBrownFox": "The quick brown fox",
+	"seekBar": "Seek bar",
+	"autoScrollSettings": "Auto-scroll settings",
+	"autoScroll": "Auto-scroll",
+	"touchThePageToPauseItPicksUpAgainWhenYouLetGo": "Touch the page to pause — it picks up again when you let go.",
+	"floatingButton": "Floating button",
+	"nextChapter": "Next chapter",
+	"orKeepPulling": "or keep pulling",
+	"thatSTheLastChapter": "That's the last chapter.",
+	"readerSettings": "Reader settings",
+	"noOtherChaptersLoadedYet": "No other chapters loaded yet",
+	"chapters": "Chapters",
+	"direction": "Direction",
+	"autoWebtoonMode": "Auto webtoon mode",
+	"pullToChangeChapter": "Pull to change chapter",
+	"volumeKeysTurnPages": "Volume keys turn pages",
+	"invertVolumeKeys": "Invert volume keys",
+	"brightness": "Brightness",
+	"previousChapter": "Previous chapter",
+	"thisTitle": "This title",
+	"nextChapter2": "Next chapter →",
+	"textSize": "Text size",
+	"appliesStraightAway": "Applies straight away",
+	"left": "Left",
+	"justify": "Justify",
+	"ltr": "LTR",
+	"rtl": "RTL",
+	"letterSpacing": "Letter spacing",
+	"wordSpacing": "Word spacing",
+	"alignment": "Alignment",
+	"a": "A",
+	"searchEpisodes": "Search episodes",
+	"titleOrEpisodeNumber": "Title or episode number",
+	"failedToLoadThisTitle": "Failed to load this title",
+	"offlineTitle": "You're offline",
+	"offlineBody": "Check your connection and try again.",
+	"changeStatus": "Change status",
+	"tracking": "Tracking",
+	"noEpisodesAvailableFromThisSource": "No episodes available from this source",
+	"episodesNotYetAired": "Episodes not yet aired — check back later",
+	"noEpisodesMatchYourSearch": "No episodes match your search",
+	"everyChapterIsAlreadyDownloaded": "Every chapter is already downloaded",
+	"downloadChapters": "Download chapters",
+	"thisWillTakeAWhileAndUseALotOfStorage": "This will take a while and use a lot of storage",
+	"findEpisode": "Find episode",
+	"findChapter": "Find chapter",
+	"refreshChapters": "Refresh chapters",
+	"refreshEpisodes": "Refresh episodes",
+	"reverseList": "Reverse list",
+	"seasons": "Seasons",
+	"goToEpisode": "Go to episode",
+	"episodeNumber": "Episode number",
+	"cancelDownload": "Cancel download",
+	"downloaded": "Downloaded",
+	"downloadChapter": "Download chapter",
+	"deleteDownload": "Delete download",
+	"resumeDownload": "Resume download",
+	"status": "Status",
+	"year": "Year",
+	"studio": "Studio",
+	"genres": "Genres",
+	"synopsis": "Synopsis",
+	"readMore": "Read more",
+	"downloadChooseServer": "Download · choose server",
+	"noDownloadSourcesFound": "No download sources found",
+	"audio": "Audio",
+	"noEpisodesMatch": "No episodes match",
+	"selectEpisodes": "Select episodes",
+	"startFrom": "Start from",
+	"jumpToEpisode2": "Jump to episode",
+	"downloadEpisodes": "Download episodes",
+	"noEpisodes": "No episodes",
+	"dub2": "dub",
+	"autoBestAvailable": "Auto · best available",
+	"linksReloaded": "Links reloaded",
+	"noSourcesFoundForThisEpisode": "No sources found for this episode",
+	"starring": "Starring",
+	"creators": "Creators",
+	"notify": "Notify",
+	"stopAlerts": "Stop alerts",
+	"trackedEditStatusScoreProgress": "Tracked — edit status, score & progress",
+	"openSourceSite": "Open source site",
+	"signInToSource": "Sign in",
+	"welcomeBack": "Welcome back",
+	"signInToSyncYourListAcrossDevices": "Sign in to sync your list across devices.",
+	"logIn": "Log in",
+	"passwordMustBeAtLeast8Characters": "Password must be at least 8 characters",
+	"createAccount": "Create account",
+	"saveYourListAndContinueWatchingAnywhere": "Save your list and continue watching anywhere.",
+	"notSignedIn": "Not signed in",
+	"haveTheApp": "Have the app?",
+	"openZangetsuOnYourNphoneAndScan": "Open Zangetsu on your\\nphone and scan",
+	"noApp": "No app?",
+	"resetPassword": "Reset password",
+	"youExampleCom": "you@example.com",
+	"sendLink": "Send link",
+	"email": "Email",
+	"password": "Password",
+	"forgotPassword": "Forgot password?",
+	"name": "Name",
+	"password8Characters": "Password (8+ characters)",
+	"editName": "Edit name",
+	"yourName": "Your name",
+	"couldnTUpdateYourName": "Couldn't update your name",
+	"pairATV": "Pair a TV",
+	"addPhoto": "Add photo",
+	"backUpBeforeLoggingOut": "Back up before logging out?",
+	"logOutAnyway": "Log out anyway",
+	"reconnect": "Reconnect",
+	"signInWithYourPhone": "Sign in with your phone",
+	"onTheZangetsuAppOnYourPhoneOpenNPairATVAndEnterThisCodeOrScanTheQR": "On the Zangetsu app on your phone, open\\n\"Pair a TV\" and enter this code — or scan the QR.",
+	"signingIn": "Signing in…",
+	"getANewCode": "Get a new code",
+	"sendTrackers": "Send trackers",
+	"chooseTrackersToSend": "Choose trackers to send",
+	"sendToTV": "Send to TV",
+	"signInToYourAccountFirstNthenPairYourTV": "Sign in to your account first,\\nthen pair your TV.",
+	"enterTheCodeFromYourTV": "Enter the code from your TV",
+	"openZangetsuOnYourTVAndSignInWithYourPhoneToSeeIt": "Open Zangetsu on your TV and sign in with your phone to see it.",
+	"abcd2345": "ABCD 2345",
+	"thisTVWillSignIntoYourAccountYouCanSignItOutLater": "This TV will sign into your account. You can sign it out later.",
+	"alsoSendYourTrackersAniListMyAnimeListSimkl": "Also send your trackers (AniList, MyAnimeList, Simkl)",
+	"yourTVIsSignedIn": "Your TV is signed in",
+	"itShouldSwitchToYourAccountInAMoment": "It should switch to your account in a moment.",
+	"backedUpToCloud": "Backed up to cloud",
+	"couldnTSaveTheBackupFileStoragePermissionMayBeNeeded": "Couldn't save the backup file — storage permission may be needed.",
+	"noCloudBackupFound": "No cloud backup found",
+	"thatFileIsnTAValidBackup": "That file isn't a valid backup.",
+	"pickABackup": "Pick a backup",
+	"couldnTReadThatBackupFile": "Couldn't read that backup file.",
+	"restoreComplete": "Restore complete",
+	"reopenZangetsuToSeeRestoredLibrarySources": "Reopen Zangetsu to see restored library & sources.",
+	"saveToAFile": "Save to a file",
+	"saveABackupFileToYourDownloadsFolder": "Save a backup file to your Downloads folder",
+	"backUpToCloud": "Back up to cloud",
+	"saveACopyToYourAccountNeedsSignIn": "Save a copy to your account · needs sign-in",
+	"restoreFromAFile": "Restore from a file",
+	"pickABackupFileYouSavedEarlier": "Pick a backup file you saved earlier",
+	"restoreFromCloud": "Restore from cloud",
+	"bringBackYourLatestCloudBackup": "Bring back your latest cloud backup",
+	"episodesYouDownloadAppearHere": "Episodes you download appear here",
+	"deleteAllEpisodes": "Delete all episodes",
+	"deleteAllDownloads": "Delete all downloads?",
+	"deleteAll": "Delete all",
+	"changeDownloadFolder": "Change download folder",
+	"savingTo": "Saving to",
+	"needsAFileManagerAppOnTheTV": "Needs a file-manager app on the TV",
+	"downloadLocation": "Download location",
+	"novelChaptersYouDownloadAppearHere": "Novel chapters you download appear here",
+	"stopDownloading": "Stop downloading?",
+	"keepGoing": "Keep going",
+	"stopAll": "Stop all",
+	"searchDownloads": "Search downloads",
+	"deleteAllChapters": "Delete all chapters",
+	"deleteAllChapters2": "Delete all chapters?",
+	"chapter": "Chapter",
+	"downloadSettings": "Download settings",
+	"parallelDownloads": "Parallel downloads",
+	"connectionsPerDownload": "Connections per download",
+	"novels": "Novels",
+	"noDownloadsMatchYourSearch": "No downloads match your search",
+	"collapseAll": "Collapse all",
+	"requestedControl": "Requested control",
+	"noParticipantsYet": "No participants yet",
+	"guest": "Guest",
+	"wantsControl": "Wants control",
+	"giveControl": "Give control",
+	"hostControlsPlayback": "Host controls playback",
+	"requestControl": "Request control",
+	"inviteCopied": "Invite copied",
+	"roomChat": "Room Chat",
+	"noMessagesYet": "No messages yet",
+	"message": "Message…",
+	"invite": "Invite",
+	"watchTogether": "Watch Together",
+	"createARoom": "Create a room",
+	"joinWithACode": "Join with a code",
+	"roomNotFound": "Room not found",
+	"enterRoomCode": "Enter room code",
+	"eGABC234": "e.g. ABC234",
+	"hostIsChoosing": "Host is choosing…",
+	"youLlStartWatchingAutomaticallyWhenTheHostPlaysSomething": "You'll start watching automatically when the host plays something.",
+	"participants": "Participants",
+	"signInToUseWatchParty": "Sign in to use Watch Party",
+	"youReAlreadyInAParty": "You're already in a party",
+	"watchTogether2": "Watch together",
+	"createAPartyAndInviteFriendsOrJoinAnExistingOneWithACode": "Create a party and invite friends, or join an existing one with a code.",
+	"aniyomiIsnTAvailableOnThisDevice": "Aniyomi isn't available on this device.",
+	"installed": "Installed",
+	"repositories": "Repositories",
+	"languages": "Languages",
+	"addAniyomiRepo": "Add Aniyomi repo",
+	"noAniyomiSourcesInstalled": "No Aniyomi sources installed.",
+	"removeRepo": "Remove repo?",
+	"noAniyomiReposAddedYetNPressAddAniyomiRepoToAddOne": "No Aniyomi repos added yet.\\nPress \"Add Aniyomi repo\" to add one.",
+	"addRepository": "Add repository",
+	"searchNovelSources": "Search novel sources",
+	"noSourcesInstalledYet": "No sources installed yet.",
+	"addNovelRepo": "Add novel repo",
+	"removeRepository": "Remove repository",
+	"noSourcesInThisRepo": "No sources in this repo.",
+	"zangetsuProviders": "Zangetsu providers",
+	"addRepo": "Add repo",
+	"noProvidersInstalled": "No providers installed.",
+	"noSourcesInThisRepoYet": "No sources in this repo yet.",
+	"leaveBlankToUseTheRepoSOwnName": "Leave blank to use the repo's own name",
+	"addCloudStreamRepo": "Add CloudStream repo",
+	"noCloudStreamSourcesInstalled": "No CloudStream sources installed.",
+	"cloudstream": "cloudstream",
+	"sourceSettings": "Source settings",
+	"otherSettings": "Other settings",
+	"otherSettingsSubtitle": "This source has settings we can't show here yet",
+	"sourceDomain": "Source domain",
+	"sourceDomainHint": "Leave blank to use the source's own domain.",
+	"resetSourceDataConfirm": "Reset {name}'s saved data? This clears its saved settings, login and cookies. Your list, history and downloads stay untouched.",
+	"@resetSourceDataConfirm": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"removeRepository2": "Remove repository?",
+	"removeThisRepositoryAndItsSources": "Remove this repository and its sources?",
+	"removed": "Removed",
+	"alreadyUpToDate": "Already up to date",
+	"removeRepo2": "Remove repo",
+	"noInstallableSourcesFoundInThisRepo": "No installable sources found in this repo.",
+	"thisRemovesTheSourceFromYourInstalledList": "This removes the source from your installed list.",
+	"addCSRepo": "Add CS repo",
+	"cloudstreamIsnTAvailableOnThisDevice": "CloudStream isn't available on this device.",
+	"checkUpdates": "Check updates",
+	"pasteACloudStreamRepositoryURL": "Paste a CloudStream repository URL.",
+	"reTest": "Re-test",
+	"noEnabledSourcesToTest": "No enabled sources to test.",
+	"notSearched": "Not searched",
+	"thisSourceHasNoSettings": "This source has no settings",
+	"resetToDefaults": "Reset to defaults",
+	"providerSettings": "Provider settings",
+	"openThisSourceSOwnSettingsEGServerLanguage": "Open this source's own settings (e.g. server, language)",
+	"addZangetsuRepo": "Add Zangetsu repo",
+	"theProviderWillBeRemovedFromYourInstalledSources": "The provider will be removed from your installed sources.",
+	"addMihonRepo": "Add Mihon repo",
+	"noMihonReposAddedYetNTapAddMihonRepoToAddOne": "No Mihon repos added yet.\\nTap \"Add Mihon repo\" to add one.",
+	"n1Update": "1 update",
+	"noExtensionsFoundInThisRepo": "No extensions found in this repo.",
+	"thisRemovesTheExtensionFromYourInstalledSources": "This removes the extension from your installed sources.",
+	"noMihonSourcesInstalled": "No Mihon sources installed.",
+	"noAniyomiReposAddedYetNTapAddAniyomiRepoToAddOne": "No Aniyomi repos added yet.\\nTap \"Add Aniyomi repo\" to add one.",
+	"clearAll": "Clear all",
+	"nothingWatchedYet": "Nothing watched yet",
+	"nothingReadYet": "Nothing read yet",
+	"checkingForNewEpisodes": "Checking for new episodes…",
+	"checkNow": "Check now",
+	"turnOff": "Turn off",
+	"joinBetaUpdates": "Join beta updates?",
+	"joinBeta": "Join beta",
+	"whatSNew": "What's new",
+	"categories": "Categories",
+	"moviesSeries2": "Movies/Series",
+	"longPressASourceToPinItToTheTop": "Long-press a source to pin it to the top",
+	"searchSources": "Search sources",
+	"justLook": "Just look",
+	"moveProgressHere": "Move progress here",
+	"newAniListList": "New AniList list",
+	"rewatchingFavourites": "Rewatching, Favourites, …",
+	"anilistCustomLists": "AniList custom lists",
+	"savedToYourAniListAccount": "Saved to your AniList account",
+	"newList": "New list",
+	"createsItOnAniList": "Creates it on AniList",
+	"yourTrackersDisagree": "Your trackers disagree",
+	"applyingSetsThemAllToTheNumberBelow": "Applying sets them all to the number below.",
+	"wrongTitleChangeMatch": "Wrong title?  Change match",
+	"searchTheCorrectTitle": "Search the correct title…",
+	"noMatchesFound": "No matches found",
+	"removeFromMyList": "Remove from My List",
+	"details": "Details",
+	"noDescriptionAvailable": "No description available.",
+	"playWith": "Play with…",
+	"playMirror": "Play mirror",
+	"chooseLinkFirst": "Choose link before playing",
+	"chooseLinkFirstSubtitle": "Show the link list every time you play an episode",
+	"chooseTheSourceBeforeItStarts": "Choose the source before it starts",
+	"reloadLinks": "Reload links",
+	"fetchFreshStreamsIfPlaybackKeepsFailing": "Fetch fresh streams if playback keeps failing",
+	"alsoUpdatesYourConnectedTrackers": "Also updates your connected trackers",
+	"markThisAndAllAboveAsWatched": "Mark this and all above as watched",
+	"playThisEpisodeWith": "Play this episode with",
+	"builtInPlayer": "Built-in player",
+	"mpvPlayer": "mpv",
+	"otherApps": "Other apps",
+	"seeAll2": "See All",
+	"webView": "WebView",
+	"openInBrowser": "Open in browser",
+	"markAsRead": "Mark as read",
+	"copyLink": "Copy link",
+	"removeTracking": "Remove tracking",
+	"noTrackersConnectedNConnectOneInSettingsConnections": "No trackers connected.\\nConnect one in Settings → Connections.",
+	"syncAllAtOnce": "Sync all at once",
+	"addTracking": "Add tracking",
+	"addToYourList": "Add to your list",
+	"removeFromList": "Remove from list",
+	"customLists": "Custom lists",
+	"addToSeries": "Add to series",
+	"noSeries": "No series",
+	"newSeries": "New series",
+	"deleteSeries": "Delete series",
+	"deleteSeriesConfirm": "Delete this series? Your titles stay on My List.",
+	"notInAny": "Not in any",
+	"status2": "STATUS",
+	"applyChanges": "Apply changes",
+	"navigationBar": "Navigation bar",
+	"navigationBarSubtitle": "Which tabs show, and their order",
+	"navDockBehavior": "Dock behavior",
+	"keepDockExpanded": "Keep dock expanded",
+	"keepDockExpandedSubtitle": "Keep the labels visible while scrolling",
+	"connectedCount": "{count} connected",
+	"@connectedCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"syncLibraryAlreadySynced": "Your library is already synced to this account.",
+	"syncLibraryPushed": "Synced {history} history + {list} list items to your account.",
+	"@syncLibraryPushed": {
+		"placeholders": {
+			"history": {
+				"type": "int"
+			},
+			"list": {
+				"type": "int"
+			}
+		}
+	},
+	"navTabsOnBar": "On the bar · {count}/{max}",
+	"@navTabsOnBar": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			},
+			"max": {
+				"type": "int"
+			}
+		}
+	},
+	"episodeAirsIn": "Ep {episode} · in {when}",
+	"@episodeAirsIn": {
+		"placeholders": {
+			"episode": {
+				"type": "int"
+			},
+			"when": {
+				"type": "String"
+			}
+		}
+	},
+	"duration": "Duration",
+	"score": "Score",
+	"popularity": "Popularity",
+	"favourites": "Favourites",
+	"sourceMaterial": "Source",
+	"country": "Country",
+	"aired": "Aired",
+	"nativeTitle": "Native title",
+	"alsoKnownAs": "Also known as",
+	"tags": "Tags",
+	"showSpoilerTags": "{count, plural, one{Show # spoiler tag} other{Show # spoiler tags}}",
+	"@showSpoilerTags": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"navTabsSwitcher": "Mode switcher",
+	"navTabsSwitcherWhy": "Takes the middle slot",
+	"navTabsOpensOn": "Opens on launch",
+	"navTabsNotShown": "Not shown",
+	"navTabsEveryTabOnBar": "Every tab is on the bar.",
+	"searchMovesToHomeInZMode": "Search moves to the top of Home in Z Mode.",
+	"navTabsHelp": "Drag to reorder. {minTabs}–{maxTabs} tabs fit on the bar, with the mode switcher taking the middle slot.\n\nProfile is pinned because it is the only way into Settings — hiding it would leave no way back to this screen. Schedule only appears in Streaming mode; there is no airing schedule to show while you are reading.",
+	"@navTabsHelp": {
+		"placeholders": {
+			"minTabs": {
+				"type": "int"
+			},
+			"maxTabs": {
+				"type": "int"
+			}
+		}
+	},
+	"navTabsStreamingOnly": "Streaming only",
+	"navTabsRemove": "Remove",
+	"navTabsKeepMinTabs": "Keep at least {min} tabs",
+	"@navTabsKeepMinTabs": {
+		"placeholders": {
+			"min": {
+				"type": "int"
+			}
+		}
+	},
+	"navTabsAdd": "Add",
+	"navTabsBarFull": "The bar is full",
+	"filterShowResults": "{count, plural, one{Show # result} other{Show # results}}",
+	"@filterShowResults": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"addedCloudStreamSourcesCount": "Added — {count} CloudStream source(s) available",
+	"@addedCloudStreamSourcesCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"failedToAddRepository": "Failed to add repository: {error}",
+	"@failedToAddRepository": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"repositoryUrlLabel": "Repository URL",
+	"noResultsFor": "No results for \"{query}\"",
+	"@noResultsFor": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"yourSavedTitles": "Your saved titles",
+	"myListPlusTrackers": "My List + {count} {count, plural, one{tracker} other{trackers}}",
+	"@myListPlusTrackers": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"sort": "Sort",
+	"shuffle": "Shuffle",
+	"giveItAName": "Give it a name",
+	"youAlreadyHaveThatOne": "You already have that one",
+	"thatNameIsTaken": "That name is taken",
+	"notConnected": "Not connected",
+	"connectedWithViewer": "Connected · {name}",
+	"@connectedWithViewer": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"allTypes": "All types",
+	"nothingHereInThisFilter": "Nothing here in this filter",
+	"noMangaHereInThisFilter": "No manga here in this filter",
+	"noNovelsHereInThisFilter": "No novels here in this filter",
+	"mangaYouAddAppearHere": "Manga you add appear here",
+	"novelsYouAddAppearHere": "Novels you add appear here",
+	"relations": "Relations",
+	"overview": "Overview",
+	"director": "Director",
+	"writer": "Writer",
+	"characters": "Characters",
+	"noCastInformation": "No cast information",
+	"noRelatedTitles": "No related titles",
+	"markedAsWatched": "Marked as watched",
+	"markedUnwatched": "Marked unwatched",
+	"markedEpisodesAsWatched": "Marked {count} episodes as watched",
+	"@markedEpisodesAsWatched": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"openInBrowserSubtitle": "Read this chapter on the source's own site",
+	"readingSettings": "Reading settings",
+	"markedAsRead": "Marked as read",
+	"markedUnread": "Marked unread",
+	"markedChaptersAsRead": "Marked {count} chapters as read",
+	"@markedChaptersAsRead": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadChaptersQuestion": "Download {count} chapters?",
+	"@downloadChaptersQuestion": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"cachedSourceJsFiles": "Cached source .js files",
+	"disconnectTrackerQuestion": "Disconnect {name}?",
+	"@disconnectTrackerQuestion": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"trackerDisconnectBody": "Auto-sync will stop. Your {name} account is not changed — you can reconnect anytime.",
+	"@trackerDisconnectBody": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"connectedAs": "Connected as {name}",
+	"@connectedAs": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"trackerConnectionCanceled": "{name} connection canceled",
+	"@trackerConnectionCanceled": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"connectTracker": "Connect {name}",
+	"@connectTracker": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"connectingEllipsis": "Connecting…",
+	"updateTrackerAsYouWatch": "Update {name} as you watch",
+	"@updateTrackerAsYouWatch": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"findingTitle": "Finding \"{title}\"…",
+	"@findingTitle": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"titleIsntOnThisSource": "\"{title}\" isn't on this source",
+	"@titleIsntOnThisSource": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"couldntOpenTitle": "Couldn't open \"{title}\"",
+	"@couldntOpenTitle": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"noWebPageForThisSource": "No web page for this source",
+	"couldNotOpenSourceSite": "Could not open the source site",
+	"notificationsOffFor": "Notifications off for \"{title}\"",
+	"@notificationsOffFor": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"youllBeNotifiedOfNewEpisodesFor": "You'll be notified of new episodes of \"{title}\"",
+	"@youllBeNotifiedOfNewEpisodesFor": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"youllBeNotifiedOfNewChaptersFor": "You'll be notified of new chapters of \"{title}\"",
+	"@youllBeNotifiedOfNewChaptersFor": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"external": "External",
+	"episodeLabel": "Episode {number}",
+	"@episodeLabel": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadSeasonEpisode": "Download S{season}:E{episode}",
+	"@downloadSeasonEpisode": {
+		"placeholders": {
+			"season": {
+				"type": "int"
+			},
+			"episode": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadEpisodeLabel": "Download E{episode}",
+	"@downloadEpisodeLabel": {
+		"placeholders": {
+			"episode": {
+				"type": "int"
+			}
+		}
+	},
+	"continueLabel": "Continue",
+	"continueEpisode": "Continue E{episode}",
+	"@continueEpisode": {
+		"placeholders": {
+			"episode": {
+				"type": "int"
+			}
+		}
+	},
+	"noEpisodesToDownload": "No episodes to download",
+	"addedToDownloads": "Added to downloads",
+	"downloadingNEpisodes": "Downloading {count} episodes",
+	"@downloadingNEpisodes": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"addToMyList": "Add to My List",
+	"notifyOnNewChapters": "Notify on new chapters",
+	"notifyOnNewEpisodes": "Notify on new episodes",
+	"allowNotificationsForAlerts": "Allow notifications in Android settings to receive alerts.",
+	"syncStatusScoreProgress": "Sync status, score & progress",
+	"seasonCount": "{count} Seasons",
+	"@seasonCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"episodeCount": "{count, plural, one{1 Episode} other{{count} Episodes}}",
+	"@episodeCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"chapterCount": "{count, plural, one{1 Chapter} other{{count} Chapters}}",
+	"@chapterCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"thisSourceNeedsSpecialHeadersUsingBuiltIn": "This source needs special headers your external player can't send — using the built-in player.",
+	"timerMinutes": "{count} minutes",
+	"@timerMinutes": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"couldNotLoadSubtitle": "Could not load subtitle: {error}",
+	"@couldNotLoadSubtitle": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"speed": "Speed",
+	"styledSubtitlesLibassSubtitle": "Real .ass styling — signs, karaoke. Reopen episode to apply.",
+	"couldntDownloadFile": "Couldn't download {file}",
+	"@couldntDownloadFile": {
+		"placeholders": {
+			"file": {
+				"type": "String"
+			}
+		}
+	},
+	"audioNormalizationSubtitle": "Evens out the volume — boosts quiet dialogue, tames loud scenes",
+	"playbackSpeed": "Playback Speed",
+	"quality": "Quality",
+	"sources": "Sources",
+	"normalSpeed": "Normal",
+	"subtitles": "Subtitles",
+	"preferredLanguageColon": "Preferred language: {name}",
+	"@preferredLanguageColon": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"nextCount": "Next {count}",
+	"@nextCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"allCount": "All {count}",
+	"@allCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"notSavedCount": "{count} not saved",
+	"@notSavedCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"airsIn": "airs in ",
+	"selectAll": "Select all",
+	"best": "Best",
+	"direct": "Direct",
+	"hls": "HLS",
+	"serverWithHost": "Server {number} · {host}",
+	"@serverWithHost": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			},
+			"host": {
+				"type": "String"
+			}
+		}
+	},
+	"serverNumber": "Server {number}",
+	"@serverNumber": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadCountEpisodes": "{count, plural, one{Download 1 episode} other{Download {count} episodes}}",
+	"@downloadCountEpisodes": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadSizeEstimate": "{perEpisode} / episode · {total} total",
+	"@downloadSizeEstimate": {
+		"placeholders": {
+			"perEpisode": {
+				"type": "String"
+			},
+			"total": {
+				"type": "String"
+			}
+		}
+	},
+	"storageLowTitle": "Not enough space?",
+	"storageLowBody": "This needs about {need} but only {free} is free. Download anyway?",
+	"@storageLowBody": {
+		"placeholders": {
+			"need": {
+				"type": "String"
+			},
+			"free": {
+				"type": "String"
+			}
+		}
+	},
+	"downloadAnyway": "Download anyway",
+	"chapterOneAtATimeWarning": "This runs one chapter at a time and can take a long while. You can stop it from Downloads.",
+	"queuedChapters": "Queued {count, plural, one{1 chapter} other{{count} chapters}}",
+	"@queuedChapters": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"seasonNumber": "Season {number}",
+	"@seasonNumber": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			}
+		}
+	},
+	"listView": "List view",
+	"gridView": "Grid view",
+	"refreshingChapters": "Refreshing chapters…",
+	"refreshingEpisodes": "Refreshing episodes…",
+	"chapterLabel": "Chapter {number}",
+	"@chapterLabel": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			}
+		}
+	},
+	"continueBadge": "CONTINUE",
+	"fillerBadge": "FILLER",
+	"downloadUnsupported": "Download unsupported",
+	"retryDownload": "Retry download",
+	"downloadEpisode": "Download episode",
+	"pauseDownload": "Pause download",
+	"fromEpisode": "From E{episode}",
+	"@fromEpisode": {
+		"placeholders": {
+			"episode": {
+				"type": "int"
+			}
+		}
+	},
+	"episodeWithTitle": "E{number}  ·  {title}",
+	"@episodeWithTitle": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			},
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"episodeNumberShort": "E{number}",
+	"@episodeNumberShort": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			}
+		}
+	},
+	"episodeRange": "E{first} – E{last}",
+	"@episodeRange": {
+		"placeholders": {
+			"first": {
+				"type": "int"
+			},
+			"last": {
+				"type": "int"
+			}
+		}
+	},
+	"episodeSemanticWithTitle": "Episode {number}, {title}",
+	"@episodeSemanticWithTitle": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			},
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"searchColon": "Search: {query}",
+	"@searchColon": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"decoderColon": "Decoder · {label}",
+	"@decoderColon": {
+		"placeholders": {
+			"label": {
+				"type": "String"
+			}
+		}
+	},
+	"megaSkipDuration": "MegaSkip duration",
+	"settingsTooltip": "Settings",
+	"episodeCountWithRange": "{count, plural, one{1 episode} other{{count} episodes}} · {range}",
+	"@episodeCountWithRange": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			},
+			"range": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceTimedOut": "Timed out",
+	"blockedByTheSite": "Blocked by the site",
+	"sourceCouldntBeReached": "Couldn't be reached",
+	"thatSourceCouldNotBeReached": "That source could not be reached",
+	"noSourceCouldBeReached": "No source could be reached",
+	"andNMore": "and {count} more",
+	"@andNMore": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"tryClearingYourFiltersOrSearchDifferentTitle": "Try clearing your filters or searching a different title.",
+	"noModeSourcesYet": "No {mode} sources yet",
+	"@noModeSourcesYet": {
+		"placeholders": {
+			"mode": {
+				"type": "String"
+			}
+		}
+	},
+	"browseRepositories": "Browse repositories",
+	"filteredSource": "Filtered · {source}",
+	"@filteredSource": {
+		"placeholders": {
+			"source": {
+				"type": "String"
+			}
+		}
+	},
+	"turnAllOn": "Turn all on",
+	"sortUpper": "SORT",
+	"typeUpper": "TYPE",
+	"audioUpper": "AUDIO",
+	"genreUpper": "GENRE",
+	"movieLabel": "Movie",
+	"speakTheTitle": "Speak the title",
+	"signedIn": "Signed in",
+	"syncYourListNav": "Sync your list",
+	"sourceNavLabel": "SOURCE",
+	"activeSourceHint": "current",
+	"clearKindHistoryTitle": "Clear {kind} history?",
+	"@clearKindHistoryTitle": {
+		"placeholders": {
+			"kind": {
+				"type": "String"
+			}
+		}
+	},
+	"clearKindHistoryBody": "This removes every {noun} from your {kind} history. Your other history, list and downloads are untouched.",
+	"@clearKindHistoryBody": {
+		"placeholders": {
+			"noun": {
+				"type": "String"
+			},
+			"kind": {
+				"type": "String"
+			}
+		}
+	},
+	"showsYouWatchWillAppearHere": "Shows you watch will appear here so you can pick up where you left off.",
+	"mangaYouReadWillAppearHere": "Manga you read will appear here so you can pick up where you left off.",
+	"novelsYouReadWillAppearHere": "Novels you read will appear here so you can pick up where you left off.",
+	"episodeWatchedPct": "Episode {number} · {percent}% watched",
+	"@episodeWatchedPct": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			},
+			"percent": {
+				"type": "int"
+			}
+		}
+	},
+	"percentWatched": "{percent}% watched",
+	"@percentWatched": {
+		"placeholders": {
+			"percent": {
+				"type": "int"
+			}
+		}
+	},
+	"addSourceFromProvidersHint": "Add a source from Providers and your {content} will show up here.",
+	"@addSourceFromProvidersHint": {
+		"placeholders": {
+			"content": {
+				"type": "String"
+			}
+		}
+	},
+	"continueDotEpisode": "Continue · E{episode}",
+	"@continueDotEpisode": {
+		"placeholders": {
+			"episode": {
+				"type": "int"
+			}
+		}
+	},
+	"sourceNameItemCount": "{name}  ·  {count}",
+	"@sourceNameItemCount": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			},
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"sourceCountBadge": "{sourceName} {count}",
+	"@sourceCountBadge": {
+		"placeholders": {
+			"sourceName": {
+				"type": "String"
+			},
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"logOutQuestion": "Log out?",
+	"contentShows": "shows",
+	"contentManga": "manga",
+	"contentNovels": "novels",
+	"historyKindWatch": "watch",
+	"historyKindManga": "manga",
+	"historyKindNovel": "novel",
+	"historyNounShow": "show",
+	"historyNounMangaItem": "manga",
+	"historyNounNovelItem": "novel",
+	"qualityAndAudio": "Quality & audio",
+	"sectionPlayer": "Player",
+	"sectionGestures": "Gestures",
+	"sectionCache": "Cache",
+	"gestures": "Gestures",
+	"cache": "Cache",
+	"social": "Social",
+	"appSection": "App",
+	"team": "Team",
+	"communityContributors": "Community Contributors",
+	"accentColour": "Accent colour",
+	"display": "Display",
+	"appIcon": "App icon",
+	"splashStyle": "Splash",
+	"splashStyleBlurb": "What plays while the app starts up.",
+	"currentLocation": "Current location",
+	"availableDrives": "Available drives",
+	"dataSection": "Data",
+	"modeLabel": "Mode",
+	"tapAZoneToChangeIt": "Tap a zone to change it",
+	"supportTitle": "Support",
+	"enjoyingApp": "Enjoying {appName}?",
+	"@enjoyingApp": {
+		"placeholders": {
+			"appName": {
+				"type": "String"
+			}
+		}
+	},
+	"donateBlurb": "{appName} is free and ad-free. If it's earned a spot on your home screen, a small tip keeps it growing — new features, fixes and faster updates. Every bit genuinely helps. Thank you! ♥",
+	"@donateBlurb": {
+		"placeholders": {
+			"appName": {
+				"type": "String"
+			}
+		}
+	},
+	"upiIdCopied": "UPI ID copied",
+	"upiIndia": "UPI · India",
+	"askBeforeJumpingSubtitle": "Opening something other than where you left off offers to look without moving your progress",
+	"autoTrackSubtitle": "Update AniList, MyAnimeList and Simkl as you watch. Off still lets you track a title by hand",
+	"closeConfirmationAsk": "Ask before leaving the player",
+	"closeConfirmationDirect": "Exit immediately",
+	"closeConfirmationDoubleBack": "Press back twice to exit",
+	"autoSkipFillerSubtitle": "Jump past filler when going to the next episode (anime only)",
+	"playTrailersInHDSubtitle": "Up to 1080p when available — falls back to standard if not. Uses more data",
+	"nativeTvPlayerSubtitle": "Recommended. Turn off only if you prefer the old player",
+	"softwareAudioSubtitle": "Turn on only if Dolby/DTS audio is silent — may be unstable on some TVs",
+	"playerInfoOff": "Off",
+	"playerInfoFieldsCount": "{count} fields (ⓘ button)",
+	"@playerInfoFieldsCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadingPercent": "Downloading… {percent}%",
+	"@downloadingPercent": {
+		"placeholders": {
+			"percent": {
+				"type": "int"
+			}
+		}
+	},
+	"tapToDownloadShaders": "Tap to download shaders (~0.8 MB)",
+	"noOtherVideoAppsFound": "No other video apps found. Install MX Player, VLC, mpv, Just Player or Next Player.",
+	"externalApp": "External app",
+	"noSubsResumeSuffix": " ·  no subs/resume",
+	"pickWhatShowsOverVideo": "Pick what shows over the video (appears with the controls). Like YouTube's \"Stats for nerds\".",
+	"styledSubtitlesLibassSubtitlePlayback": "Real .ass styling — fonts, positions, karaoke, signs. Only mpv renders it fully; the Android player uses your style settings instead.",
+	"subtitleStyleSubtitle": "Font, colour, outline, opacity, size, position — with live preview",
+	"keySavedOnlineSearchEnabled": "Key saved — online search enabled",
+	"incognitoModeBlurb": "While on, searches, watch history, tracker scrobbling and Discord presence are paused — nothing is recorded until you turn it off.",
+	"enableNsfwSourcesBody": "This shows sources marked 18+ in the source list and switcher. Only turn this on if you want adult content.",
+	"showNsfwAniyomiSourcesBody": "This shows Aniyomi extensions flagged as 18+ in the source list and switcher. Only turn this on if you want adult content.",
+	"sourcesMarked18Hidden": "Sources marked 18+ stay hidden from the source list and switcher unless this is on.",
+	"syncProgressAsYouWatch": "Sync progress as you watch",
+	"connectionsBlurb": "Sync watch progress and list status to your accounts. Anime syncs to all three; movies and series sync to Simkl.",
+	"connectDiscord": "Connect Discord",
+	"signInSoYourStatusCanShow": "Sign in so your status can show on your profile",
+	"disconnectDiscordBody": "Rich Presence stops and your token is removed from this device. Your Discord account is not changed — you can reconnect anytime.",
+	"discordPresenceBlurb": "Shows \"Watching <title> • Episode N\" (and what you're browsing) on your Discord profile while the app is open. Uses your Discord login, stored only on this device. Turn off anytime.",
+	"github": "GitHub",
+	"telegram": "Telegram",
+	"accentColourBlurb": "The highlight colour used across buttons, chips, progress and selected items.",
+	"appIconBlurb": "The icon on your home screen. Zangetsu closes when you change it — Android has to swap the launcher entry.",
+	"useTheIcon": "Use the {label} icon?",
+	"@useTheIcon": {
+		"placeholders": {
+			"label": {
+				"type": "String"
+			}
+		}
+	},
+	"useTheIconBody": "Zangetsu will close so Android can apply the new icon. Open it again from your home screen afterwards.\n\nIf you have Zangetsu in a folder or dock, you may need to add it again.",
+	"animRise": "Rise",
+	"animRiseDesc": "Lifts and fades in",
+	"animFade": "Fade",
+	"animFadeDesc": "Fades in, no movement",
+	"animZoom": "Zoom",
+	"animZoomDesc": "Scales up as it appears",
+	"usedInVerticalMode": "Used in vertical mode, where the chapter is one continuous strip.",
+	"usedWhenPagesTurn": "Used when pages turn left and right. In right-to-left mode the two paging zones swap over.",
+	"openPullRequestOnGitHub": "Open a pull request on GitHub and your name shows up here automatically.",
+	"onThisDevice": "On this device",
+	"newDownloadsSaveHere": "New downloads save here. Downloads that already finished stay where they were.",
+	"torrentsOffWifiBlurb": "Off = torrents only run on Wi-Fi (saves mobile data). Streaming a torrent uses a lot of data.",
+	"everyControlIsOnABar": "Every control is on a bar.",
+	"nothingHereMoveControl": "Nothing here — move a control across with Move.",
+	"playerControlsHelp": "Drag to reorder within a bar. Use Move to send a control somewhere else. Hidden controls are still available in the ⋮ More menu inside the player.\n\nBack, Lock and Settings are fixed in the top bar, and the show title shares that row — the more you put up there, the less room the title has.",
+	"topBarFull": "{label} (full)",
+	"@topBarFull": {
+		"placeholders": {
+			"label": {
+				"type": "String"
+			}
+		}
+	},
+	"apiKeyLabel": "API key",
+	"secondsShort": "{count}s",
+	"@secondsShort": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"gotIt": "Got it",
+	"signInToAction": "Sign in to {action}",
+	"@signInToAction": {
+		"placeholders": {
+			"action": {
+				"type": "String"
+			}
+		}
+	},
+	"cloudBackupFailed": "Cloud backup failed. Check you're online — if it keeps failing, the cloud backup store may not be set up yet.",
+	"savedToDownloadsZangetsu": "Saved to Downloads › Zangetsu",
+	"restoreFailed": "Restore failed: {error}",
+	"@restoreFailed": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"noBackupFilesOnDevice": "No backup files found on this device. Save one first, or use \"Restore from cloud\".",
+	"backupScreenBlurb": "Save your sources, list and settings — to a file on your device or to your Zangetsu account. Restoring only adds things back; it never deletes what you already have.",
+	"includeInTheBackup": "Include in the backup",
+	"sourcesAndRepos": "Sources & repos",
+	"installedSourcesAndRepoLinks": "Installed sources and their repo links",
+	"libraryBundle": "Library",
+	"myListAndContinueWatching": "My List and Continue Watching",
+	"appSettingsBundle": "App settings",
+	"notificationsBundle": "Notifications",
+	"subscribedShowsAndNotifications": "Subscribed shows and your notifications list",
+	"playerSubtitlesQualityPreferences": "Player, subtitles, quality and preferences",
+	"lastCloudBackup": "Last cloud backup: {when}",
+	"@lastCloudBackup": {
+		"placeholders": {
+			"when": {
+				"type": "String"
+			}
+		}
+	},
+	"never": "never",
+	"restoredColon": "Restored: {names}.",
+	"@restoredColon": {
+		"placeholders": {
+			"names": {
+				"type": "String"
+			}
+		}
+	},
+	"couldnTReinstall": "Couldn't reinstall:\n{failures}",
+	"@couldnTReinstall": {
+		"placeholders": {
+			"failures": {
+				"type": "String"
+			}
+		}
+	},
+	"onLatestVersion": "You're on the latest version{versionSuffix}.",
+	"@onLatestVersion": {
+		"placeholders": {
+			"versionSuffix": {
+				"type": "String"
+			}
+		}
+	},
+	"joinBetaUpdatesBody": "You'll get pre-release builds early. They can be unstable — if one acts up, just turn this off and you'll move back to stable on the next update. You can leave anytime.",
+	"betaUpdateAvailable": "Beta update available",
+	"updateAvailable": "Update available",
+	"startingInstaller": "Starting installer…",
+	"couldnTOpenInstaller": "Couldn't open the installer. Enable \"Install unknown apps\" for Zangetsu in system settings, then try again.",
+	"downloadFailedCheckConnection": "Download failed — check your connection and try again.",
+	"libraryIsntSavedReconnect": "Your library isn't saved to the cloud yet, so logging out will remove it from this device. Reconnect to back it up first?",
+	"sessionExpiredEnterPassword": "Your session expired. Enter your password to reconnect {account} and sync your library.",
+	"@sessionExpiredEnterPassword": {
+		"placeholders": {
+			"account": {
+				"type": "String"
+			}
+		}
+	},
+	"yourAccount": "your account",
+	"reconnecting": "Reconnecting…",
+	"wrongPassword": "Wrong password",
+	"trackersSynced": "Trackers synced: {list}",
+	"@trackersSynced": {
+		"placeholders": {
+			"list": {
+				"type": "String"
+			}
+		}
+	},
+	"signInOnDevice": "Sign in on {device}?",
+	"@signInOnDevice": {
+		"placeholders": {
+			"device": {
+				"type": "String"
+			}
+		}
+	},
+	"thisTV": "this TV",
+	"announcements": "Announcements",
+	"subscribedShows": "Subscribed shows",
+	"noNotificationsYet": "No notifications yet.\nTap the bell on a show to get alerted when a new episode is out.",
+	"hostBadge": "HOST",
+	"controlGivenTo": "Control given to {name}",
+	"@controlGivenTo": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"youReTheHost": "You're the host",
+	"couldnTCreateParty": "Couldn't create party: {error}",
+	"@couldnTCreateParty": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"series": "Series",
+	"movie": "Movie",
+	"epWithTime": "Ep {episode} · {time}",
+	"@epWithTime": {
+		"placeholders": {
+			"episode": {
+				"type": "String"
+			},
+			"time": {
+				"type": "String"
+			}
+		}
+	},
+	"chooseChapterSemantic": "{title}, {subtitle}. Choose chapter",
+	"@chooseChapterSemantic": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			},
+			"subtitle": {
+				"type": "String"
+			}
+		}
+	},
+	"chapterProgress": "Chapter {current} / {total}",
+	"@chapterProgress": {
+		"placeholders": {
+			"current": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	},
+	"chapterNumber": "Chapter {number}",
+	"@chapterNumber": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			}
+		}
+	},
+	"activeSourceColon": "Active source: {name}",
+	"@activeSourceColon": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"settingsSemantic": "{name}, settings",
+	"@settingsSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"enterTheCodeShownOnTV": "Enter the code shown on your TV.",
+	"codeNotFoundExpired": "That code wasn't found — it may have expired.",
+	"alsoSendTrackers": "Also send your trackers (AniList, MyAnimeList, Simkl)",
+	"scrollRowsOrSearch": "Scroll the rows on Home, or tap Search at the bottom.",
+	"openTitleAndPlay": "Open a title and tap Play. For a series, pick an episode first.",
+	"switchSourceAtTop": "Tap the source name at the top and switch to another source.",
+	"tapDownloadForOffline": "On a title, tap Download — watch it later under Downloads.",
+	"faqSourceNotWorkingQ": "A source isn't working?",
+	"faqSourceNotWorkingA": "Sources come and go. Switch source from the top, or check Settings → Source health.",
+	"faqSubOrDubQ": "Sub or Dub?",
+	"faqSubOrDubA": "Use the Sub / Dub toggle on an anime title.",
+	"faqDownloadsQ": "Where are my downloads?",
+	"faqDownloadsA": "Settings → Downloads — watch them offline anytime.",
+	"resetPasswordBody": "Enter your account email and we'll send a link to set a new password.",
+	"couldnTSignIn": "Couldn't sign in",
+	"aniyomi": "Aniyomi",
+	"mihon": "Mihon",
+	"lnreader": "LNReader",
+	"zangetsu": "Zangetsu",
+	"cloudStream": "CloudStream",
+	"installedCount": "{count} installed",
+	"@installedCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"installedName": "Installed {name}",
+	"@installedName": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"uninstalledName": "Uninstalled {name}",
+	"@uninstalledName": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"removedName": "Removed {name}",
+	"@removedName": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"updatedName": "Updated {name}",
+	"@updatedName": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"installFailed": "Install failed: {error}",
+	"@installFailed": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"uninstallFailed": "Uninstall failed: {error}",
+	"@uninstallFailed": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"removeFailed": "Remove failed: {error}",
+	"@removeFailed": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"updateFailed": "Update failed: {error}",
+	"@updateFailed": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"checkFailed": "Check failed: {error}",
+	"@checkFailed": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"failedToAddRepo": "Failed to add repo: {error}",
+	"@failedToAddRepo": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"uninstallNameQuestion": "Uninstall {name}?",
+	"@uninstallNameQuestion": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"removeNameQuestion": "Remove {name}?",
+	"@removeNameQuestion": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"updateNameToVersion": "{name}, update to v{version}",
+	"@updateNameToVersion": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			},
+			"version": {
+				"type": "String"
+			}
+		}
+	},
+	"updateArrowVersion": "Update → v{version}",
+	"@updateArrowVersion": {
+		"placeholders": {
+			"version": {
+				"type": "String"
+			}
+		}
+	},
+	"repoBaseUrl": "Repo base URL",
+	"repoBaseUrlHint": "https://.../repo",
+	"pluginIndexUrl": "Plugin index URL",
+	"pluginIndexUrlHint": "https://.../plugins.min.json",
+	"manifestUrl": "Manifest URL",
+	"manifestUrlHint": "https://.../index.json",
+	"repoUrl": "Repo URL",
+	"repoUrlHint": "https://.../repo.json",
+	"repoUrlOrShortcodeHint": "Repository URL or shortcode",
+	"customNameOptional": "Custom name (optional)",
+	"leaveBlankToUseRepo": "Leave blank to use the repo",
+	"alreadyInstalledSourcesStay": "Already-installed sources from this repo stay installed. ",
+	"alreadyInstalledExtensionsStay": "Already-installed extensions from this repo stay installed. ",
+	"updateAllCount": "Update all ({count})",
+	"@updateAllCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"updatedSourcesCount": "Updated {done} source{suffix}",
+	"@updatedSourcesCount": {
+		"placeholders": {
+			"done": {
+				"type": "int"
+			},
+			"suffix": {
+				"type": "String"
+			}
+		}
+	},
+	"slow": "Slow",
+	"noResults": "No results",
+	"timedOut": "Timed out",
+	"blocked": "Blocked",
+	"notUsable": "Not usable",
+	"openThisSource": "Open this source",
+	"nameRemovedFromSearch": "{name} removed from search",
+	"@nameRemovedFromSearch": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"connectLabel": "Connect {label}",
+	"@connectLabel": {
+		"placeholders": {
+			"label": {
+				"type": "String"
+			}
+		}
+	},
+	"scanToLogInWith": "Scan to log in with\n{label} in your browser",
+	"@scanToLogInWith": {
+		"placeholders": {
+			"label": {
+				"type": "String"
+			}
+		}
+	},
+	"anilist": "AniList",
+	"myAnimeList": "MyAnimeList",
+	"simkl": "Simkl",
+	"code": "CODE",
+	"signInToBackUpToCloud": "back up to the cloud",
+	"signInToRestoreFromCloud": "restore from the cloud",
+	"signInToUseThis": "use this",
+	"enabled": "enabled",
+	"disabled": "disabled",
+	"sourcesCount": "{count} sources",
+	"@sourcesCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"removeRepoSemantic": "{name}, remove repo",
+	"@removeRepoSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"repoDisplaySemantic": "{name}, ",
+	"@repoDisplaySemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"entryInstalledSemantic": "{name}, {state}",
+	"@entryInstalledSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			},
+			"state": {
+				"type": "String"
+			}
+		}
+	},
+	"repoSourcesCount": "{name}, {count} sources",
+	"@repoSourcesCount": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			},
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"repoRefreshSemantic": "{name}, refresh",
+	"@repoRefreshSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"repoUpdateAllSemantic": "{name}, update all ({count})",
+	"@repoUpdateAllSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			},
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"repoRemoveSemantic": "{name}, remove",
+	"@repoRemoveSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceUpdateSemantic": "{name}, update",
+	"@sourceUpdateSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceUninstallSemantic": "{name}, uninstall",
+	"@sourceUninstallSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceInstallSemantic": "{name}, install",
+	"@sourceInstallSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceSettingsSemantic": "{name}, settings",
+	"@sourceSettingsSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceRemoveSemantic": "{name}, remove",
+	"@sourceRemoveSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceEnabledSemantic": "{name}, {state}",
+	"@sourceEnabledSemantic": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			},
+			"state": {
+				"type": "String"
+			}
+		}
+	},
+	"titleInstalledCount": "{title}, {count} installed",
+	"@titleInstalledCount": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			},
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"titleCheckUpdatesSemantic": "{title}, check updates",
+	"@titleCheckUpdatesSemantic": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"titleRemoveRepoSemantic": "{title}, remove repo",
+	"@titleRemoveRepoSemantic": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"titleApplyUpdatesSemantic": "{title}, apply {what}",
+	"@titleApplyUpdatesSemantic": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			},
+			"what": {
+				"type": "String"
+			}
+		}
+	},
+	"oneUpdate": "1 update",
+	"nUpdates": "{count} updates",
+	"@nUpdates": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"percentRead": "{percent}% read",
+	"@percentRead": {
+		"placeholders": {
+			"percent": {
+				"type": "int"
+			}
+		}
+	},
+	"couldntLoadDownloadOptions": "Couldn't load download options",
+	"selectedEpisodesOfTotal": "{selected} of {total} episodes",
+	"@selectedEpisodesOfTotal": {
+		"placeholders": {
+			"selected": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	},
+	"episodeSemantic": "Episode {number}",
+	"@episodeSemantic": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			}
+		}
+	},
+	"textColour": "Text colour",
+	"textOpacity": "Text opacity",
+	"outlineStyle": "Outline style",
+	"ownStylingKept": "Subtitles with their own styling keep it while styled subtitles are on",
+	"outlineColour": "Outline colour",
+	"outlineWidth": "Outline width",
+	"positionTop": "Top",
+	"positionBottom": "Bottom",
+	"subtitleSize": "Size",
+	"colourWhite": "White",
+	"colourYellow": "Yellow",
+	"colourGreen": "Green",
+	"colourRed": "Red",
+	"colourBlack": "Black",
+	"tapToDownloadFont": "Tap to download",
+	"subtitleOutlineNone": "None",
+	"subtitleOutlineSoft": "Soft shadow",
+	"subtitleOutlineOutline": "Outline",
+	"subtitleOutlineBold": "Bold outline",
+	"subtitleOutlineShadow": "Drop shadow",
+	"subtitleOutlineGlow": "Glow",
+	"noSubtitlesFoundFor": "No subtitles found for \"{query}\".",
+	"@noSubtitlesFoundFor": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"searchFailedWithError": "Search failed: {error}",
+	"@searchFailedWithError": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"downloadFailedWithError": "Download failed: {error}",
+	"@downloadFailedWithError": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"decreaseDelay": "Decrease {label}",
+	"@decreaseDelay": {
+		"placeholders": {
+			"label": {
+				"type": "String"
+			}
+		}
+	},
+	"increaseDelay": "Increase {label}",
+	"@increaseDelay": {
+		"placeholders": {
+			"label": {
+				"type": "String"
+			}
+		}
+	},
+	"alignedDelay": "Aligned {offset}",
+	"@alignedDelay": {
+		"placeholders": {
+			"offset": {
+				"type": "String"
+			}
+		}
+	},
+	"subtitleSyncVoiceCaptured": "Voice captured ✓ — play until the subtitle shows, then tap Subtitle seen. (You can close this sheet meanwhile.)",
+	"subtitleSyncTextCaptured": "Subtitle captured ✓ — now tap Voice heard when you hear the line.",
+	"subtitleSyncHint": "Auto-sync: tap when you HEAR a line, then when its SUBTITLE appears.",
+	"voiceHeard": "Voice heard",
+	"subtitleSeen": "Subtitle seen",
+	"contrast": "Contrast",
+	"saturation": "Saturation",
+	"gamma": "Gamma",
+	"hue": "Hue",
+	"drm": "DRM",
+	"sourceFallback": "Source",
+	"expandAll": "Expand all",
+	"downloadedSummary": "{count} downloaded · {size}",
+	"@downloadedSummary": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			},
+			"size": {
+				"type": "String"
+			}
+		}
+	},
+	"ofTotalDownloaded": "{done} of {total}",
+	"@ofTotalDownloaded": {
+		"placeholders": {
+			"done": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	},
+	"episodesDownloadedOfTotal": "{done} of {total} downloaded",
+	"@episodesDownloadedOfTotal": {
+		"placeholders": {
+			"done": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	},
+	"removeAllEpisodesOfShow": "Remove all {count, plural, one{1 episode} other{{count} episodes}} of \"{title}\" from this device?",
+	"@removeAllEpisodesOfShow": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			},
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"mangaChaptersYouDownloadAppearHere": "Manga chapters you download appear here",
+	"parallelDownloadsSubtitle": "How many episodes download at the same time. Chapters always download one at a time.",
+	"connectionsPerDownloadSubtitle": "Segment connections an episode uses, and pages fetched at once in a chapter. Higher = faster, more data at once.",
+	"savingToYourFolder": "Saving to your folder…",
+	"notAvailableOfflineYet": "Not available offline yet",
+	"downloadFileGone": "That file is gone — it may have been deleted outside the app",
+	"downloadQueued": "Queued",
+	"downloadPreparing": "Preparing…",
+	"downloadFinalizing": "Processing…",
+	"downloadPausedProgress": "Paused · {percent}%",
+	"@downloadPausedProgress": {
+		"placeholders": {
+			"percent": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadProgressPercent": "{percent}%",
+	"@downloadProgressPercent": {
+		"placeholders": {
+			"percent": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadProgressPercentOfSize": "{percent}% of {size}",
+	"@downloadProgressPercentOfSize": {
+		"placeholders": {
+			"percent": {
+				"type": "int"
+			},
+			"size": {
+				"type": "String"
+			}
+		}
+	},
+	"downloadCanceled": "Canceled",
+	"downloadFailedStatus": "Failed",
+	"peerCount": "{count, plural, one{1 peer} other{{count} peers}}",
+	"@peerCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadSpeedMbps": "{speed} MB/s",
+	"@downloadSpeedMbps": {
+		"placeholders": {
+			"speed": {
+				"type": "String"
+			}
+		}
+	},
+	"downloadSpeedKbps": "{speed} KB/s",
+	"@downloadSpeedKbps": {
+		"placeholders": {
+			"speed": {
+				"type": "int"
+			}
+		}
+	},
+	"episodeWithTitleDot": "E{number} · {title}",
+	"@episodeWithTitleDot": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			},
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"mangaDownloads": "Manga downloads",
+	"novelDownloads": "Novel downloads",
+	"downloadingSection": "Downloading",
+	"stopAllCount": "Stop all ({count})",
+	"@stopAllCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"clearFailedCount": "Clear failed ({count})",
+	"@clearFailedCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"stopDownloadingBody": "Cancel {count, plural, one{1 queued chapter} other{{count} queued chapters}}. Chapters already downloaded are kept.",
+	"@stopDownloadingBody": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"clearedFailedCount": "Cleared {count} failed",
+	"@clearedFailedCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"chapterPagesProgress": "{done}/{total} pages",
+	"@chapterPagesProgress": {
+		"placeholders": {
+			"done": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	},
+	"showTitleQueued": "{title} · Queued",
+	"@showTitleQueued": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"showTitleDownloading": "{title} · Downloading…",
+	"@showTitleDownloading": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"showTitleWithError": "{title} · {error}",
+	"@showTitleWithError": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			},
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"removeAllChaptersOfShow": "Remove all {count, plural, one{1 chapter} other{{count} chapters}} of \"{title}\" from this device?",
+	"@removeAllChaptersOfShow": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			},
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"chaptersWithSize": "{count, plural, one{1 chapter} other{{count} chapters}} · {size}",
+	"@chaptersWithSize": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			},
+			"size": {
+				"type": "String"
+			}
+		}
+	},
+	"deleteAllEpisodesTooltip": "Delete all episodes",
+	"deleteAllChaptersTooltip": "Delete all chapters",
+	"cancelDownloadTooltip": "Cancel",
+	"removeDownloadTooltip": "Remove",
+	"positionLabel": "Position",
+	"relativeTomorrow": "Tomorrow",
+	"scheduleSlotMorning": "MORNING",
+	"scheduleSlotAfternoon": "AFTERNOON",
+	"scheduleSlotEvening": "EVENING",
+	"scheduleSlotLateNight": "LATE NIGHT",
+	"nothingAiringOnThisDay": "Nothing airing on this day.",
+	"nothingReleasingOnThisDay": "Nothing releasing on this day.",
+	"noneOfFollowedAirOnThisDay": "None of the anime you follow air on this day.",
+	"scheduleAired": "Aired",
+	"scheduleLive": "● LIVE",
+	"scheduleSoon": "Soon",
+	"scheduleInHours": "in {hours}h",
+	"@scheduleInHours": {
+		"placeholders": {
+			"hours": {
+				"type": "int"
+			}
+		}
+	},
+	"scheduleInDays": "in {days}d",
+	"@scheduleInDays": {
+		"placeholders": {
+			"days": {
+				"type": "int"
+			}
+		}
+	},
+	"scheduleCountDot": "· {count} {noun}",
+	"@scheduleCountDot": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			},
+			"noun": {
+				"type": "String"
+			}
+		}
+	},
+	"scheduleNounAiring": "airing",
+	"scheduleNounReleasing": "releasing",
+	"seriesWithDate": "Series · {date}",
+	"@seriesWithDate": {
+		"placeholders": {
+			"date": {
+				"type": "String"
+			}
+		}
+	},
+	"movieWithDate": "Movie · {date}",
+	"@movieWithDate": {
+		"placeholders": {
+			"date": {
+				"type": "String"
+			}
+		}
+	},
+	"todayWithDate": "Today, {date}",
+	"@todayWithDate": {
+		"placeholders": {
+			"date": {
+				"type": "String"
+			}
+		}
+	},
+	"extensionCount": "{count, plural, one{1 extension} other{{count} extensions}}",
+	"@extensionCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"pasteRepoBaseUrlMihon": "Paste the repo's base URL — the app finds its index file itself. A link straight to index.pb or index.json works too.",
+	"pasteRepoBaseUrlAniyomi": "Paste the repo's base URL — the app appends \"/index.min.json\" automatically.",
+	"pasteRepoBaseUrlAniyomiTv": "Paste the repo base URL — the app appends \"/index.min.json\" automatically.",
+	"pasteRepoIndexJsonUrl": "Paste the repo's index.json URL — the JSON file that lists every source in the repo, not a single provider .js URL.",
+	"pasteRepoIndexJsonUrlShort": "Paste the repo's index.json URL.",
+	"pasteCloudStreamRepoUrlFull": "Paste a CloudStream repository URL — the app loads every source it lists.",
+	"youCanAddRepoBackLater": "You can add the repo back later.",
+	"failedToLoad": "Failed to load",
+	"failedToLoadError": "Failed to load: {error}",
+	"@failedToLoadError": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"noSourceLoaded": "No source loaded — the extension may be incompatible or the download failed.",
+	"repoAdded": "Repo added.",
+	"repoAddedWithSources": "Repo added — {count} {count, plural, one{source} other{sources}}",
+	"@repoAddedWithSources": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"repoAddedWithSourcesAvailable": "Repo added — {count} {count, plural, one{source} other{sources}} available. Install the ones you want.",
+	"@repoAddedWithSourcesAvailable": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"upToDate": "Up to date",
+	"updatedNSources": "Updated {count} source(s)",
+	"@updatedNSources": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"enterManifestUrl": "Enter a manifest URL.",
+	"approve": "Approve",
+	"changePhoto": "Change photo",
+	"typingIsAPain": "Typing is a pain?",
+	"dontHaveAnAccount": "Don't have an account?",
+	"signUp": "Sign up",
+	"resetLinkSent": "Reset link sent — check your email (and spam).",
+	"codeExpired": "Code expired",
+	"somethingWentWrong": "Something went wrong",
+	"pairingCodeTimedOut": "The pairing code timed out. Get a new one.",
+	"couldntStartPairing": "Couldn't start pairing — check your connection.",
+	"approvalFailed": "Approval failed. Try again.",
+	"pickAtLeastOneTracker": "Pick at least one connected tracker.",
+	"sendFailedTryAgain": "Send failed. Try again.",
+	"signUpFailed": "Sign up failed",
+	"invalidEmailOrPassword": "Invalid email or password",
+	"authenticationFailed": "Authentication failed",
+	"couldNotReconnect": "Could not reconnect",
+	"couldntUpdatePhoto": "Couldn't update photo",
+	"welcomeToApp": "Welcome to {appName}",
+	"@welcomeToApp": {
+		"placeholders": {
+			"appName": {
+				"type": "String"
+			}
+		}
+	},
+	"onboardingTvSubtitle": "{appName} comes with no sources built in — you add your own. Add a repository and pick what to install, any time from Settings → Providers.",
+	"@onboardingTvSubtitle": {
+		"placeholders": {
+			"appName": {
+				"type": "String"
+			}
+		}
+	},
+	"onboardingPickEcosystem": "Pick an ecosystem — Streaming, Manga or Novel",
+	"onboardingAddRepository": "Add a repository by pasting its URL",
+	"onboardingBrowseAndInstall": "Browse it and install what you want",
+	"providersWaitingInSettings": "Add a source now, or have a look around first — Providers is always waiting in Settings.",
+	"bufferSizeLow": "Low (32 MB) — low-RAM / TV",
+	"bufferSizeDefault": "Default (128 MB)",
+	"bufferSizeHigh": "High (512 MB) — smoother",
+	"bufferLengthLow": "Low (15s) — low-RAM / TV",
+	"bufferLengthDefault": "Default (60s)",
+	"bufferLengthHigh": "High (120s) — smoother",
+	"bufferLengthMax": "Max (300s) — longest",
+	"nUpdatesAvailable": "{count, plural, one{1 update available} other{{count} updates available}}",
+	"@nUpdatesAvailable": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"languageCount": "{count, plural, one{1 language} other{{count} languages}}",
+	"@languageCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"noExtensionsMatchQuery": "No extensions match \"{query}\".",
+	"@noExtensionsMatchQuery": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"noCloudStreamReposAddedYetTap": "No CloudStream repos added yet.\nTap {add} to add one.",
+	"@noCloudStreamReposAddedYetTap": {
+		"placeholders": {
+			"add": {
+				"type": "String"
+			}
+		}
+	},
+	"noCloudStreamReposAddedYetPress": "No CloudStream repos added yet.\nPress {add} to add one.",
+	"@noCloudStreamReposAddedYetPress": {
+		"placeholders": {
+			"add": {
+				"type": "String"
+			}
+		}
+	},
+	"noProvidersMatchQuery": "No providers match \"{query}\".",
+	"@noProvidersMatchQuery": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"noInstalledProvidersMatchQuery": "No installed providers match \"{query}\".",
+	"@noInstalledProvidersMatchQuery": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"noReposAddedYetTap": "No repos added yet.\nTap {add} to add one.",
+	"@noReposAddedYetTap": {
+		"placeholders": {
+			"add": {
+				"type": "String"
+			}
+		}
+	},
+	"noReposAddedYetPress": "No repos added yet.\nPress {add} to add one.",
+	"@noReposAddedYetPress": {
+		"placeholders": {
+			"add": {
+				"type": "String"
+			}
+		}
+	},
+	"showingEveryInstalledProvider": "Showing every installed provider",
+	"showingMangaNovelProviders": "Showing manga & novel providers",
+	"mangaNovelOnly": "Manga & Novel only",
+	"showAllProviders": "Show all",
+	"noMangaNovelProvidersInstalled": "No manga/novel providers installed.",
+	"alreadyInstalledSourcesFromRepoStay": "Already-installed sources from \"{name}\" stay installed. ",
+	"@alreadyInstalledSourcesFromRepoStay": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"pluginIndexPasteHelp": "Paste the URL of a plugin index — a JSON array of plugin entries (id, name, site, lang, version, url, iconUrl).",
+	"loadingTrailer": "Loading trailer…",
+	"trailerUnavailable": "Trailer unavailable",
+	"decoderHardwareRecommended": "Hardware+ (recommended)",
+	"decoderHardwareFaster": "Hardware (faster)",
+	"decoderSoftwareCompatible": "Software (most compatible)",
+	"decoderAuto": "Auto",
+	"rendererAutoRecommended": "Auto (recommended)",
+	"rendererGpuStandard": "GPU — standard renderer",
+	"rendererGpuNextExperimental": "GPU Next — Vulkan, experimental",
+	"rendererMediacodecEmbed": "MediaCodec Embed — fixes black video",
+	"shaderStyleSharpenClean": "Sharpen — clean 1080p sources",
+	"shaderStyleDeblurSoft": "De-blur — blurry / soft sources",
+	"shaderStyleDenoiseGrainy": "Denoise — grainy / compressed",
+	"shaderTierMidLight": "Mid-range GPU — light, smooth",
+	"shaderTierHighHeavy": "High-end GPU — heavier, sharpest",
+	"closeConfirmDoubleBackLabel": "Double back — press back twice to exit",
+	"closeConfirmAskLabel": "Close confirmation — ask before leaving",
+	"closeConfirmExitImmediatelyLabel": "Close directly — exit immediately",
+	"zMode": "Z Mode",
+	"zModeSubtitle": "Browse from AniList and TMDB, play from your sources",
+	"metadata": "Metadata",
+	"metadataSubtitle": "Covers, titles and descriptions",
+	"animeMetadata": "Anime metadata",
+	"animeMetadataSubtitle": "Where anime and manga info comes from",
+	"videoMetadata": "Movie & TV metadata",
+	"videoMetadataSubtitle": "Where movie and series info comes from",
+	"malLoginForLists": "Log in to MyAnimeList in Trackers to sync your lists",
+	"zModeExperimental": "Experimental",
+	"modeAnime": "Anime",
+	"modeMovieTv": "Movie/TV",
+	"sourceLabel": "Source: {name}",
+	"@sourceLabel": {"placeholders": {"name": {"type": "String"}}},
+	"wrongTitle": "Wrong title?",
+	"noSourceHasThisYet": "No source has this yet",
+	"checkedTopSources": "Checked your top sources — none had this",
+	"pickTheRightTitle": "Pick the right title",
+	"searchThisSource": "Search this source",
+	"matchSaved": "Saved. Matched to {name} now.",
+	"@matchSaved": {"placeholders": {"name": {"type": "String"}}},
+	"chooseSource": "Choose a source",
+	"whichOneIsIt": "Which one is it?",
+	"searchingSourceShort": "Searching {name}",
+	"@searchingSourceShort": {"placeholders": {"name": {"type": "String"}}},
+	"matchResultCount": "{count, plural, =1{1 result} other{{count} results}}",
+	"@matchResultCount": {"placeholders": {"count": {"type": "int"}}},
+	"nothingOnSource": "Nothing on {name}",
+	"@nothingOnSource": {"placeholders": {"name": {"type": "String"}}},
+	"sourceMayNotCarryIt": "This source may not carry it. Try another.",
+	"currentMatchBadge": "CURRENT",
+	"scheduleAndLists": "Schedule & lists",
+	"scheduleHubDesc": "What is airing, day by day",
+	"trackerCoversVideo": "Movies and series",
+	"listKindManga": "Manga",
+	"listKindNovel": "Novel",
+	"listKindAnimeDesc": "Watching, completed, planning",
+	"listKindMangaDesc": "Reading, completed, planning",
+	"listKindNovelDesc": "Light novels on this account",
+	"sortPopularity": "Popular",
+	"sortScore": "Top rated",
+	"sortTrending": "Trending",
+	"sortNewest": "Newest",
+	"sortTitle": "A-Z",
+	"filtersNeedProvider": "Filters need {provider}. Switch it in Settings.",
+	"@filtersNeedProvider": {"placeholders": {"provider": {"type": "String"}}},
+	"format": "Format",
+	"minimumScore": "Minimum score",
+	"searchAnime": "Search anime",
+	"searchMoviesTv": "Search movies & TV",
+	"searchManga": "Search manga",
+	"searchNovels": "Search novels",
+	"adultCatalogue": "Adult titles in catalogue",
+	"adultCatalogueSubtitle": "Let AniList, MyAnimeList and TMDB return 18+ results",
+	"enableAdultCatalogue": "Show adult titles?",
+	"enableAdultCatalogueBody": "Search and browse may return 18+ titles from your metadata provider. Simkl has no such setting and is unaffected.",
+	"adultOnly": "Adult",
+	"yourSavedAnimeList": "Your saved anime list",
+	"yourSavedMangaList": "Your saved manga list",
+	"yourSavedNovelList": "Your saved novel list",
+	"epub": "EPUB",
+	"exportAsEpub": "Export as EPUB",
+	"chaptersDownloadedCount": "{done} of {total} chapters downloaded",
+	"@chaptersDownloadedCount": {"placeholders": {"done": {"type": "int"}, "total": {"type": "int"}}},
+	"noChaptersDownloadedToExport": "No chapters downloaded yet — download some first.",
+	"allChapters": "All chapters",
+	"startChapter": "Start",
+	"endChapter": "End",
+	"includeChapterNumber": "Include chapter number",
+	"includeChapterNumberSubtitle": "\"Chapter 5: Title\" instead of just \"Title\"",
+	"fileNameLabel": "File name",
+	"folderLabel": "Folder",
+	"exportingChapterProgress": "Chapter {done} of {total}",
+	"@exportingChapterProgress": {"placeholders": {"done": {"type": "int"}, "total": {"type": "int"}}},
+	"exportedToFolder": "Exported to {folder}",
+	"@exportedToFolder": {"placeholders": {"folder": {"type": "String"}}},
+	"epubExportFailed": "Couldn't save the EPUB",
+	"export": "Export",
+	"keepDownloadsPrivate": "Keep downloads private",
+	"keepDownloadsPrivateSubtitle": "New video downloads stay inside Zangetsu instead of the Downloads folder. They are deleted when you uninstall Zangetsu. Chapters and exports are unaffected.",
+	"mangaPageTranslationTitle": "Translate page",
+	"mangaTranslationSourceLanguage": "Source language",
+	"mangaTranslationTargetLanguage": "Target language",
+	"mangaTranslationEngine": "Engine",
+	"mangaTranslationSection": "Translation",
+	"mangaTranslationSettings": "Manga page translation",
+	"mangaTranslationProvider": "Online provider",
+	"mangaTranslationGoogle": "Google",
+	"mangaTranslationGemini": "Gemini",
+	"mangaTranslationGroq": "Groq",
+	"mangaTranslationApiKey": "API key",
+	"mangaTranslationApiKeyTitle": "Set API key",
+	"mangaTranslationApiKeyHint": "Paste your provider API key",
+	"mangaTranslationAddApiKey": "Add API key",
+	"mangaTranslationChangeApiKey": "Change key",
+	"mangaTranslationRemoveApiKey": "Remove API key",
+	"mangaTranslationApiKeySaved": "API key saved securely",
+	"mangaTranslationApiKeyMissing": "Add an API key for this provider to translate.",
+	"mangaTranslationProviderBillingNote": "Only recognized text is sent to this provider. Usage may be subject to your provider account's limits and charges.",
+	"mangaTranslationInvalidApiKey": "The provider rejected this API key. Check it and try again.",
+	"mangaTranslationRateLimited": "The provider limit was reached. Check your provider account or try again later.",
+	"mangaTranslationProviderError": "The provider could not translate this page. Check your connection and provider setup.",
+	"mangaTranslationInvalidResponse": "The provider returned an unreadable translation. Try again.",
+	"mangaTranslationApiKeySaveFailed": "Could not save the API key securely. Try again.",
+	"mangaTranslationOnline": "Online",
+	"mangaTranslationOffline": "Offline",
+	"mangaTranslationAction": "Translate chapter",
+	"mangaTranslationTurnOff": "Turn translation off",
+	"mangaTranslationRetryFailed": "Retry failed pages",
+	"mangaTranslationContinue": "Continue translation",
+	"mangaTranslationStop": "Stop translation",
+	"mangaTranslationInProgress": "Translating…",
+	"mangaTranslationSuccess": "Translation ready",
+	"mangaTranslationError": "Translation failed",
+	"mangaTranslationNoResult": "No translation result was returned",
+	"mangaTranslationModelConsentTitle": "Prepare translation?",
+	"mangaTranslationOnlineModelConsent": "The on-device OCR component may need to download before this page can be read. The page image stays on your device. Online translation sends only recognized text to the translation service.",
+	"mangaTranslationOfflineModelConsent": "On-device OCR and language models may need to download. The page image and recognized text stay on your device, and translation runs offline.",
+	"mangaTranslationDownloadingOcr": "Downloading OCR",
+	"mangaTranslationDownloadingOfflineModels": "Downloading OCR and translation models",
+	"mangaTranslationDownloadingMessage": "This may take a little while. Translation will start automatically when the download finishes.",
+	"mangaTranslationRestartRequiredTitle": "Restart required",
+	"mangaTranslationRestartRequiredMessage": "Close and reopen Zangetsu to finish setting up on-device OCR, then try again.",
+	"mangaTranslationSearchLanguages": "Search languages",
+	"mangaTranslationNoLanguages": "No languages available",
+	"mangaTranslationNoLanguageMatch": "No matching languages",
+	"mangaTranslationAppearance": "Manga translation appearance",
+	"mangaTranslationAppearanceSubtitle": "Text size, text colour and background",
+	"mangaTranslationBackgroundColour": "Background colour",
+	"mangaTranslationBackgroundOpacity": "Background opacity",
+	"mangaTranslationPreview": "Translation preview",
+	"mangaTranslationAppearanceFitNote": "Long text may scale down to stay inside its detected area and avoid overlap.",
+	"mangaTranslationShowOriginal": "Show original page",
+	"mangaTranslationShowTranslations": "Show translations",
+	"androidPlayerCache": "Android player cache",
+	"androidPlayerCacheSummary": "Optional memory and storage caching",
+	"androidPlayerCacheNote": "Normal buffering is automatic; extra cache is separate. Applies to direct video streams in the experimental Android player. HLS/DASH keep their current buffering. Changes apply when you open the player again.",
+	"androidNativeCache": "Android Player Native Memory (Experimental)",
+	"androidNativeCacheDescription": "Keep playback buffers in native memory instead of the Java heap, so large files can buffer further without memory pressure. Use more RAM.",
+	"androidNativeCacheUnavailable": "Native memory caching is unavailable on this device.",
+	"androidDiskCache": "VOD Disk Cache",
+	"androidDiskCacheDescription": "Save the current progressive stream to disk. Seek-back stays instant past the memory buffer and short network drops keep playing. HLS and DASH are not cached.",
+	"androidCacheClear": "Clear playback cache",
+	"androidCacheClearBusy": "Close the Android player before clearing its playback cache.",
+	"androidCacheUnavailable": "Could not read the playback cache. Try opening this page again.",
+	"autoPlayerFallback": "Auto-switch player",
+	"autoPlayerFallbackDescription": "Experimental · Retry failed playback",
+	"ambientPlayer": "Ambient player screen",
+	"ambientPlayerDescription": "Tinted glow behind the portrait player, matched to the video",
+	"portraitVideoEdgeToEdge": "Edge-to-edge portrait video",
+	"customPosterSection": "Custom Poster Source",
+	"customPosterUse": "Use custom posters",
+	"customPosterUseSub": "Replace posters with art from an external service",
+	"customPosterHideLabels": "Hide labels on custom posters",
+	"customPosterHideLabelsSub": "Custom art often includes its own ratings — hide our badges so they do not overlap",
+	"customPosterHelp": "Enter a poster URL pattern from an external service (e.g. RPDB, PostersPlus). Placeholders like {examples} are replaced per title. If a placeholder has no value, the original poster is kept.",
+	"@customPosterHelp": {
+		"placeholders": {
+			"examples": {
+				"type": "String"
+			}
+		}
+	},
+	"customPosterUrlLabel": "URL pattern",
+	"customPosterActive": "Custom poster source is active",
+	"customPosterApplyTo": "Apply custom posters to",
+	"customPosterPlaceholders": "Supported placeholders: {list}. Optional form: {optional}. Pipe syntax: {pipe}.",
+	"@customPosterPlaceholders": {
+		"placeholders": {
+			"list": {
+				"type": "String"
+			},
+			"optional": {
+				"type": "String"
+			},
+			"pipe": {
+				"type": "String"
+			}
+		}
+	},
+	"customPosterSurfaceHome": "Home rows",
+	"customPosterSurfaceContinue": "Continue Watching",
+	"customPosterSurfaceCollections": "Collections",
+	"customPosterSurfaceLibrary": "My List / Library",
+	"customPosterSurfaceSearch": "Search results",
+	"customPosterSurfaceDetails": "Detail screen (Recommendations, Relations)",
+	"customBuffer": "Custom Playback Buffers",
+	"customBufferSummaryOn": "On — your own values",
+	"customBufferSummaryOff": "Off — default buffer",
+	"customBufferDescription": "Override the player buffer. When off, the player uses its normal buffer.",
+	"customBufferWarning": "These values change how much is buffered before and during playback. A value that is too small can stall, and one that is too large can use more memory.",
+	"customBufMin": "Min Buffer",
+	"customBufMax": "Max Buffer",
+	"customBufStart": "Start Buffer",
+	"customBufRebuffer": "Buffer After Stall",
+	"customBufBack": "Back Buffer",
+	"customBufMemory": "Target Buffer Size",
+	"customBufNote": "Start buffer and buffer after a stall apply to the Android player. The mpv player uses the maximum buffer and the memory limit.",
+	"bufferAndCache": "Buffer and cache",
+	"bufferAndCacheSummary": "Memory, buffering, and disk cache",
+	"bufferSectionMemory": "Memory cache",
+	"bufferSectionBuffer": "Buffer",
+	"bufferSectionDisk": "Disk cache",
+	"bufferMemoryInfo": "Device memory: {gb} GB. Safe buffer limit: {mb} MB.",
+	"@bufferMemoryInfo": {
+		"placeholders": {
+			"gb": {
+				"type": "String"
+			},
+			"mb": {
+				"type": "String"
+			}
+		}
+	},
+	"bufferCacheSize": "Cache Size",
+	"bufferResetDefaults": "Reset to defaults",
+	"noChaptersAvailableFromThisSource": "No chapters available from this source",
+	"selectShort": "Select",
+	"cloudStreamEngine": "CloudStream engine",
+	"trayStillRunningTitle": "Zangetsu is still running",
+	"trayStillRunningBusy": "Downloads keep going in the background. Open the app again from the tray icon.",
+	"trayStillRunningIdle": "Open the app again from the tray icon.",
+	"closeDownloadsInProgress": "{count, plural, =1{1 download in progress} other{{count} downloads in progress}}",
+	"@closeDownloadsInProgress": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"closeQuitStopsDownloads": "Quitting stops them. Keep Zangetsu running in the tray to let them finish.",
+	"quit": "Quit",
+	"keepRunningInTray": "Keep running in tray",
+	"verifyCheckingWebsite": "Checking the website…",
+	"verifyLoadingWebsite": "Loading the website…",
+	"verifyCompleteCheckBelow": "Complete the check below. This window closes by itself once the site opens.",
+	"verifySignInBelow": "Sign in below, then press Continue.",
+	"verifyHost": "Verify {host}",
+	"@verifyHost": {
+		"placeholders": {
+			"host": {
+				"type": "String"
+			}
+		}
+	},
+	"checkingEllipsis": "Checking…",
+	"reload": "Reload",
+	"shortcutAppSection": "Go to sidebar item {n}",
+	"@shortcutAppSection": {
+		"placeholders": {
+			"n": {
+				"type": "int"
+			}
+		}
+	},
+	"shortcutAppMode": "Switch to mode {n}",
+	"@shortcutAppMode": {
+		"placeholders": {
+			"n": {
+				"type": "int"
+			}
+		}
+	},
+	"shortcutShowTab": "Go to tab {n}",
+	"@shortcutShowTab": {
+		"placeholders": {
+			"n": {
+				"type": "int"
+			}
+		}
+	},
+	"shortcutAppSettings": "Open Settings",
+	"shortcutAppBack": "Go back",
+	"shortcutAppFullscreen": "Toggle full screen",
+	"shortcutAppHelp": "Show keyboard shortcuts",
+	"shortcutAppLockProfile": "Lock profile now",
+	"shortcutAppContextMenu": "Open the menu for the focused item",
+	"shortcutHomeFirst": "First item in the row",
+	"shortcutHomeLast": "Last item in the row",
+	"shortcutHomeOpen": "Open the focused title",
+	"shortcutShowPlay": "Play or continue",
+	"shortcutShowDownload": "Download the focused episode",
+	"shortcutShowFilter": "Search episodes",
+	"shortcutShowSelectAll": "Select all episodes",
+	"shortcutShowClearSelection": "Clear the selection",
+	"shortcutPlayerPlayPause": "Play / pause",
+	"shortcutPlayerSeekBack": "Seek back",
+	"shortcutPlayerSeekForward": "Seek forward",
+	"shortcutPlayerSeekBackLong": "Seek back 1 minute",
+	"shortcutPlayerSeekForwardLong": "Seek forward 1 minute",
+	"shortcutPlayerVolumeUp": "Volume up",
+	"shortcutPlayerVolumeDown": "Volume down",
+	"shortcutPlayerMute": "Mute",
+	"shortcutPlayerExit": "Leave full screen or the player",
+	"shortcutPlayerSkip": "Skip intro or ending",
+	"shortcutPlayerSpeedDown": "Slower",
+	"shortcutPlayerSpeedUp": "Faster",
+	"shortcutPlayerSubtitles": "Subtitles on / off",
+	"shortcutPlayerJumpPercent": "Jump to 0-90%",
+	"shortcutPlayerFrameBack": "Previous frame",
+	"shortcutPlayerFrameForward": "Next frame",
+	"shortcutPlayerSubDelayDown": "Subtitles earlier",
+	"shortcutPlayerSubDelayUp": "Subtitles later",
+	"shortcutPlayerMiniPlayer": "Mini player",
+	"shortcutPlayerAlwaysOnTop": "Keep on top",
+	"shortcutReaderNextPage": "Next page",
+	"shortcutReaderPreviousPage": "Previous page",
+	"shortcutReaderFirstPage": "First page",
+	"shortcutReaderLastPage": "Last page",
+	"shortcutReaderChapterList": "Chapter list",
+	"shortcutReaderToggleBars": "Show or hide the bars",
+	"shortcutReaderBack": "Leave the reader",
+	"shortcutReaderZoomIn": "Zoom in",
+	"shortcutReaderZoomOut": "Zoom out",
+	"shortcutReaderZoomReset": "Reset zoom",
+	"shortcutReaderShiftSpread": "Shift two-page spread",
+	"shortcutDownloadsDelete": "Delete selected",
+	"shortcutDownloadsOpen": "Open the focused download",
+	"shortcutListsSearch": "Search the list",
+	"shortcutListsPreviousDay": "Previous day",
+	"shortcutListsNextDay": "Next day",
+	"shortcutSettingsNextSection": "Next section",
+	"shortcutSettingsPreviousSection": "Previous section",
+	"shortcutAppBackDescription": "The mouse Back button also goes back",
+	"shortcutWhilePaused": "While paused",
+	"shortcutListsSearchDescription": "History and My List",
+	"noMatches": "No matches",
+	"undo": "Undo",
+	"notificationDeleted": "Notification deleted",
+	"notificationsCleared": "Notifications cleared",
+	"clearAllNotificationsQuestion": "Clear all notifications?",
+	"clearAllNotificationsMessage": "This removes every notification from this list for good. The shows you subscribed to stay.",
+	"installSourceForAlerts": "Install {source} to get alerts",
+	"@installSourceForAlerts": {"placeholders": {"source": {"type": "String"}}},
+	"installShowSourceForAlerts": "Install this show's source to get alerts",
+	"catalogue": "Catalogue",
+	"chooseCatalogue": "Choose catalogue",
+	"catalogueNamed": "Catalogue: {name}",
+	"@catalogueNamed": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"open": "Open",
+	"pauseAllDownloads": "Pause all downloads",
+	"previous": "Previous",
+	"shortcutNotSet": "Not set",
+	"extensionsFailedToLoad": "{count, plural, =1{1 extension or plugin failed to load} other{{count} extensions or plugins failed to load}}",
+	"@extensionsFailedToLoad": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"someExtensionsDidNotLoad": "Some extensions did not load",
+	"extensionSourcesMissingUntilLoad": "Their sources are missing until they load.",
+	"everythingLoaded": "Everything loaded.",
+	"sourceTimedOutSlow": "Source timed out. It may be slow or down right now.",
+	"sourceTimedOutTitle": "Source timed out",
+	"sourceTookTooLong": "The source took too long to answer. It may be slow or down right now.",
+	"extensionEngine": "Extension engine",
+	"installedExtensions": "Installed extensions",
+	"startupEntry": "Startup",
+	"aniyomiMihonEngine": "Aniyomi / Mihon engine",
+	"extensionEngineNotFound": "Extension engine not found. Re-extract the app folder.",
+	"downloadFinished": "Download finished",
+	"downloadNameIsReady": "{name} is ready",
+	"@downloadNameIsReady": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"downloadsFinished": "Downloads finished",
+	"downloadsAreReady": "{count} downloads are ready",
+	"@downloadsAreReady": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadNameFailed": "{name} failed",
+	"@downloadNameFailed": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"downloadsCountFailed": "{count} downloads failed",
+	"@downloadsCountFailed": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadsFailedAndFinished": "{failed}, {count} finished",
+	"@downloadsFailedAndFinished": {
+		"placeholders": {
+			"failed": {
+				"type": "String"
+			},
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadFailed": "Download failed",
+	"downloadsFailedTitle": "Downloads failed",
+	"episodeNumberLabel": "Episode {number}",
+	"@episodeNumberLabel": {
+		"placeholders": {
+			"number": {
+				"type": "String"
+			}
+		}
+	},
+	"timeLeftSeconds": "{seconds} s left",
+	"@timeLeftSeconds": {
+		"placeholders": {
+			"seconds": {
+				"type": "int"
+			}
+		}
+	},
+	"timeLeftMinutes": "{minutes} min left",
+	"@timeLeftMinutes": {
+		"placeholders": {
+			"minutes": {
+				"type": "int"
+			}
+		}
+	},
+	"timeLeftHours": "{hours} h left",
+	"@timeLeftHours": {
+		"placeholders": {
+			"hours": {
+				"type": "int"
+			}
+		}
+	},
+	"timeLeftHoursMinutes": "{hours} h {minutes} min left",
+	"@timeLeftHoursMinutes": {
+		"placeholders": {
+			"hours": {
+				"type": "int"
+			},
+			"minutes": {
+				"type": "int"
+			}
+		}
+	},
+	"chapterIsOut": "Chapter {number} is out",
+	"@chapterIsOut": {
+		"placeholders": {
+			"number": {
+				"type": "String"
+			}
+		}
+	},
+	"episodeIsOut": "Episode {number} is out",
+	"@episodeIsOut": {
+		"placeholders": {
+			"number": {
+				"type": "String"
+			}
+		}
+	},
+	"streamLinkAndHeadersCopied": "Stream link and headers copied",
+	"streamLinkCopied": "Stream link copied",
+	"couldNotCopyLink": "Could not copy link",
+	"installFailNoSource": "The extension installed but no source loaded",
+	"downloadCancelled": "Download cancelled",
+	"installFailTimedOut": "Download timed out: the connection is slow or blocked",
+	"installFailBlocked": "Download blocked by network",
+	"installFailCertificate": "Download blocked: the server certificate was rejected",
+	"installFailNotFound": "Extension file not found in the repository (HTTP 404)",
+	"installFailRefused": "Download refused by the server (HTTP {status})",
+	"@installFailRefused": {
+		"placeholders": {
+			"status": {
+				"type": "String"
+			}
+		}
+	},
+	"installFailServerError": "Repository server error (HTTP {status})",
+	"@installFailServerError": {
+		"placeholders": {
+			"status": {
+				"type": "String"
+			}
+		}
+	},
+	"installFailEngineNotRunning": "Extension engine not running",
+	"installFailNewerApp": "Extension needs a newer app version",
+	"installFailEngineSlow": "The extension engine took too long to load it",
+	"installFailNotLoaded": "The extension could not be loaded",
+	"installFailDisk": "Could not save the extension file (disk error)",
+	"installFailedPlain": "Install failed",
+	"trackerNeedsSignInSaved": "{tracker} needs you to sign in again. Updates are saved and will sync after you reconnect.",
+	"@trackerNeedsSignInSaved": {
+		"placeholders": {
+			"tracker": {
+				"type": "String"
+			}
+		}
+	},
+	"trackerSyncFailedRetry": "{tracker} sync failed. Updates are saved and will retry automatically.",
+	"@trackerSyncFailedRetry": {
+		"placeholders": {
+			"tracker": {
+				"type": "String"
+			}
+		}
+	},
+	"colourHex": "Hex",
+	"enterColourLike": "Enter a colour like {example}",
+	"@enterColourLike": {
+		"placeholders": {
+			"example": {
+				"type": "String"
+			}
+		}
+	},
+	"pasteColour": "Paste colour",
+	"whereToWatch": "Where to watch",
+	"showInFolder": "Show in folder",
+	"markAsUnread": "Mark as unread",
+	"markAsUnwatched": "Mark as unwatched",
+	"markAsWatched": "Mark as watched",
+	"markThisAndAboveRead": "Mark this and all above as read",
+	"markAllAboveWatched": "Mark all above as watched",
+	"selectSourceText": "Select source",
+	"rightClickToPinSource": "Right-click a source, or hover it and click the pin, to keep it on top",
+	"hidePassword": "Hide password",
+	"showPassword": "Show password",
+	"couldNotReadImageFile": "Could not read that image file.",
+	"logOutLibraryStays": "Log out? Your library stays in your account.",
+	"logOutOfEmailLibraryStays": "Log out of {email}? Your library stays in your account.",
+	"@logOutOfEmailLibraryStays": {
+		"placeholders": {
+			"email": {
+				"type": "String"
+			}
+		}
+	},
+	"everyDay": "Every day",
+	"everyWeek": "Every week",
+	"chooseAutoBackupFolder": "Choose where automatic backups are saved",
+	"folderNoLongerExists": "That folder no longer exists",
+	"howOften": "How often",
+	"keepLabel": "Keep",
+	"olderAutoBackupsDeleted": "Older automatic backups are deleted.",
+	"lastNBackups": "Last {count} backups",
+	"@lastNBackups": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"noAutoBackupYet": "No automatic backup yet",
+	"lastBackupAt": "Last backup: {when}",
+	"@lastBackupAt": {
+		"placeholders": {
+			"when": {
+				"type": "String"
+			}
+		}
+	},
+	"automaticBackups": "Automatic backups",
+	"backUpAutomatically": "Back up automatically",
+	"saveBackupOnSchedule": "Save a backup to a folder on a schedule",
+	"notChosen": "Not chosen",
+	"openFolder": "Open folder",
+	"lastN": "Last {count}",
+	"@lastN": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"yourCloudBackup": "Your cloud backup",
+	"backupFile": "Backup file",
+	"restoreUndone": "Restore undone. Your library and settings are back as they were.",
+	"restartNow": "Restart now",
+	"savedBackups": "Saved backups",
+	"noBackupsInFoldersYet": "No backups in your backup folders yet.",
+	"lookingForBackups": "Looking for backups…",
+	"automaticBackup": "Automatic backup",
+	"safetyCopyBeforeRestore": "Safety copy before a restore",
+	"backupKind": "Backup",
+	"restore": "Restore",
+	"backupIntroWindows": "Save your sources, list and settings — to a file on this PC or to your Zangetsu account. Restoring adds your library back without deleting anything, replaces app settings, and saves a safety copy first so you can undo it.",
+	"sourcesAndReposText": "Sources and repos",
+	"backupCountSources": "{count, plural, =1{1 source} other{{count} sources}}",
+	"@backupCountSources": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"backupCountRepos": "{count, plural, =1{1 repo} other{{count} repos}}",
+	"@backupCountRepos": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"backupCountListItems": "{count, plural, =1{1 list item} other{{count} list items}}",
+	"@backupCountListItems": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"backupCountContinueWatching": "{count} in Continue Watching",
+	"@backupCountContinueWatching": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"backupCountReadingHistory": "{count} reading history",
+	"@backupCountReadingHistory": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"backupCountCategories": "{count, plural, =1{1 category} other{{count} categories}}",
+	"@backupCountCategories": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"backupCountResumePoints": "{count, plural, =1{1 resume point} other{{count} resume points}}",
+	"@backupCountResumePoints": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"backupCountSettingGroups": "{count, plural, =1{1 setting group} other{{count} setting groups}}",
+	"@backupCountSettingGroups": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"backupCountTitleMatches": "{count, plural, =1{1 hand-made title match} other{{count} hand-made title matches}}",
+	"@backupCountTitleMatches": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"restoredParts": "Restored: {parts}",
+	"@restoredParts": {
+		"placeholders": {
+			"parts": {
+				"type": "String"
+			}
+		}
+	},
+	"couldntReinstall": "Couldn't reinstall:\n{items}",
+	"@couldntReinstall": {
+		"placeholders": {
+			"items": {
+				"type": "String"
+			}
+		}
+	},
+	"safetyCopyOfPreviousData": "Safety copy of your previous data: {path}",
+	"@safetyCopyOfPreviousData": {
+		"placeholders": {
+			"path": {
+				"type": "String"
+			}
+		}
+	},
+	"restartToSeeRestored": "Restart Zangetsu to see the restored library and sources everywhere.",
+	"undoRestore": "Undo restore",
+	"nothingSavedInPart": "Nothing saved in this part",
+	"restoreThisBackup": "Restore this backup?",
+	"backupSourceDateUnknown": "{source} · date unknown",
+	"@backupSourceDateUnknown": {
+		"placeholders": {
+			"source": {
+				"type": "String"
+			}
+		}
+	},
+	"backupSourceMadeOn": "{source} · made {date}",
+	"@backupSourceMadeOn": {
+		"placeholders": {
+			"source": {
+				"type": "String"
+			},
+			"date": {
+				"type": "String"
+			}
+		}
+	},
+	"chooseWhatToRestore": "Choose what to restore",
+	"settingsWillBeReplaced": "Your current app settings will be replaced by the ones in this backup.",
+	"safetyCopySourcesNoUndo": "A safety copy of your current library and settings is saved first, so you can undo those. Restored sources can't be undone.",
+	"safetyCopyUndoRestore": "A safety copy of your current library and settings is saved first, so you can undo this restore.",
+	"notInThisBackup": "Not in this backup",
+	"markedChaptersAsUnread": "Marked {count} chapters as unread",
+	"@markedChaptersAsUnread": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"markedEpisodesAsUnwatched": "Marked {count} episodes as unwatched",
+	"@markedEpisodesAsUnwatched": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"filterChapters": "Filter chapters",
+	"noChaptersMatchQuery": "No chapters match \"{query}\"",
+	"@noChaptersMatchQuery": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"noEpisodesMatchQuery": "No episodes match \"{query}\"",
+	"@noEpisodesMatchQuery": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"selectChapters": "Select chapters",
+	"clearFilter": "Clear filter",
+	"clearSelectionEsc": "Clear selection (Esc)",
+	"countSelected": "{count} selected",
+	"@countSelected": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"markRead": "Mark read",
+	"markWatched": "Mark watched",
+	"markUnread": "Mark unread",
+	"markUnwatched": "Mark unwatched",
+	"playTrailer": "Play trailer",
+	"pauseTrailer": "Pause trailer",
+	"unmute": "Unmute",
+	"tryAgainInSeconds": "Try again in {seconds}s",
+	"@tryAgainInSeconds": {
+		"placeholders": {
+			"seconds": {
+				"type": "int"
+			}
+		}
+	},
+	"linkCopied": "Link copied",
+	"copyTitle": "Copy title",
+	"titleCopied": "Title copied",
+	"openSourcePage": "Open source page",
+	"shareViaWindows": "Share via Windows",
+	"sourceDoesntHaveTitle": "{source} doesn't have this title",
+	"@sourceDoesntHaveTitle": {
+		"placeholders": {
+			"source": {
+				"type": "String"
+			}
+		}
+	},
+	"deleteDownloadQuestion": "Delete download?",
+	"downloadedFileWillBeDeleted": "The downloaded file for \"{label}\" will be deleted.",
+	"@downloadedFileWillBeDeleted": {
+		"placeholders": {
+			"label": {
+				"type": "String"
+			}
+		}
+	},
+	"downloadDeleted": "Download deleted",
+	"playOffline": "Play offline",
+	"couldntFindDownloadedFile": "Couldn't find the downloaded file",
+	"downloadAgain": "Download again",
+	"dubbed": "Dubbed",
+	"subbed": "Subbed",
+	"existingDownloadedEpisodes": "Existing downloaded episodes",
+	"recoveredFilesQuestion": "{count} selected episodes already have recovered local files. Their audio language is unknown. Use those files, or download the selected {label} version?",
+	"@recoveredFilesQuestion": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			},
+			"label": {
+				"type": "String"
+			}
+		}
+	},
+	"downloadSelectedVersion": "Download selected version",
+	"useExistingFiles": "Use existing files",
+	"retryInSeconds": "Retry in {seconds}s",
+	"@retryInSeconds": {
+		"placeholders": {
+			"seconds": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadThisLink": "Download this link",
+	"couldNotCopyTitle": "Could not copy title",
+	"couldNotOpenLink": "Could not open the link",
+	"searchLinksHint": "Search links (release, codec, addon)",
+	"clearSearch": "Clear search",
+	"sortLinks": "Sort links",
+	"anyQuality": "Any quality",
+	"noLinksMatchFilters": "No links match these filters",
+	"otherQuality": "Other",
+	"addonOrder": "Addon order",
+	"largestFirst": "Largest first",
+	"smallestFirst": "Smallest first",
+	"sourceTookTooLongNamed": "{source} took too long to answer. It may be slow or down right now.",
+	"@sourceTookTooLongNamed": {
+		"placeholders": {
+			"source": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceBlockedByCloudflare": "{source} blocked the search with a Cloudflare check. Open it from Sources to pass the check, then try again.",
+	"@sourceBlockedByCloudflare": {
+		"placeholders": {
+			"source": {
+				"type": "String"
+			}
+		}
+	},
+	"couldntReachSource": "Couldn't reach {source}. Check your connection or try another source.",
+	"@couldntReachSource": {
+		"placeholders": {
+			"source": {
+				"type": "String"
+			}
+		}
+	},
+	"couldntLoadMoreResults": "Couldn't load more results.",
+	"loadMore": "Load more",
+	"retryFailedCount": "Retry failed ({count})",
+	"@retryFailedCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"movedToRecycleBin": "Moved to the Recycle Bin",
+	"queueCountDownloading": "{count} downloading",
+	"@queueCountDownloading": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"queueCountWaiting": "{count} waiting",
+	"@queueCountWaiting": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"queueCountPaused": "{count} paused",
+	"@queueCountPaused": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"queueCountFailed": "{count} failed",
+	"@queueCountFailed": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"downloadQueue": "Download queue",
+	"pauseAll": "Pause all",
+	"resumeAll": "Resume all",
+	"retryFailed": "Retry failed",
+	"episodeShort": "E{number}",
+	"@episodeShort": {
+		"placeholders": {
+			"number": {
+				"type": "String"
+			}
+		}
+	},
+	"finishingUp": "Finishing up",
+	"findingASource": "Finding a source",
+	"waitingToRetry": "Waiting to retry",
+	"waitingForFreeSlot": "Waiting for a free slot",
+	"downloadNext": "Download next",
+	"bulkDeleteShows": "{count, plural, =1{1 show} other{{count} shows}}",
+	"@bulkDeleteShows": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"bulkDeleteDownloads": "{count, plural, =1{1 download} other{{count} downloads}}",
+	"@bulkDeleteDownloads": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"bulkDeleteAtLeast": " (at least {size})",
+	"@bulkDeleteAtLeast": {
+		"placeholders": {
+			"size": {
+				"type": "String"
+			}
+		}
+	},
+	"bulkDeleteActiveCanceled": " {count} still downloading will be canceled.",
+	"@bulkDeleteActiveCanceled": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"bulkDeleteRecycle": "Delete {shows} and all {items}{size} from this PC? Finished files go to the Recycle Bin; unfinished downloads are removed.{active}",
+	"@bulkDeleteRecycle": {
+		"placeholders": {
+			"shows": {
+				"type": "String"
+			},
+			"items": {
+				"type": "String"
+			},
+			"size": {
+				"type": "String"
+			},
+			"active": {
+				"type": "String"
+			}
+		}
+	},
+	"bulkDeletePermanent": "Delete {shows} and all {items}{size} from this PC? The saved files are removed and this cannot be undone.{active}",
+	"@bulkDeletePermanent": {
+		"placeholders": {
+			"shows": {
+				"type": "String"
+			},
+			"items": {
+				"type": "String"
+			},
+			"size": {
+				"type": "String"
+			},
+			"active": {
+				"type": "String"
+			}
+		}
+	},
+	"sortRecent": "Recent",
+	"sortMostUnwatched": "Most unwatched",
+	"storageUsed": "{size} used",
+	"@storageUsed": {
+		"placeholders": {
+			"size": {
+				"type": "String"
+			}
+		}
+	},
+	"storageUsedFree": "{used} - {free} free",
+	"@storageUsedFree": {
+		"placeholders": {
+			"used": {
+				"type": "String"
+			},
+			"free": {
+				"type": "String"
+			}
+		}
+	},
+	"storageUsedFreeOnDrive": "{used} - {free} free on {drive}",
+	"@storageUsedFreeOnDrive": {
+		"placeholders": {
+			"used": {
+				"type": "String"
+			},
+			"free": {
+				"type": "String"
+			},
+			"drive": {
+				"type": "String"
+			}
+		}
+	},
+	"showInExplorer": "Show in Explorer",
+	"openShowPage": "Open show page",
+	"deleteNShows": "Delete {count} shows",
+	"@deleteNShows": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"deleteSelectedDownloadsRecycle": "Delete the selected downloads? Finished files go to the Recycle Bin. Active downloads will be canceled.",
+	"deleteSelectedDownloadsPermanent": "Delete the selected downloads and their saved files? Active downloads will be canceled.",
+	"notifyDownloadsFinishOrFail": "Notify when downloads finish or fail",
+	"notifyDownloadsSubtitle": "A Windows notification when a batch completes or something goes wrong.",
+	"taskbarProgressTitle": "Show download progress on the taskbar button",
+	"taskbarProgressSubtitle": "Fills the Zangetsu taskbar button and turns red if a download fails.",
+	"desktopParallelDownloadsNote": "Applies right away: raising it starts waiting episodes now, and the rest of a season joins as each episode's source is found. Lowering it lets running downloads finish first.",
+	"desktopConnectionsPerDownloadNote": "Direct-file and HLS episodes and manga pages use it. Hosts that can't split a file, DASH episodes and novel chapter images use one. Applies to downloads that start after the change.",
+	"dropFolderToImport": "Drop a folder to import downloads from it.",
+	"scanningEllipsis": "Scanning…",
+	"scanningNFolders": "Scanning {count} folders…",
+	"@scanningNFolders": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"folderNoLongerOnDisk": "This folder is no longer on disk.",
+	"dropFoldersToImport": "Drop folders to import their downloads",
+	"showFoldersAddedOrReconnected": "Zangetsu show folders inside are added or reconnected.",
+	"playEpisodeShort": "Play E{number}",
+	"@playEpisodeShort": {
+		"placeholders": {
+			"number": {
+				"type": "int"
+			}
+		}
+	},
+	"removedFromHistory": "Removed \"{title}\" from History",
+	"@removedFromHistory": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"changeListStatusEllipsis": "Change list status…",
+	"addToMyListEllipsis": "Add to My List…",
+	"markAsFinished": "Mark as finished",
+	"searchHistoryCtrlF": "Search history (Ctrl+F)",
+	"nothingInTabMatches": "Nothing in this tab matches \"{query}\".",
+	"@nothingInTabMatches": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"previousFeature": "Previous feature",
+	"plusNMore": "+{count} more",
+	"@plusNMore": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"refreshWithKeys": "Refresh ({keys})",
+	"@refreshWithKeys": {
+		"placeholders": {
+			"keys": {
+				"type": "String"
+			}
+		}
+	},
+	"featuredTitleNofM": "Featured title {index} of {count}",
+	"@featuredTitleNofM": {
+		"placeholders": {
+			"index": {
+				"type": "int"
+			},
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"trackerNeedsSignInOpenSettings": "{name} needs you to sign in again. Open its settings to reconnect.",
+	"@trackerNeedsSignInOpenSettings": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"trackerLastSyncFailedRetry": "Last {name} sync failed. It will retry automatically.",
+	"@trackerLastSyncFailedRetry": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"trackerUpdatesWaiting": "{count, plural, =1{1 update waiting to sync to {name}.} other{{count} updates waiting to sync to {name}.}}",
+	"@trackerUpdatesWaiting": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			},
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"browseNGenres": "{count, plural, =1{Browse 1 genre} other{Browse {count} genres}}",
+	"@browseNGenres": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"removedFromContinueWatching": "Removed from Continue watching",
+	"couldntRemoveFromContinueWatching": "Couldn't remove from Continue Watching",
+	"removedFromContinueReading": "Removed from Continue reading",
+	"couldntRemoveFromContinueReading": "Couldn't remove from Continue Reading",
+	"cataloguesGroup": "Catalogues",
+	"extensionsGroup": "Extensions",
+	"readChapterFromStart": "Read chapter from the start",
+	"markChapterRead": "Mark chapter read",
+	"restartEpisode": "Restart episode",
+	"markEpisodeWatched": "Mark episode watched",
+	"chapterNAvailable": "Chapter {number} available",
+	"@chapterNAvailable": {
+		"placeholders": {
+			"number": {
+				"type": "String"
+			}
+		}
+	},
+	"episodeNAvailable": "Episode {number} available",
+	"@episodeNAvailable": {
+		"placeholders": {
+			"number": {
+				"type": "String"
+			}
+		}
+	},
+	"openTrackerList": "Open {tracker} list",
+	"@openTrackerList": {
+		"placeholders": {
+			"tracker": {
+				"type": "String"
+			}
+		}
+	},
+	"refreshF5": "Refresh (F5)",
+	"couldntLoadThisList": "Couldn't load this list.",
+	"changeStatusEllipsis": "Change status…",
+	"categoriesEllipsis": "Categories…",
+	"editOnTracker": "Edit on {tracker}…",
+	"@editOnTracker": {
+		"placeholders": {
+			"tracker": {
+				"type": "String"
+			}
+		}
+	},
+	"trackerFallbackName": "tracker",
+	"recentSearchesCleared": "Recent searches cleared",
+	"fillInSearchBox": "Fill in search box",
+	"noNewEpisodes": "No new episodes",
+	"markAllRead": "Mark all read",
+	"newEpisodesHeader": "New episodes",
+	"newChaptersCount": "{count, plural, =1{1 new chapter} other{{count} new chapters}}",
+	"@newChaptersCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"newEpisodesCount": "{count, plural, =1{1 new episode} other{{count} new episodes}}",
+	"@newEpisodesCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"muted": "Muted",
+	"unmuteWithKey": "Unmute · {key}",
+	"@unmuteWithKey": {
+		"placeholders": {
+			"key": {
+				"type": "String"
+			}
+		}
+	},
+	"muteWithKey": "Mute · {key}",
+	"@muteWithKey": {
+		"placeholders": {
+			"key": {
+				"type": "String"
+			}
+		}
+	},
+	"volumeTooltipKeys": "Volume · ↑ / ↓   M to mute",
+	"keyboardShortcutsWithKey": "Keyboard shortcuts · ?",
+	"subtitlesOn": "Subtitles on",
+	"subtitlesOff": "Subtitles off",
+	"subtitleDelayMs": "Subtitle delay {delay}ms",
+	"@subtitleDelayMs": {
+		"placeholders": {
+			"delay": {
+				"type": "String"
+			}
+		}
+	},
+	"openedInApp": "Opened in {app}",
+	"@openedInApp": {
+		"placeholders": {
+			"app": {
+				"type": "String"
+			}
+		}
+	},
+	"couldNotStartApp": "Could not start {app}",
+	"@couldNotStartApp": {
+		"placeholders": {
+			"app": {
+				"type": "String"
+			}
+		}
+	},
+	"aspectRatio": "Aspect ratio",
+	"screenshot": "Screenshot",
+	"copyStreamLink": "Copy stream link",
+	"openInExternalPlayer": "Open in external player",
+	"noExternalPlayerFound": "No external player found",
+	"alwaysOnTop": "Always on top",
+	"playerSettings": "Player settings",
+	"restoreWithKey": "Restore · {key}",
+	"@restoreWithKey": {
+		"placeholders": {
+			"key": {
+				"type": "String"
+			}
+		}
+	},
+	"installExternalPlayerHint": "Install mpv, VLC or MPC-HC, then look again.",
+	"lookAgain": "Look again",
+	"playerMayNotPlayHeaders": "May not play: cannot send the headers this stream needs",
+	"uploadImageEllipsis": "Upload image…",
+	"uploadGifEllipsis": "Upload GIF…",
+	"searchGifsEllipsis": "Search GIFs…",
+	"avatarGifTooLarge": "This GIF is too large to optimize safely. Try a smaller file.",
+	"avatarImageTooLarge": "This image is too large. Try a smaller file.",
+	"linkIsNotImage": "That link is not an image.",
+	"couldNotDownloadImage": "Could not download that image.",
+	"dropAvatarImageTypes": "Drop a PNG, JPG, WebP or GIF image.",
+	"copyImageFirst": "Copy an image first, then paste it here.",
+	"dropToUseAsAvatar": "Drop to use as avatar",
+	"setPinToLock": "Set a PIN for this profile to be able to lock it.",
+	"profileLockNeedsInternet": "Connect to the internet to manage this profile lock. The PIN set on this PC keeps protecting it until then.",
+	"editProfile": "Edit profile",
+	"changePinEllipsis": "Change PIN…",
+	"setPinEllipsis": "Set PIN…",
+	"deleteProfile": "Delete profile",
+	"selectProfileNamed": "Select profile {name}",
+	"@selectProfileNamed": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"kidsProfile": "Kids profile",
+	"pinProtected": "PIN protected",
+	"pressNToChoose": "Press {key} to choose",
+	"@pressNToChoose": {
+		"placeholders": {
+			"key": {
+				"type": "int"
+			}
+		}
+	},
+	"changeAvatarDropPaste": "Change avatar (or drop / paste an image)",
+	"donate": "Donate",
+	"lockProfileWithKeys": "Lock profile ({keys})",
+	"@lockProfileWithKeys": {
+		"placeholders": {
+			"keys": {
+				"type": "String"
+			}
+		}
+	},
+	"chapterNumberTitle": "Chapter {number}",
+	"@chapterNumberTitle": {
+		"placeholders": {
+			"number": {
+				"type": "String"
+			}
+		}
+	},
+	"markReadUpToHere": "Mark read up to here",
+	"goToChapterOrSearch": "Go to chapter or search titles",
+	"noChaptersMatch": "No chapters match",
+	"spreadsShifted": "Spreads shifted by one page",
+	"spreadsNotShifted": "Spreads not shifted",
+	"pageWidthPx": "Page width {width} px",
+	"@pageWidthPx": {
+		"placeholders": {
+			"width": {
+				"type": "int"
+			}
+		}
+	},
+	"noPreviousChapter": "No previous chapter",
+	"noNextChapter": "No next chapter",
+	"pageNOfCount": "Page {page} / {count}",
+	"@pageNOfCount": {
+		"placeholders": {
+			"page": {
+				"type": "int"
+			},
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"chapterXOfY": "{current} of {total}",
+	"@chapterXOfY": {
+		"placeholders": {
+			"current": {
+				"type": "String"
+			},
+			"total": {
+				"type": "String"
+			}
+		}
+	},
+	"markedReadUpToHere": "Marked read up to here",
+	"shiftSpreadByOnePage": "Shift spread by one page",
+	"pageWidthLongStrip": "Page width (long strip)",
+	"copyImage": "Copy image",
+	"saveToPictures": "Save to Pictures",
+	"imageCopied": "Image copied",
+	"copyFailed": "Copy failed",
+	"filterByNumberOrTitle": "Filter by number or title",
+	"fontSerifNamed": "Serif ({font})",
+	"@fontSerifNamed": {
+		"placeholders": {
+			"font": {
+				"type": "String"
+			}
+		}
+	},
+	"searchFonts": "Search fonts",
+	"searchTheWeb": "Search the web",
+	"translate": "Translate",
+	"finishedCaps": "FINISHED",
+	"noNextChapterYet": "No next chapter yet",
+	"upNextCaps": "UP NEXT",
+	"clickToTurnPages": "Click to turn pages",
+	"scheduleSavedUpdating": "Showing saved schedule from {when} · updating…",
+	"@scheduleSavedUpdating": {
+		"placeholders": {
+			"when": {
+				"type": "String"
+			}
+		}
+	},
+	"scheduleOfflineCopy": "Offline copy · showing saved schedule from {when}",
+	"@scheduleOfflineCopy": {
+		"placeholders": {
+			"when": {
+				"type": "String"
+			}
+		}
+	},
+	"scheduleCouldntRefresh": "Couldn't refresh · showing saved schedule from {when}",
+	"@scheduleCouldntRefresh": {
+		"placeholders": {
+			"when": {
+				"type": "String"
+			}
+		}
+	},
+	"couldntLoadSchedule": "Couldn't load the schedule",
+	"scheduleServiceNoAnswer": "The schedule service did not answer. Try again in a moment.",
+	"unpinSource": "Unpin source",
+	"pinSource": "Pin source",
+	"searchAllSourcesFor": "Search all sources for \"{query}\"",
+	"@searchAllSourcesFor": {
+		"placeholders": {
+			"query": {
+				"type": "String"
+			}
+		}
+	},
+	"moveToTop": "Move to top",
+	"moveUp": "Move up",
+	"moveDown": "Move down",
+	"arrangeTabs": "Arrange tabs",
+	"moveToBottom": "Move to bottom",
+	"useInAutoResolve": "Use in Auto Resolve",
+	"unpinNamed": "Unpin {name}",
+	"@unpinNamed": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"moveNamedUp": "Move {name} up",
+	"@moveNamedUp": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"moveNamedDown": "Move {name} down",
+	"@moveNamedDown": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"autoResolveSearchesNamed": "Auto Resolve searches {name}",
+	"@autoResolveSearchesNamed": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"autoResolveSkipsNamed": "Auto Resolve skips {name}. You can still pick it for a title.",
+	"@autoResolveSkipsNamed": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"dragToReorderNamed": "Drag to reorder {name}",
+	"@dragToReorderNamed": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"skippedByAutoResolve": "Skipped by Auto Resolve",
+	"namePinned": "{name}, pinned",
+	"@namePinned": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"pinnedStaysHereTooltip": "Pinned: stays here. Unpinned sources below are sorted by what has worked.",
+	"someSpace": "some space",
+	"bucketCleared": "{name} cleared",
+	"@bucketCleared": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"bucketClearedFreed": "{name} cleared ({size} freed)",
+	"@bucketClearedFreed": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			},
+			"size": {
+				"type": "String"
+			}
+		}
+	},
+	"appUsesStorage": "Zangetsu uses {size} on this PC, not counting downloads.",
+	"@appUsesStorage": {
+		"placeholders": {
+			"size": {
+				"type": "String"
+			}
+		}
+	},
+	"measuringStorage": "Measuring storage…",
+	"measuringEllipsis": "Measuring…",
+	"storagePostersTitle": "Posters and artwork",
+	"storagePostersDescription": "Cover images. They download again when shown.",
+	"storageTempTitle": "Video and reading cache",
+	"storageTempDescription": "Temporary player, subtitle and manga page files. Posters are cleared too.",
+	"storageScriptsTitle": "Source scripts",
+	"storageScriptsDescription": "Downloaded provider scripts that sources run.",
+	"storageScriptsConfirmTitle": "Clear source scripts?",
+	"storageScriptsConfirmMessage": "This frees {size}. Sources download their scripts again the next time you use them, so they will not work offline until then.",
+	"@storageScriptsConfirmMessage": {
+		"placeholders": {
+			"size": {
+				"type": "String"
+			}
+		}
+	},
+	"storageExtensionsTitle": "Extension data",
+	"storageExtensionsDescription": "Installed extensions and their data. Clear removes only their cache; extensions and settings stay.",
+	"storageExtensionsConfirmTitle": "Clear extension cache?",
+	"storageExtensionsConfirmMessage": "Cached pages and images saved by extensions are removed. Installed extensions and their settings are kept. Extension data uses {size} in total.",
+	"@storageExtensionsConfirmMessage": {
+		"placeholders": {
+			"size": {
+				"type": "String"
+			}
+		}
+	},
+	"storageLogsTitle": "Logs",
+	"storageLogsDescription": "Diagnostic logs used for bug reports.",
+	"storageLogsConfirmTitle": "Clear logs?",
+	"storageLogsConfirmMessage": "This frees {size}. If something goes wrong right after, a bug report will have less to go on.",
+	"@storageLogsConfirmMessage": {
+		"placeholders": {
+			"size": {
+				"type": "String"
+			}
+		}
+	},
+	"storageDownloadsDescription": "Downloaded episodes and chapters.",
+	"manage": "Manage",
+	"discordOnlyWhileWatching": "Only while watching",
+	"discordOnlyWhileWatchingSubtitle": "Hide Browsing and Looking at. Your status also clears after 5 minutes away or while Zangetsu is minimised, but never during a video.",
+	"shortcutScopeEverywhere": "Everywhere",
+	"shortcutScopeShowPage": "Show page",
+	"shortcutScopeLists": "History, My List and Schedule",
+	"resetAllShortcutsQuestion": "Reset all shortcuts?",
+	"resetAllShortcutsMessage": "Every changed shortcut goes back to its default key.",
+	"resetAll": "Reset all",
+	"keyboardShortcuts": "Keyboard shortcuts",
+	"noShortcutsMatch": "No shortcuts match",
+	"searchShortcuts": "Search shortcuts",
+	"changedFromDefault": "Changed from default",
+	"changeShortcut": "Change shortcut",
+	"pressNewKeyCombination": "Press the new key combination",
+	"currentShortcut": "Current: {keys}",
+	"@currentShortcut": {
+		"placeholders": {
+			"keys": {
+				"type": "String"
+			}
+		}
+	},
+	"shortcutAlreadyUsedBy": "Already used by \"{action}\" ({scope}). Saving keeps both on this key.",
+	"@shortcutAlreadyUsedBy": {
+		"placeholders": {
+			"action": {
+				"type": "String"
+			},
+			"scope": {
+				"type": "String"
+			}
+		}
+	},
+	"customise": "Customise",
+	"titleBackOnAutoResolve": "\"{title}\" is back on Auto Resolve",
+	"@titleBackOnAutoResolve": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"titlesBackOnAutoResolve": "{count} titles are back on Auto Resolve",
+	"@titlesBackOnAutoResolve": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"couldntOpenSourcePage": "Couldn't open this source's page",
+	"resetNToAuto": "Reset {count} to Auto",
+	"@resetNToAuto": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"resetToAuto": "Reset to Auto",
+	"manualMatches": "Manual matches",
+	"manualMatchesIntro": "Titles you matched by hand with \"Wrong title?\". Reset one to let Auto Resolve choose its source again.",
+	"searchManualMatches": "Search manual matches",
+	"clearSelection": "Clear selection",
+	"noManualMatchesYet": "No manual matches yet. Fix a match with \"Wrong title?\" on a title and it shows up here.",
+	"noManualMatchesForSearch": "No manual matches match your search.",
+	"readerFullscreenWindowsSubtitle": "When on, manga and novels open borderless full screen. Esc leaves it and F or F11 toggles it",
+	"clickToTurnPagesSubtitle": "In paged reading, click the left or right side of the page to turn it and the middle to show the bars. The mouse Back and Forward buttons always turn pages",
+	"clickZones": "Click zones",
+	"clickZonesSubtitle": "What clicking each part of a page does when Click to turn pages is on",
+	"cacheAndStorage": "Cache and storage",
+	"cacheAndStorageSubtitle": "Sizes and clearing for every cache are in Storage",
+	"windowAndSystem": "Window & system",
+	"windowAndSystemSubtitle": "Launch at sign-in, close button, window size, start page",
+	"keyboardShortcutsSubtitle": "See every shortcut and change the player keys",
+	"searchResults": "Search results",
+	"tapZonesWindowsNote": "On Windows these zones answer left clicks in paged reading while Click to turn pages is on. Right-to-left reading swaps the page-turn sides.",
+	"launchAtSignIn": "Launch at sign-in",
+	"closeButton": "Close button",
+	"rememberWindowSizePosition": "Remember window size and position",
+	"startPage": "Start page",
+	"autoLockAfterIdle": "Auto-lock after idle",
+	"lockWhenWindowsLocks": "Lock when Windows locks",
+	"unpinAllSourcesQuestion": "Unpin all sources?",
+	"unpinAllSourcesMessage": "{count, plural, =1{The 1 pinned source goes back to the automatic ranking. Sources switched off for Auto Resolve stay off.} other{The {count} pinned sources go back to the automatic ranking. Sources switched off for Auto Resolve stay off.}}",
+	"@unpinAllSourcesMessage": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"unpinAll": "Unpin all",
+	"unpinnedAllSources": "Unpinned all sources",
+	"sourcePriorityWindowsHelp": "Drag a handle, use Move up / Move down, or press Alt+Up / Alt+Down on a selected row. Right-click a row for Move to top. Moving a source pins it: pinned sources keep their place, the rest are sorted by what has worked.",
+	"preferredSourceAnime": "Preferred source for anime",
+	"preferredSourceManga": "Preferred source for manga",
+	"preferredSourceNovels": "Preferred source for novels",
+	"preferredSourceMoviesTv": "Preferred source for movies and TV",
+	"autoResolve": "Auto Resolve",
+	"preferredSourceDescription": "Tried first for every title without its own source. If it does not have a title, Auto Resolve tries the sources below.",
+	"noPreferredSource": "No preferred source: just the order below",
+	"preferredSourceSubtitle": "Tried first. If it does not have a title, Auto Resolve tries the sources below.",
+	"manualMatchesRowSubtitle": "Titles you matched by hand with Wrong title? They ignore the order on this page.",
+	"trackerUpToDate": "{name} is up to date",
+	"@trackerUpToDate": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"trackerStillUnreachable": "Still could not reach {name}. Will keep retrying.",
+	"@trackerStillUnreachable": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"trackerUpdatesSavedSuffix": "{count, plural, =1{ 1 update is saved and will sync automatically.} other{ {count} updates are saved and will sync automatically.}}",
+	"@trackerUpdatesSavedSuffix": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"trackerLastTrySuffix": " Last try {when}.",
+	"@trackerLastTrySuffix": {
+		"placeholders": {
+			"when": {
+				"type": "String"
+			}
+		}
+	},
+	"trackerNeedsSignIn": "{name} needs you to sign in again",
+	"@trackerNeedsSignIn": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"lastSyncFailed": "Last sync failed",
+	"updatesWaitingToSync": "Updates waiting to sync",
+	"loginExpiredOrRevoked": "The login expired or was revoked.",
+	"noConnectionDot": "No connection.",
+	"justNow": "just now",
+	"minutesAgoShort": "{minutes} min ago",
+	"@minutesAgoShort": {
+		"placeholders": {
+			"minutes": {
+				"type": "int"
+			}
+		}
+	},
+	"hoursAgoShort": "{hours} h ago",
+	"@hoursAgoShort": {
+		"placeholders": {
+			"hours": {
+				"type": "int"
+			}
+		}
+	},
+	"signInExpired": "Sign-in expired",
+	"connectedToName": "Connected to {name}",
+	"@connectedToName": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"closeAskWhenDownloading": "Ask when downloads are running",
+	"closeTrayWhileDownloading": "Keep running in the tray while downloading",
+	"closeAlwaysTray": "Always keep running in the tray",
+	"closeAskDescription": "Closing quits, but asks first if downloads would stop.",
+	"closeTrayWhileDownloadingDescription": "Hides to the tray until downloads finish; otherwise quits.",
+	"closeAlwaysTrayDescription": "Closing hides the window. Quit from the tray icon menu.",
+	"closeQuitDescription": "Closing always quits, stopping any downloads.",
+	"startPageLastUsed": "Where I left off",
+	"afterNMinutes": "After {minutes} minutes",
+	"@afterNMinutes": {
+		"placeholders": {
+			"minutes": {
+				"type": "int"
+			}
+		}
+	},
+	"windowsSignInSettingRefused": "Windows didn't allow changing the sign-in setting",
+	"couldntSaveWindowSetting": "Couldn't save the window setting",
+	"closeButtonDescription": "What the X button, Alt+F4 and the taskbar Close do.",
+	"startPageDescription": "The page Zangetsu opens on. Applies the next time you start the app.",
+	"autoLockDescription": "Lock a PIN-protected profile again when nobody has used the app for a while.",
+	"windowSection": "Window",
+	"launchAtSignInSubtitle": "Start Zangetsu when you sign in to Windows",
+	"rememberWindowSubtitle": "Reopen where you left it, on the same screen. Off opens centred.",
+	"startPageSubtitle": "The page shown when the app opens",
+	"newEpisodeAlertsWindowsSubtitle": "Show a Windows notification when a show you follow gets a new episode or chapter",
+	"autoLockSubtitle": "Locks a PIN-protected profile after no activity",
+	"lockWhenWindowsLocksSubtitle": "Win+L or the screen lock also locks your profile",
+	"keyboardSection": "Keyboard",
+	"collapseSidebar": "Collapse sidebar",
+	"expandSidebar": "Expand sidebar",
+	"syncingListProgress": "Syncing your list and progress…",
+	"synced": "Synced",
+	"syncedAtClickToSync": "Synced at {when}. Click to sync now",
+	"@syncedAtClickToSync": {
+		"placeholders": {
+			"when": {
+				"type": "String"
+			}
+		}
+	},
+	"syncOfflineTooltip": "Offline: changes will sync when you are back online",
+	"signInToSyncListProgress": "Sign in to sync your list and progress",
+	"syncFailedClickRetry": "Sync failed. Click to retry",
+	"syncFailedErrorClickRetry": "Sync failed: {error}. Click to retry",
+	"@syncFailedErrorClickRetry": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"syncNow": "Sync now",
+	"lastSyncedAtClickToSync": "Last synced at {when}. Click to sync now",
+	"@lastSyncedAtClickToSync": {
+		"placeholders": {
+			"when": {
+				"type": "String"
+			}
+		}
+	},
+	"connectionSettingsUnavailable": "Connection settings unavailable",
+	"connectToInternetTryAgain": "Connect to the internet and try again.",
+	"clearSearchEsc": "Clear search (Esc)",
+	"sourceNoSiteToVerify": "{name} has no site to verify",
+	"@sourceNoSiteToVerify": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"verificationFailedError": "Verification failed: {error}",
+	"@verificationFailedError": {
+		"placeholders": {
+			"error": {
+				"type": "String"
+			}
+		}
+	},
+	"verificationNotCompleted": "Verification was not completed",
+	"verifiedTestingAgain": "Verified. Testing {name} again…",
+	"@verifiedTestingAgain": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"openSitePassCheckTestAgain": "Open the site, pass its check, then test again",
+	"verify": "Verify",
+	"refreshRepositoriesF5": "Refresh repositories (F5)",
+	"disable": "Disable",
+	"collapse": "Collapse",
+	"expand": "Expand",
+	"eachCategorySavedSeparately": "Each category is saved separately.",
+	"addAddon": "Add addon",
+	"searchAddons": "Search addons",
+	"addonUrl": "Addon URL",
+	"openAppFolder": "Open app folder",
+	"makeActiveSource": "Make active source",
+	"installedUseMenu": "Installed. Use the ... menu to update or uninstall",
+	"moreActions": "More actions",
+	"installingEllipsis": "Installing…",
+	"updatedDoneOfTotal": "Updated {done} of {total}. {failed} failed",
+	"@updatedDoneOfTotal": {
+		"placeholders": {
+			"done": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			},
+			"failed": {
+				"type": "int"
+			}
+		}
+	},
+	"updatesThatFailed": "Updates that failed",
+	"extensionsNotUpdated": "{count, plural, =1{1 extension not updated} other{{count} extensions not updated}}",
+	"@extensionsNotUpdated": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"filledFromClipboard": "Filled in from your clipboard",
+	"noRepoLinkInDrop": "No repository link found in what you dropped",
+	"linkTakenFromDrop": "Link taken from what you dropped",
+	"dropLinkHere": "Drop the link here",
+	"youCanAlsoDragLink": "You can also drag a link or a .json file here",
+	"appDataCouldNotOpen": "Your app data could not be opened",
+	"appDataCouldNotOpenBody": "Your previous files have been kept. Make sure the previous data folder or drive is available and there is enough free space, then try again.",
+	"windowMinimize": "Minimize",
+	"windowMaximize": "Maximize",
+	"downloadedEpisodesCount": "Downloaded episodes ({count})",
+	"@downloadedEpisodesCount": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"someDownloadsNotRemoved": "Some downloads could not be removed. Please try again.",
+	"selectShowsToDelete": "Select shows to delete",
+	"selectNamed": "Select {name}",
+	"@selectNamed": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"savedEpisodes": "Saved episodes",
+	"countActive": "{count} active",
+	"@countActive": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"otherFilesAndAttempts": "Other files and previous attempts ({count})",
+	"@otherFilesAndAttempts": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"eachFileKeepsSource": "Each file keeps its original source and audio information.",
+	"nextFeature": "Next feature",
+	"newFromYourList": "New from your list",
+	"seeAllNamed": "See all {title}",
+	"@seeAllNamed": {
+		"placeholders": {
+			"title": {
+				"type": "String"
+			}
+		}
+	},
+	"openDownloads": "Open downloads",
+	"verifyWebsite": "Verify website",
+	"airingToday": "Airing today",
+	"openTheShowPage": "Open the show page",
+	"fullPlayer": "Full player",
+	"fullPlayerDoubleClick": "Full player · double-click",
+	"theatreMode": "Theatre mode",
+	"exitTheatreMode": "Exit theatre mode",
+	"fullScreenMode": "Full screen",
+	"episodeRangeText": "Episode range",
+	"searchTitlesEllipsis": "Search titles...",
+	"checkingExtensionsForUpdates": "Checking extensions for updates…",
+	"profilesAndAccount": "Profiles & account",
+	"watchingAsNameStatus": "Watching as {name} · {status}",
+	"@watchingAsNameStatus": {
+		"placeholders": {
+			"name": {
+				"type": "String"
+			},
+			"status": {
+				"type": "String"
+			}
+		}
+	},
+	"sourcePriority": "Source Priority",
+	"sourcePrioritySubtitle": "Order Auto Resolve tries sources in",
+	"switchProfile": "Switch profile",
+	"closePlayerToSwitchProfiles": "Close the player to switch profiles.",
+	"clickProfileToWatchAs": "Click a profile to watch as it. Locked profiles ask for their PIN.",
+	"windowsUpdates": "Windows updates",
+	"windowsUpdatesSubtitle": "Opens the latest Windows build changes on GitHub",
+	"playerOpensIn": "Player opens in",
+	"playDownloadedCopyIfFails": "Play downloaded copy if streaming fails",
+	"switchAutomatically": "Switch automatically",
+	"askFirst": "Ask first",
+	"adaptiveColour": "Adaptive colour",
+	"appBackgroundColour": "Background colour",
+	"titleLogoOnDetail": "Title logo on Detail",
+	"appFont": "App font",
+	"reverseEpisodeListAlwaysOn": "Reverse episode list always on",
+	"openAppDataFolder": "Open app data folder",
+	"openInFileExplorer": "Open in File Explorer",
+	"appFontSubtitle": "Everything in the app is drawn in this",
+	"desktopSortChip": "Sort: {value}",
+	"desktopMoreFilters": "More filters",
+	"desktopMoreFiltersCount": "More filters ({count})",
+	"desktopLibraryFiltersTooltip": "Filters: season, minimum score, tags",
+	"desktopSourceFiltersTooltip": "Filters: audio, sources to search",
+	"desktopQuickSearchResults": "Quick search results",
+	"desktopAddRepoSubtitle": "Works for every extension ecosystem",
+	"desktopRepoLinkLabel": "Repository link",
+	"desktopRepoLinkHint": "https://…",
+	"desktopMoreOptions": "More options…",
+	"desktopEcosystemLabel": "Ecosystem",
+	"desktopOpenEcosystemManager": "Open {ecosystem} manager",
+	"desktopOpenEcosystemManagerMenu": "Open {ecosystem} manager…",
+	"desktopManageSourcesInSettings": "Manage in Settings",
+	"desktopSourcesManagedInSettings": "Sources and their repositories are managed in Settings > Sources. Install some there and they will show up here.",
+	"desktopAllEcosystemsMenu": "All ecosystems…",
+	"desktopSearchThisRepository": "Search this repository",
+	"desktopSearchTitlesInSources": "Search titles in these sources",
+	"desktopSourceHasNoSettings": "{name} has no settings",
+	"desktopPopularOn": "Popular on {source}",
+	"desktopCouldntLoadRepository": "Couldn't load this repository.",
+	"playerHardwareDecodeRetrying": "Hardware decoding failed. Retrying in software.",
+	"floatingPlayerExpand": "Open the full player",
+	"floatingPlayerClose": "Close the mini player",
+	"desktopSourceLacksTitleStayAuto": "{source} doesn't have this title, so it stays on Auto Resolve",
+	"@desktopSourceLacksTitleStayAuto": {
+		"placeholders": {
+			"source": {
+				"type": "String"
+			}
+		}
+	},
+	"desktopDownloadedCut": "Downloaded · {cut}",
+	"@desktopDownloadedCut": {
+		"placeholders": {
+			"cut": {
+				"type": "String"
+			}
+		}
+	},
+	"desktopPlayingDownloadedCut": "Playing your downloaded {cut} copy",
+	"@desktopPlayingDownloadedCut": {
+		"placeholders": {
+			"cut": {
+				"type": "String"
+			}
+		}
+	},
+	"desktopSliderDefaultValue": "Default: {value}",
+	"@desktopSliderDefaultValue": {
+		"placeholders": {
+			"value": {
+				"type": "String"
+			}
+		}
+	},
+	"desktopDownloadsAtOnceUnit": "at once",
+	"desktopConnectionsUnit": "{count, plural, =1{connection} other{connections}}",
+	"@desktopConnectionsUnit": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"desktopPagesAheadUnit": "{count, plural, =1{page ahead} other{pages ahead}}",
+	"@desktopPagesAheadUnit": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"desktopSecondsUnit": "{count, plural, =1{second} other{seconds}}",
+	"@desktopSecondsUnit": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"desktopSourcesUnit": "{count, plural, =1{source} other{sources}}",
+	"@desktopSourcesUnit": {
+		"placeholders": {
+			"count": {
+				"type": "int"
+			}
+		}
+	},
+	"desktopEpisodesAlreadyDownloaded": "These episodes are already downloaded.",
+	"desktopApproveInBrowserHint": "Approve in your browser, then choose \"Open Zangetsu\". Click here to cancel.",
+	"authSignUpAlreadyRegistered": "This email already has an account - log in instead",
+	"authSignUpConfirmEmail": "Check your email to confirm, then log in",
+	"authLoginEmailNotConfirmed": "Confirm your email first - check your inbox, then log in",
+	"restoreMadeOnWindowsPc": "Made on a Windows PC",
+	"restoreMadeOnPhoneOrTv": "Made on a phone or TV (or an older Zangetsu version)",
+	"restoreMadeOnDevice": "Made on: {device}",
+	"@restoreMadeOnDevice": {
+		"placeholders": {
+			"device": {
+				"type": "String"
+			}
+		}
+	},
+	"restoreAppearanceSubtitle": "Theme, font, poster style, home rows, tabs and active source",
+	"restoreAppearanceNotFromPc": "Theme, font, poster style, home rows, tabs and active source. Off because this backup was not made on a PC.",
+	"restoreInstalledSources": "Installed {installed} of {total} sources.",
+	"@restoreInstalledSources": {
+		"placeholders": {
+			"installed": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	},
+	"restoreInstalledSourcesCancelled": "Installed {installed} of {total} sources before you cancelled.",
+	"@restoreInstalledSourcesCancelled": {
+		"placeholders": {
+			"installed": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	},
+	"sourceInstallTitle": "Installing sources",
+	"sourceInstallIntro": "Your library and settings are restored. Sources from the backup are installing now; each one gets a time limit so one slow source can't hold up the rest.",
+	"sourceInstallLookingUp": "Looking up your sources...",
+	"sourceInstallFinishing": "Finishing...",
+	"sourceInstallProgress": "Installing sources: {current} of {total} - {name}",
+	"@sourceInstallProgress": {
+		"placeholders": {
+			"current": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			},
+			"name": {
+				"type": "String"
+			}
+		}
+	},
+	"sourceInstallCancelling": "Cancelling...",
+	"sourceInstallCancelledFailure": "Sources from the backup (cancelled)",
+	"sourceInstallLookupFailed": "Sources could not be looked up",
+	"playerNoPictureOrSound": "No picture or sound came through on any server.",
+	"playerDeadHostUnreachable": "This source's video host can't be reached from your network.",
+	"zSrcInstalledOfTotal": "{installed} of {total} installed",
+	"@zSrcInstalledOfTotal": {
+		"description": "Subtitle of a Zangetsu repository card on Windows: how many of its listed sources are installed.",
+		"placeholders": {
+			"installed": {
+				"type": "int"
+			},
+			"total": {
+				"type": "int"
+			}
+		}
+	}
+}

@@ -1,0 +1,1109 @@
+import 'dart:async';
+
+import 'package:hive/hive.dart';
+import 'package:watch_app/core/hive/safe_box.dart';
+import 'package:zangetsu_source_bridge/zangetsu_source_bridge.dart';
+
+import '../aniyomi/aniyomi_extension_service.dart';
+import '../di/injector.dart' show sl;
+import '../profiles/profile_sources.dart';
+import '../aniyomi/aniyomi_repo.dart';
+import '../desktop/desktop_engine_warmup.dart';
+import '../lnreader/lnreader_extension_service.dart';
+import '../lnreader/lnreader_manager.dart';
+import '../mangayomi/mangayomi_manager.dart';
+import '../mihon/mihon_extension_service.dart';
+import '../mihon/mihon_repo.dart';
+import '../provider/cloudstream_provider.dart';
+import '../provider/provider_registry.dart';
+import '../provider/provider_repo_registry.dart';
+import 'source_install_runner.dart';
+
+export 'source_install_runner.dart';
+
+/// Codec that backs up and restores provider repos, installed providers, and
+/// per-source settings.
+///
+/// Restore is union-only — existing repos and providers are never removed,
+/// only missing ones are added.
+///
+/// Inject the dependencies so unit tests can supply fakes without any
+/// Hive/network/platform involvement:
+///   [_repos]   — JS provider repo registry
+///   [_registry]— installed provider registry
+///   [_cs]      — CloudStream manager (null on non-Android or in tests)
+///   [_ani]     — Aniyomi extension service (null on non-Android or in tests)
+///   [_fetchAniyomiIndex] — Aniyomi repo index fetcher (overridable in tests)
+///   [_mihon]   — Mihon (manga) extension service (null on non-Android or in tests)
+///   [_fetchMihonIndex] — Mihon repo index fetcher (overridable in tests)
+///   [_lnr]     — LNReader (novel) extension service (null in tests that
+///                don't need novel-source restore; safe on every platform)
+class SourcesBackup {
+  const SourcesBackup(
+    this._repos,
+    this._registry,
+    this._cs, {
+    AniyomiExtensionService? aniyomi,
+    Future<List<AniyomiRepoEntry>> Function(String repoBaseUrl)?
+    fetchAniyomiIndex,
+    MihonExtensionService? mihon,
+    Future<List<AniyomiRepoEntry>> Function(String repoBaseUrl)?
+    fetchMihonIndex,
+    LnReaderExtensionService? lnreader,
+    MangayomiManager? mangayomi,
+  }) : _ani = aniyomi,
+       _fetchAniyomiIndex = fetchAniyomiIndex ?? AniyomiRepo.fetchIndex,
+       _mihon = mihon,
+       _fetchMihonIndex = fetchMihonIndex ?? MihonRepo.fetchIndex,
+       _lnr = lnreader,
+       _mangayomi = mangayomi;
+
+  final ProviderReposRegistry _repos;
+  final ProviderRegistry _registry;
+
+  /// Null on non-Android platforms or in tests that don't need CS restore.
+  final CloudStreamManager? _cs;
+
+  /// Null on non-Android platforms or in tests that don't need Aniyomi restore.
+  final AniyomiExtensionService? _ani;
+
+  final Future<List<AniyomiRepoEntry>> Function(String repoBaseUrl)
+  _fetchAniyomiIndex;
+
+  /// Null on non-Android platforms or in tests that don't need Mihon restore.
+  final MihonExtensionService? _mihon;
+
+  final Future<List<AniyomiRepoEntry>> Function(String repoBaseUrl)
+  _fetchMihonIndex;
+
+  /// Null in tests that don't need LNReader restore.
+  final LnReaderExtensionService? _lnr;
+
+  final MangayomiManager? _mangayomi;
+
+  static const String _psBoxName = 'provider_settings';
+
+  // The Hive key under which CloudStreamManager persists its repo list.
+  // Matches the private `_reposKey` constant in CloudStreamManager.
+  static const String _csReposKey = 'repos';
+
+  // The Hive box of tracked Aniyomi repo base URLs (Box<String>, list-style).
+  // Matches `kAniyomiReposBoxName` in the sources UI.
+  static const String _aniReposBoxName = 'aniyomi_repos';
+
+  // The Hive box of tracked Mihon repo base URLs (Box<String>, list-style).
+  // Matches `kMihonReposBoxName` in `lib/features/sources/mihon_repo_tab.dart`.
+  // Hardcoded here rather than imported, same reason as `_aniReposBoxName`
+  // above (avoids a core → features import).
+  static const String _mihonReposBoxName = 'mihon_repos';
+
+  // The Hive box of tracked LNReader (novel) repo index URLs (Box<String>,
+  // list-style). Matches `kLnReaderReposBoxName` in
+  // `lib/features/sources/lnreader_sources_screen.dart`. Hardcoded here
+  // rather than imported, same reason as `_aniReposBoxName` above.
+  static const String _lnrReposBoxName = 'lnreader_repos';
+
+  // ── build ──────────────────────────────────────────────────────────────────
+
+  /// Dumps current state into a serialisable [Map].
+  ///
+  /// Keys:
+  /// - `jsRepoUrls` — list of JS provider repo manifest URLs.
+  /// - `csRepoUrls` — list of CloudStream repo URLs (from the `cs_repos` box).
+  /// - `csPlugins`  — installed CloudStream plugins as `{internalName, repoUrl}`.
+  /// - `providers`  — every installed provider entry serialised via `toJson`.
+  /// - `aniyomiRepoUrls` — tracked Aniyomi repo base URLs.
+  /// - `aniyomiPkgs` — installed Aniyomi extension package names.
+  /// - `mihonRepoUrls` — tracked Mihon (manga) repo base URLs.
+  /// - `mihonPkgs` — installed Mihon extension package names.
+  /// - `lnreaderRepoUrls` — tracked LNReader (novel) repo index URLs.
+  /// - `lnreaderPkgs` — installed LNReader (novel) plugin ids.
+  /// - `mangayomiRepoUrls` — tracked Mangayomi repository URLs.
+  /// - `mangayomiSourceKeys` — installed Mangayomi source identities.
+  /// - `settings`   — contents of the `provider_settings` Hive box, or `{}`.
+  Map<String, dynamic> build() => {
+    // The whole device, not one profile's view: the lists below say who has
+    // what, and a profile with its own list needs its sources in here too.
+    'jsRepoUrls': _repos.getAllRaw().map((r) => r.url).toList(),
+    'csRepoUrls': _readCsRepoUrls(),
+    'csPlugins': _installedCsPlugins(),
+    'providers': _registry.getAllInstalled().map((e) => e.toJson()).toList(),
+    'aniyomiRepoUrls': _readAniyomiRepoUrls(all: true),
+    'aniyomiPkgs': _readAniyomiPkgs(all: true),
+    'mihonRepoUrls': _readMihonRepoUrls(all: true),
+    'mihonPkgs': _readMihonPkgs(all: true),
+    'lnreaderRepoUrls': _readLnReaderRepoUrls(all: true),
+    'lnreaderPkgs': _readLnReaderPkgs(all: true),
+    'mangayomiRepoUrls':
+        _mangayomi?.allRepositories.map((url) => url.toString()).toList() ??
+        const <String>[],
+    'mangayomiSourceKeys':
+        _mangayomi?.allInstalled.map((item) => item.source.key).toList() ??
+        const <String>[],
+    'settings': _readProviderSettings(),
+    // Which profiles keep their own list, and who owns what. Ids only.
+    if (sl.isRegistered<ProfileSources>())
+      'profileSources': sl<ProfileSources>().exportLists(),
+  };
+
+  // ── merge ──────────────────────────────────────────────────────────────────
+
+  /// Restores from [data] using union semantics — never removes anything.
+  ///
+  /// Each item is wrapped in an independent try/catch so one broken entry
+  /// does not abort the rest. Returns a list of human-readable failure
+  /// strings (empty on full success).
+  Future<List<String>> merge(Map<String, dynamic> data) async {
+    // Restoring adds sources to the active profile's list. A profile on the main
+    // profile's list has none of its own — it would change the main profile's.
+    final profiles = sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>()
+        : null;
+    if (profiles != null && profiles.isLocked) {
+      return [SourcesLockedException.message];
+    }
+    final lists = data['profileSources'];
+    if (profiles == null || lists is! Map) {
+      // An older backup, with no per-profile lists: what it holds goes to the
+      // active profile, as it always did.
+      return _mergeSources(data);
+    }
+    // A newer backup carries every profile's lists. Install the sources without
+    // handing them to whoever is restoring, then apply the lists themselves.
+    final failures = await profiles.restoring(() => _mergeSources(data));
+    try {
+      await profiles.importLists(lists);
+    } catch (_) {
+      failures.add('Profile source lists');
+    }
+    return failures;
+  }
+
+  Future<List<String>> _mergeSources(Map<String, dynamic> data) async {
+    final failures = <String>[];
+
+    // JS provider repos -------------------------------------------------------
+    final jsRepoUrls =
+        (data['jsRepoUrls'] as List?)?.cast<String>() ?? const <String>[];
+    final existingJsUrls = _repos.getAll().map((r) => r.url).toSet();
+    for (final url in jsRepoUrls) {
+      if (existingJsUrls.contains(url)) continue; // already present — skip
+      try {
+        await _repos.fetchAndCache(url);
+      } catch (_) {
+        failures.add('Provider repo: $url');
+      }
+    }
+
+    // CloudStream repos -------------------------------------------------------
+    final csRepoUrls =
+        (data['csRepoUrls'] as List?)?.cast<String>() ?? const <String>[];
+    for (final url in csRepoUrls) {
+      if (_cs == null) continue; // non-Android or test with null _cs — skip
+      if (_cs.hasRepo(url)) continue; // already added — skip
+      try {
+        await _cs.addRepo(url);
+      } catch (_) {
+        failures.add('CloudStream repo: $url');
+      }
+    }
+
+    // CloudStream plugins (after repos, so the catalogs exist) ----------------
+    final csPlugins = (data['csPlugins'] as List?) ?? const [];
+    for (final raw in csPlugins) {
+      if (_cs == null) break;
+      if (raw is! Map) continue;
+      final internalName = (raw['internalName'] ?? '').toString();
+      final repoUrl = (raw['repoUrl'] ?? '').toString();
+      if (internalName.isEmpty) continue;
+      if (_cs.isPluginInstalled(
+        internalName,
+        repoUrl: repoUrl.isEmpty ? null : repoUrl,
+      )) {
+        continue; // already installed — skip
+      }
+      try {
+        // Find the plugin's meta in its repo's catalog, then install it.
+        final group = _cs.repoGroups.firstWhere((g) => g.url == repoUrl);
+        final meta = group.catalog.firstWhere(
+          (m) => m.internalName == internalName,
+        );
+        await _cs.installPlugin(meta, repoUrl: repoUrl);
+      } catch (_) {
+        failures.add('CloudStream plugin: $internalName');
+      }
+    }
+
+    // Aniyomi repos (union into the Box<String> list) --------------------------
+    final aniRepoUrls =
+        (data['aniyomiRepoUrls'] as List?)?.cast<String>() ?? const <String>[];
+    if (aniRepoUrls.isNotEmpty) {
+      try {
+        final box = Hive.isBoxOpen(_aniReposBoxName)
+            ? Hive.box<String>(_aniReposBoxName)
+            : await openBoxSafely<String>(_aniReposBoxName);
+        for (final url in aniRepoUrls) {
+          if (box.values.contains(url)) continue;
+          await box.add(url);
+        }
+      } catch (_) {
+        failures.add('Aniyomi repos');
+      }
+    }
+
+    // Aniyomi extensions (re-download from any tracked repo's index) -----------
+    final aniPkgs =
+        (data['aniyomiPkgs'] as List?)?.cast<String>() ?? const <String>[];
+    if (aniPkgs.isNotEmpty && _ani != null) {
+      // installFromRepo persists pkg → apk path only when this box is open.
+      if (!Hive.isBoxOpen(AniyomiExtensionService.installedBoxName)) {
+        try {
+          await openBoxSafely<dynamic>(
+            AniyomiExtensionService.installedBoxName,
+          );
+        } catch (_) {}
+      }
+      final installedPkgs = _readAniyomiPkgs().toSet();
+      final missing = aniPkgs.where((p) => !installedPkgs.contains(p)).toList();
+      if (missing.isNotEmpty) {
+        // Fetch each tracked repo's index once, then look pkgs up locally.
+        final repoUrls = <String>{
+          ...aniRepoUrls,
+          if (Hive.isBoxOpen(_aniReposBoxName))
+            ...Hive.box<String>(_aniReposBoxName).values,
+        };
+        final entriesByPkg = <String, AniyomiRepoEntry>{};
+        for (final url in repoUrls) {
+          try {
+            for (final e in await _fetchAniyomiIndex(url)) {
+              entriesByPkg.putIfAbsent(e.pkg, () => e);
+            }
+          } catch (_) {} // fetchIndex never throws, but stay defensive
+        }
+        for (final pkg in missing) {
+          final entry = entriesByPkg[pkg];
+          if (entry == null) {
+            failures.add('Aniyomi extension: $pkg');
+            continue;
+          }
+          // installFromRepo never throws — [] means the install failed.
+          final providers = await _ani.installFromRepo(entry);
+          if (providers.isEmpty)
+            failures.add('Aniyomi extension: ${entry.name}');
+        }
+      }
+    }
+
+    // Mihon repos (union into the Box<String> list) ---------------------------
+    final mihonRepoUrls =
+        (data['mihonRepoUrls'] as List?)?.cast<String>() ?? const <String>[];
+    if (mihonRepoUrls.isNotEmpty) {
+      try {
+        final box = Hive.isBoxOpen(_mihonReposBoxName)
+            ? Hive.box<String>(_mihonReposBoxName)
+            : await openBoxSafely<String>(_mihonReposBoxName);
+        for (final url in mihonRepoUrls) {
+          if (box.values.contains(url)) continue;
+          await box.add(url);
+        }
+      } catch (_) {
+        failures.add('Mihon repos');
+      }
+    }
+
+    // Mihon extensions (re-download from any tracked repo's index) ------------
+    final mihonPkgs =
+        (data['mihonPkgs'] as List?)?.cast<String>() ?? const <String>[];
+    if (mihonPkgs.isNotEmpty && _mihon != null) {
+      // installFromRepo persists pkg → apk path only when this box is open.
+      if (!Hive.isBoxOpen(MihonExtensionService.installedBoxName)) {
+        try {
+          await openBoxSafely<dynamic>(MihonExtensionService.installedBoxName);
+        } catch (_) {}
+      }
+      final installedPkgs = _readMihonPkgs().toSet();
+      final missing = mihonPkgs
+          .where((p) => !installedPkgs.contains(p))
+          .toList();
+      if (missing.isNotEmpty) {
+        // Fetch each tracked repo's index once, then look pkgs up locally.
+        final repoUrls = <String>{
+          ...mihonRepoUrls,
+          if (Hive.isBoxOpen(_mihonReposBoxName))
+            ...Hive.box<String>(_mihonReposBoxName).values,
+        };
+        final entriesByPkg = <String, AniyomiRepoEntry>{};
+        for (final url in repoUrls) {
+          try {
+            for (final e in await _fetchMihonIndex(url)) {
+              entriesByPkg.putIfAbsent(e.pkg, () => e);
+            }
+          } catch (_) {} // fetchIndex never throws, but stay defensive
+        }
+        for (final pkg in missing) {
+          final entry = entriesByPkg[pkg];
+          if (entry == null) {
+            failures.add('Mihon extension: $pkg');
+            continue;
+          }
+          // installFromRepo never throws — [] means the install failed.
+          final providers = await _mihon.installFromRepo(entry);
+          if (providers.isEmpty) failures.add('Mihon extension: ${entry.name}');
+        }
+      }
+    }
+
+    // LNReader repos (union into the Box<String> list) ------------------------
+    final lnrRepoUrls =
+        (data['lnreaderRepoUrls'] as List?)?.cast<String>() ?? const <String>[];
+    if (lnrRepoUrls.isNotEmpty) {
+      try {
+        final box = Hive.isBoxOpen(_lnrReposBoxName)
+            ? Hive.box<String>(_lnrReposBoxName)
+            : await openBoxSafely<String>(_lnrReposBoxName);
+        for (final url in lnrRepoUrls) {
+          if (box.values.contains(url)) continue;
+          await box.add(url);
+        }
+      } catch (_) {
+        failures.add('LNReader repos');
+      }
+    }
+
+    // LNReader novel plugins (re-download the JS source from any tracked
+    // repo's index) ------------------------------------------------------------
+    final lnreaderPkgs =
+        (data['lnreaderPkgs'] as List?)?.cast<String>() ?? const <String>[];
+    if (lnreaderPkgs.isNotEmpty && _lnr != null) {
+      final installedIds = _readLnReaderPkgs().toSet();
+      final missing = lnreaderPkgs
+          .where((id) => !installedIds.contains(id))
+          .toList();
+      if (missing.isNotEmpty) {
+        // Fetch each tracked repo's index once, then look ids up locally.
+        // Dedupes by id (putIfAbsent = first repo wins) so an id present in
+        // two repos doesn't matter here either.
+        final repoUrls = <String>{
+          ...lnrRepoUrls,
+          if (Hive.isBoxOpen(_lnrReposBoxName))
+            ...Hive.box<String>(_lnrReposBoxName).values,
+        };
+        final entriesById = <String, LnReaderPluginMeta>{};
+        for (final url in repoUrls) {
+          try {
+            for (final m in await _lnr.fetchIndex(url)) {
+              entriesById.putIfAbsent(m.id, () => m);
+            }
+          } catch (_) {} // fetchIndex may throw on a dead/unreachable repo
+        }
+        for (final id in missing) {
+          final meta = entriesById[id];
+          if (meta == null) {
+            failures.add('Novel source: $id');
+            continue;
+          }
+          try {
+            // Through the manager so the active profile gets it (and one already
+            // on the device is just switched on, with no download).
+            if (sl.isRegistered<LnReaderManager>()) {
+              await sl<LnReaderManager>().install(meta);
+            } else {
+              await _lnr.install(meta);
+            }
+          } catch (_) {
+            failures.add('Novel source: ${meta.name}');
+          }
+        }
+      }
+    }
+
+    // Save only repository URLs and stable identities; restore re-downloads
+    // code from the repository instead of embedding extension scripts.
+    final mg = _mangayomi;
+    if (mg != null) {
+      final repositoryUrls =
+          (data['mangayomiRepoUrls'] as List?)?.whereType<String>() ??
+          const <String>[];
+      final sourceKeys =
+          (data['mangayomiSourceKeys'] as List?)?.whereType<String>() ??
+          const <String>[];
+      final wantedSources = sourceKeys
+          .where((key) => mg.sourceFor(key) == null)
+          .toSet();
+      final available = <String, MangayomiSource>{};
+      final handledUrls = <Uri>{};
+
+      for (final rawUrl in repositoryUrls) {
+        final url = Uri.tryParse(rawUrl);
+        if (url == null ||
+            url.scheme != 'https' ||
+            url.host.isEmpty ||
+            url.userInfo.isNotEmpty ||
+            url.hasQuery ||
+            url.hasFragment) {
+          failures.add('Mangayomi repository: $rawUrl');
+          continue;
+        }
+        if (!handledUrls.add(url)) continue;
+        try {
+          final sources = mg.repositories.contains(url)
+              ? wantedSources.isEmpty
+                    ? const <MangayomiSource>[]
+                    : await mg.refreshRepository(url)
+              : await mg.addRepository(url);
+          for (final source in sources) {
+            available[source.key] = source;
+          }
+        } catch (_) {
+          failures.add('Mangayomi repository: $rawUrl');
+        }
+      }
+
+      for (final key in wantedSources) {
+        final source = available[key];
+        if (source == null) {
+          failures.add('Mangayomi source: $key');
+          continue;
+        }
+        try {
+          await mg.install(source);
+        } catch (_) {
+          failures.add('Mangayomi source: ${source.name}');
+        }
+      }
+    }
+
+    // Installed providers (union: only add those not already present) ---------
+    final providers = (data['providers'] as List?) ?? const [];
+    for (final raw in providers) {
+      if (raw is! Map) continue;
+      final j = Map<String, dynamic>.from(raw);
+      final sourceId = (j['name'] as String?) ?? '';
+      if (sourceId.isEmpty) continue;
+      // Already installed for this profile (a source another profile has is
+      // not skipped: installing it here just turns it on).
+      if (_registry.getAll().any((e) => e.name == sourceId)) continue;
+      try {
+        await _registry.install(
+          sourceId: sourceId,
+          fileUrl: (j['url'] as String?) ?? '',
+          repoUrl: (j['originRepoUrl'] as String?) ?? '',
+          displayName: (j['displayName'] as String?) ?? '',
+          version: (j['version'] as String?) ?? '1.0.0',
+          // Round-trips with toJson above; '' for a backup taken before the
+          // field existed, which is just the letter tile as before.
+          logoUrl: (j['logoUrl'] as String?) ?? '',
+        );
+      } catch (_) {
+        failures.add('Provider: $sourceId');
+      }
+    }
+
+    // Per-source settings (putAll = union, never clears existing rows) --------
+    if (Hive.isBoxOpen(_psBoxName)) {
+      final settings = data['settings'];
+      if (settings is Map) {
+        final toWrite = <String, Map<String, dynamic>>{};
+        for (final e in settings.entries) {
+          if (e.value is Map) {
+            toWrite[e.key.toString()] = Map<String, dynamic>.from(
+              e.value as Map,
+            );
+          }
+        }
+        if (toWrite.isNotEmpty) {
+          await Hive.box<Map>(_psBoxName).putAll(toWrite);
+        }
+      }
+    }
+
+    return failures;
+  }
+
+  // ── Windows staged restore ─────────────────────────────────────────────────
+  // Phone and TV use [merge] above unchanged. Windows splits the same work in
+  // two: the quick part (repos, JS sources, per-source settings) runs with the
+  // rest of the restore, and the slow extension installs are queued with
+  // [planInstalls] and run with progress, time limits and Cancel.
+
+  /// Windows: the quick part of [merge]. Adds JS repos, CloudStream repos,
+  /// the Aniyomi / Mihon / LNReader repo lists, JS providers and per-source
+  /// settings, but installs no CloudStream plugin or extension. Same union
+  /// semantics as [merge]; returns the failures.
+  ///
+  /// Each network step (a JS repo fetch, a CloudStream repo add, a JS
+  /// provider install) is limited to [stepTimeout], so a dead repo or a
+  /// stuck CloudStream runtime is recorded as a failure instead of holding
+  /// up the rest of the restore.
+  ///
+  /// Per-profile sources work as in [merge]: a profile on the main profile's
+  /// list is refused, and a backup carrying every profile's lists adds its
+  /// sources without handing them to the restoring profile, then applies
+  /// those lists.
+  Future<List<String>> mergeWithoutInstalls(
+    Map<String, dynamic> data, {
+    Duration stepTimeout = const Duration(seconds: 30),
+  }) async {
+    final profiles = sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>()
+        : null;
+    if (profiles != null && profiles.isLocked) {
+      return [SourcesLockedException.message];
+    }
+    final lists = data['profileSources'];
+    if (profiles == null || lists is! Map) {
+      // An older backup: what it holds goes to the active profile.
+      return _mergeQuickPart(data, stepTimeout);
+    }
+    final failures = await profiles.restoring(
+      () => _mergeQuickPart(data, stepTimeout),
+    );
+    try {
+      await profiles.importLists(lists);
+    } catch (_) {
+      failures.add('Profile source lists');
+    }
+    return failures;
+  }
+
+  /// The body of [mergeWithoutInstalls]: repos, JS providers and per-source
+  /// settings, each network step limited to [stepTimeout].
+  Future<List<String>> _mergeQuickPart(
+    Map<String, dynamic> data,
+    Duration stepTimeout,
+  ) async {
+    final failures = <String>[];
+
+    final jsRepoUrls =
+        (data['jsRepoUrls'] as List?)?.whereType<String>() ?? const <String>[];
+    final existingJsUrls = _repos.getAll().map((r) => r.url).toSet();
+    for (final url in jsRepoUrls) {
+      if (existingJsUrls.contains(url)) continue;
+      try {
+        await _repos.fetchAndCache(url).timeout(stepTimeout);
+      } on TimeoutException {
+        failures.add('Provider repo: $url (timed out)');
+      } catch (_) {
+        failures.add('Provider repo: $url');
+      }
+    }
+
+    final cs = _cs;
+    if (cs != null) {
+      final csRepoUrls =
+          (data['csRepoUrls'] as List?)?.whereType<String>() ??
+          const <String>[];
+      for (final url in csRepoUrls) {
+        if (cs.hasRepo(url)) continue;
+        try {
+          await cs.addRepo(url).timeout(stepTimeout);
+        } on TimeoutException {
+          failures.add('CloudStream repo: $url (timed out)');
+        } catch (_) {
+          failures.add('CloudStream repo: $url');
+        }
+      }
+    }
+
+    await _unionRepoBox(
+      _aniReposBoxName,
+      data['aniyomiRepoUrls'],
+      failures,
+      'Aniyomi repos',
+    );
+    await _unionRepoBox(
+      _mihonReposBoxName,
+      data['mihonRepoUrls'],
+      failures,
+      'Mihon repos',
+    );
+    await _unionRepoBox(
+      _lnrReposBoxName,
+      data['lnreaderRepoUrls'],
+      failures,
+      'LNReader repos',
+    );
+
+    final providers = (data['providers'] as List?) ?? const [];
+    for (final raw in providers) {
+      if (raw is! Map) continue;
+      final j = Map<String, dynamic>.from(raw);
+      final sourceId = (j['name'] as String?) ?? '';
+      if (sourceId.isEmpty) continue;
+      // Already installed for this profile (a source another profile has is
+      // not skipped: installing it here just turns it on), as in [merge].
+      if (_registry.getAll().any((e) => e.name == sourceId)) continue;
+      try {
+        await _registry.install(
+          sourceId: sourceId,
+          fileUrl: (j['url'] as String?) ?? '',
+          repoUrl: (j['originRepoUrl'] as String?) ?? '',
+          displayName: (j['displayName'] as String?) ?? '',
+          version: (j['version'] as String?) ?? '1.0.0',
+          logoUrl: (j['logoUrl'] as String?) ?? '',
+        ).timeout(stepTimeout);
+      } on TimeoutException {
+        failures.add('Provider: $sourceId (timed out)');
+      } catch (_) {
+        failures.add('Provider: $sourceId');
+      }
+    }
+
+    if (Hive.isBoxOpen(_psBoxName)) {
+      final settings = data['settings'];
+      if (settings is Map) {
+        final toWrite = <String, Map<String, dynamic>>{};
+        for (final e in settings.entries) {
+          if (e.value is Map) {
+            toWrite[e.key.toString()] = Map<String, dynamic>.from(
+              e.value as Map,
+            );
+          }
+        }
+        if (toWrite.isNotEmpty) {
+          await Hive.box<Map>(_psBoxName).putAll(toWrite);
+        }
+      }
+    }
+    return failures;
+  }
+
+  /// Windows: the slow part of [merge] as a queue. Looks every missing
+  /// CloudStream plugin, Aniyomi / Mihon extension, novel plugin and
+  /// Mangayomi source up in its repo (each repo lookup limited to
+  /// [lookupTimeout]) and returns one install task per source found. Sources
+  /// that can't be found are returned as failures. Run [mergeWithoutInstalls]
+  /// first so the repos exist. Never throws.
+  ///
+  /// Once [cancel] is cancelled no further repo is looked up and the plan
+  /// gathered so far is returned at once.
+  Future<SourceInstallPlan> planInstalls(
+    Map<String, dynamic> data, {
+    Duration lookupTimeout = const Duration(seconds: 30),
+    SourceInstallCancel? cancel,
+  }) async {
+    final tasks = <SourceInstallTask>[];
+    final failures = <String>[];
+    bool cancelled() => cancel?.isCancelled ?? false;
+    // Windows only (a no-op elsewhere): start the engines these installs
+    // need while the repos are looked up, so the first install does not
+    // wait for Java.
+    DesktopEngineWarmup.beforeRestoreInstalls(data);
+
+    // CloudStream plugins: their catalogs were loaded by addRepo.
+    final cs = _cs;
+    if (cs != null) {
+      for (final raw in (data['csPlugins'] as List?) ?? const []) {
+        if (raw is! Map) continue;
+        final internalName = (raw['internalName'] ?? '').toString();
+        final repoUrl = (raw['repoUrl'] ?? '').toString();
+        if (internalName.isEmpty) continue;
+        if (cs.isPluginInstalled(
+          internalName,
+          repoUrl: repoUrl.isEmpty ? null : repoUrl,
+        )) {
+          continue;
+        }
+        CsPluginMeta? meta;
+        for (final g in cs.repoGroups) {
+          if (g.url != repoUrl) continue;
+          for (final m in g.catalog) {
+            if (m.internalName == internalName) meta = m;
+          }
+        }
+        if (meta == null) {
+          failures.add('CloudStream plugin: $internalName');
+          continue;
+        }
+        final found = meta;
+        tasks.add(
+          SourceInstallTask(
+            kind: SourceInstallKind.cloudStream,
+            name: found.name.isEmpty ? internalName : found.name,
+            failureLabel: 'CloudStream plugin: $internalName',
+            run: () async {
+              await cs.installPlugin(found, repoUrl: repoUrl);
+              return true;
+            },
+          ),
+        );
+      }
+    }
+
+    // Aniyomi and Mihon extensions share one shape (APK from a repo index).
+    final ani = _ani;
+    if (ani != null) {
+      await _planApkInstalls(
+        data,
+        tasks,
+        failures,
+        kind: SourceInstallKind.aniyomi,
+        label: 'Aniyomi extension',
+        pkgsKey: 'aniyomiPkgs',
+        reposKey: 'aniyomiRepoUrls',
+        reposBox: _aniReposBoxName,
+        installedBox: AniyomiExtensionService.installedBoxName,
+        readInstalled: _readAniyomiPkgs,
+        fetchIndex: _fetchAniyomiIndex,
+        install: (e) async => (await ani.installFromRepo(e)).isNotEmpty,
+        lookupTimeout: lookupTimeout,
+        isCancelled: cancelled,
+      );
+    }
+    final mihon = _mihon;
+    if (mihon != null && !cancelled()) {
+      await _planApkInstalls(
+        data,
+        tasks,
+        failures,
+        kind: SourceInstallKind.mihon,
+        label: 'Mihon extension',
+        pkgsKey: 'mihonPkgs',
+        reposKey: 'mihonRepoUrls',
+        reposBox: _mihonReposBoxName,
+        installedBox: MihonExtensionService.installedBoxName,
+        readInstalled: _readMihonPkgs,
+        fetchIndex: _fetchMihonIndex,
+        install: (e) async => (await mihon.installFromRepo(e)).isNotEmpty,
+        lookupTimeout: lookupTimeout,
+        isCancelled: cancelled,
+      );
+    }
+
+    // LNReader novel plugins.
+    final lnr = _lnr;
+    final lnreaderPkgs =
+        (data['lnreaderPkgs'] as List?)?.whereType<String>() ??
+        const <String>[];
+    if (lnr != null && lnreaderPkgs.isNotEmpty && !cancelled()) {
+      // The active profile's view, as in [merge].
+      final installedIds = _readLnReaderPkgs().toSet();
+      final missing = lnreaderPkgs.where((id) => !installedIds.contains(id));
+      if (missing.isNotEmpty) {
+        final entriesById = <String, LnReaderPluginMeta>{};
+        for (final url in _repoUrlsFor(
+          data['lnreaderRepoUrls'],
+          _lnrReposBoxName,
+        )) {
+          if (cancelled()) break;
+          try {
+            for (final m in await lnr.fetchIndex(url).timeout(lookupTimeout)) {
+              entriesById.putIfAbsent(m.id, () => m);
+            }
+          } catch (_) {} // dead, slow or unreachable repo
+        }
+        for (final id in missing) {
+          final meta = entriesById[id];
+          if (meta == null) {
+            failures.add('Novel source: $id');
+            continue;
+          }
+          tasks.add(
+            SourceInstallTask(
+              kind: SourceInstallKind.novel,
+              name: meta.name,
+              failureLabel: 'Novel source: ${meta.name}',
+              run: () async {
+                // Through the manager so the active profile gets it (and one
+                // already on the device is just switched on), as in [merge].
+                if (sl.isRegistered<LnReaderManager>()) {
+                  await sl<LnReaderManager>().install(meta);
+                } else {
+                  await lnr.install(meta);
+                }
+                return true;
+              },
+            ),
+          );
+        }
+      }
+    }
+
+    // Mangayomi: add or refresh each saved repository, then queue sources.
+    final mg = _mangayomi;
+    if (mg != null && !cancelled()) {
+      final repositoryUrls =
+          (data['mangayomiRepoUrls'] as List?)?.whereType<String>() ??
+          const <String>[];
+      final wanted =
+          ((data['mangayomiSourceKeys'] as List?)?.whereType<String>() ??
+                  const <String>[])
+              .where((key) => mg.sourceFor(key) == null)
+              .toSet();
+      final available = <String, MangayomiSource>{};
+      final handledUrls = <Uri>{};
+      for (final rawUrl in repositoryUrls) {
+        if (cancelled()) break;
+        final url = Uri.tryParse(rawUrl);
+        if (url == null ||
+            url.scheme != 'https' ||
+            url.host.isEmpty ||
+            url.userInfo.isNotEmpty ||
+            url.hasQuery ||
+            url.hasFragment) {
+          failures.add('Mangayomi repository: $rawUrl');
+          continue;
+        }
+        if (!handledUrls.add(url)) continue;
+        try {
+          final sources = mg.repositories.contains(url)
+              ? wanted.isEmpty
+                    ? const <MangayomiSource>[]
+                    : await mg.refreshRepository(url).timeout(lookupTimeout)
+              : await mg.addRepository(url).timeout(lookupTimeout);
+          for (final source in sources) {
+            available[source.key] = source;
+          }
+        } catch (_) {
+          failures.add('Mangayomi repository: $rawUrl');
+        }
+      }
+      for (final key in wanted) {
+        final source = available[key];
+        if (source == null) {
+          failures.add('Mangayomi source: $key');
+          continue;
+        }
+        tasks.add(
+          SourceInstallTask(
+            kind: SourceInstallKind.mangayomi,
+            name: source.name,
+            failureLabel: 'Mangayomi source: ${source.name}',
+            run: () async {
+              await mg.install(source);
+              return true;
+            },
+          ),
+        );
+      }
+    }
+
+    // A backup carrying every profile's lists already applied them in
+    // [mergeWithoutInstalls], so its installs must not hand each source to
+    // the restoring profile as well: run each one with ownership claims off.
+    final profiles = sl.isRegistered<ProfileSources>()
+        ? sl<ProfileSources>()
+        : null;
+    if (profiles != null && data['profileSources'] is Map) {
+      return SourceInstallPlan(
+        tasks: [
+          for (final t in tasks)
+            SourceInstallTask(
+              kind: t.kind,
+              name: t.name,
+              failureLabel: t.failureLabel,
+              run: () => profiles.restoring(t.run),
+            ),
+        ],
+        failures: failures,
+      );
+    }
+    return SourceInstallPlan(tasks: tasks, failures: failures);
+  }
+
+  /// Queues the missing APK extensions of one kind (Aniyomi or Mihon): reads
+  /// [pkgsKey] from [data], skips installed packages, looks the rest up in
+  /// every tracked repo index and adds one task per package found.
+  Future<void> _planApkInstalls(
+    Map<String, dynamic> data,
+    List<SourceInstallTask> tasks,
+    List<String> failures, {
+    required SourceInstallKind kind,
+    required String label,
+    required String pkgsKey,
+    required String reposKey,
+    required String reposBox,
+    required String installedBox,
+    required List<String> Function() readInstalled,
+    required Future<List<AniyomiRepoEntry>> Function(String) fetchIndex,
+    required Future<bool> Function(AniyomiRepoEntry entry) install,
+    required Duration lookupTimeout,
+    required bool Function() isCancelled,
+  }) async {
+    final pkgs =
+        (data[pkgsKey] as List?)?.whereType<String>() ?? const <String>[];
+    if (pkgs.isEmpty) return;
+    // installFromRepo persists pkg -> apk path only when this box is open.
+    if (!Hive.isBoxOpen(installedBox)) {
+      try {
+        await openBoxSafely<dynamic>(installedBox);
+      } catch (_) {}
+    }
+    final installed = readInstalled().toSet();
+    final missing = pkgs.where((p) => !installed.contains(p)).toList();
+    if (missing.isEmpty) return;
+    final entriesByPkg = <String, AniyomiRepoEntry>{};
+    for (final url in _repoUrlsFor(data[reposKey], reposBox)) {
+      if (isCancelled()) return;
+      try {
+        for (final e in await fetchIndex(url).timeout(lookupTimeout)) {
+          entriesByPkg.putIfAbsent(e.pkg, () => e);
+        }
+      } catch (_) {} // dead, slow or unreachable repo
+    }
+    for (final pkg in missing) {
+      final entry = entriesByPkg[pkg];
+      if (entry == null) {
+        failures.add('$label: $pkg');
+        continue;
+      }
+      tasks.add(
+        SourceInstallTask(
+          kind: kind,
+          name: entry.name,
+          failureLabel: '$label: ${entry.name}',
+          run: () => install(entry),
+        ),
+      );
+    }
+  }
+
+  /// The repo URLs saved in a backup ([raw]) plus those tracked in [boxName].
+  Set<String> _repoUrlsFor(Object? raw, String boxName) => {
+    ...((raw as List?)?.whereType<String>() ?? const <String>[]),
+    if (Hive.isBoxOpen(boxName)) ...Hive.box<String>(boxName).values,
+  };
+
+  /// Adds the URLs in [raw] missing from the list-style repo box [boxName];
+  /// records [failureLabel] when the box can't be opened or written.
+  Future<void> _unionRepoBox(
+    String boxName,
+    Object? raw,
+    List<String> failures,
+    String failureLabel,
+  ) async {
+    final urls = (raw as List?)?.whereType<String>().toList() ?? const [];
+    if (urls.isEmpty) return;
+    try {
+      final box = Hive.isBoxOpen(boxName)
+          ? Hive.box<String>(boxName)
+          : await openBoxSafely<String>(boxName);
+      for (final url in urls) {
+        if (box.values.contains(url)) continue;
+        await box.add(url);
+      }
+    } catch (_) {
+      failures.add(failureLabel);
+    }
+  }
+
+  // ── private helpers ────────────────────────────────────────────────────────
+
+  /// Reads CloudStream repo URLs directly from the persisted `cs_repos` box.
+  ///
+  /// CloudStreamManager stores its `_repos` list under the `'repos'` key as a
+  /// `List<Map>`, each map containing a `'url'` entry. Reading the box directly
+  /// (rather than going through the manager) keeps the backup codec independent
+  /// of Android platform availability.
+  List<String> _readCsRepoUrls() {
+    if (!Hive.isBoxOpen(CloudStreamManager.boxName)) return const [];
+    final raw = Hive.box(CloudStreamManager.boxName).get(_csReposKey);
+    if (raw is! List) return const [];
+    return [
+      for (final r in raw)
+        if (r is Map) (r['url'] ?? '').toString(),
+    ].where((u) => u.isNotEmpty).toList();
+  }
+
+  /// Every installed CloudStream plugin as `{internalName, repoUrl}`, resolved
+  /// by checking each repo catalog entry against the live install state.
+  List<Map<String, String>> _installedCsPlugins() {
+    final cs = _cs;
+    if (cs == null) return const [];
+    return [
+      for (final g in cs.repoGroupsAll)
+        for (final m in g.catalog)
+          if (cs.isPluginInstalled(
+            m.internalName,
+            repoUrl: g.url,
+            anyProfile: true,
+          ))
+            {'internalName': m.internalName, 'repoUrl': g.url},
+    ];
+  }
+
+  /// What the ACTIVE profile has, or everything on the device when [all] (a
+  /// backup of the whole device). Restore uses the profile's own view to decide
+  /// what is missing for the profile restoring. Without profiles (tests)
+  /// everything counts.
+  List<String> _mine(bool all, String ns, List<String> list) =>
+      all || !sl.isRegistered<ProfileSources>()
+      ? list
+      : sl<ProfileSources>().ownedOf(ns, list);
+
+  /// Tracked Aniyomi repo base URLs (empty when the box isn't open).
+  List<String> _readAniyomiRepoUrls({bool all = false}) =>
+      Hive.isBoxOpen(_aniReposBoxName)
+      ? _mine(
+          all,
+          ProfileSources.nsAniRepo,
+          Hive.box<String>(_aniReposBoxName).values.toList(),
+        )
+      : const [];
+
+  /// Installed Aniyomi extension package names (empty when the box isn't open).
+  List<String> _readAniyomiPkgs({bool all = false}) =>
+      Hive.isBoxOpen(AniyomiExtensionService.installedBoxName)
+      ? _mine(
+          all,
+          ProfileSources.nsAni,
+          Hive.box<dynamic>(
+            AniyomiExtensionService.installedBoxName,
+          ).keys.map((k) => k.toString()).toList(),
+        )
+      : const [];
+
+  /// Tracked Mihon repo base URLs (empty when the box isn't open).
+  List<String> _readMihonRepoUrls({bool all = false}) =>
+      Hive.isBoxOpen(_mihonReposBoxName)
+      ? _mine(
+          all,
+          ProfileSources.nsMihonRepo,
+          Hive.box<String>(_mihonReposBoxName).values.toList(),
+        )
+      : const [];
+
+  /// Installed Mihon extension package names (empty when the box isn't open).
+  List<String> _readMihonPkgs({bool all = false}) =>
+      Hive.isBoxOpen(MihonExtensionService.installedBoxName)
+      ? _mine(
+          all,
+          ProfileSources.nsMihon,
+          Hive.box<dynamic>(
+            MihonExtensionService.installedBoxName,
+          ).keys.map((k) => k.toString()).toList(),
+        )
+      : const [];
+
+  /// Tracked LNReader repo index URLs (empty when the box isn't open).
+  List<String> _readLnReaderRepoUrls({bool all = false}) =>
+      Hive.isBoxOpen(_lnrReposBoxName)
+      ? _mine(
+          all,
+          ProfileSources.nsLnrRepo,
+          Hive.box<String>(_lnrReposBoxName).values.toList(),
+        )
+      : const [];
+
+  /// Installed LNReader plugin ids (empty when the box isn't open).
+  List<String> _readLnReaderPkgs({bool all = false}) =>
+      Hive.isBoxOpen(LnReaderExtensionService.boxName)
+      ? _mine(
+          all,
+          ProfileSources.nsLnr,
+          Hive.box<Map>(
+            LnReaderExtensionService.boxName,
+          ).keys.map((k) => k.toString()).toList(),
+        )
+      : const [];
+
+  /// Reads the `provider_settings` Hive box as `{compositeKey: settingsMap}`.
+  Map<String, dynamic> _readProviderSettings() {
+    if (!Hive.isBoxOpen(_psBoxName)) return const {};
+    final box = Hive.box<Map>(_psBoxName);
+    return {
+      for (final k in box.keys)
+        k.toString(): Map<String, dynamic>.from(box.get(k) ?? const {}),
+    };
+  }
+}
