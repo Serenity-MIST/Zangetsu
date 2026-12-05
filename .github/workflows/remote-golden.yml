@@ -1,0 +1,36 @@
+# Temporary: regenerates the remote panel golden on Windows and uploads the
+# diff images of the failing comparison. Only lives on tv-search-ci-golden.
+name: Remote golden
+on:
+  push:
+    branches: ['tv-search-ci-golden']
+jobs:
+  golden:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --system core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.9
+          cache: true
+      - run: flutter pub get
+      - name: Compare (keeps the diff images)
+        continue-on-error: true
+        timeout-minutes: 8
+        run: flutter test --timeout 120s test/companion_settings_test.dart --plain-name "render remote preview"
+      - name: Regenerate
+        timeout-minutes: 8
+        run: flutter test --update-goldens --timeout 120s test/companion_settings_test.dart --plain-name "render remote preview"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: golden
+          path: |
+            test/goldens/remote.png
+            test/failures/
