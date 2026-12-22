@@ -1966,6 +1966,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                 (call.argument<Number>("subtitleBgOpacity") ?: 0.0).toFloat(),
             )
             call.argument<String>("subtitleFontPath")?.let { intent.putExtra(TvPlayerActivity.EXTRA_SUB_FONT, it) }
+            intent.putExtra(TvPlayerActivity.EXTRA_SUB_PREFERENCE, call.argument<String>("subtitlePreference") ?: "")
             intent.putExtra(TvPlayerActivity.EXTRA_SUB_HAS_KEY, call.argument<Boolean>("subtitleApiKeySet") ?: false)
             intent.putExtra(TvPlayerActivity.EXTRA_MEGASKIP, call.argument<Boolean>("megaSkip") ?: true)
             intent.putExtra(TvPlayerActivity.EXTRA_MEGASKIP_SECS, (call.argument<Number>("megaSkipSeconds") ?: 85).toInt())

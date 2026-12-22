@@ -266,6 +266,7 @@ class TvNativePlayer {
       'subtitleBgOpacity': prefs.subtitleBgOpacity,
       'subtitleFontPath': ?subFontPath,
       'subtitleApiKeySet': prefs.subtitleApiKey.trim().isNotEmpty,
+      'subtitlePreference': _subtitlePreference(),
       'megaSkip': prefs.megaSkip,
       'megaSkipSeconds': prefs.megaSkipSeconds,
       'skipIntro': prefs.skipIntro,
@@ -321,6 +322,17 @@ class TvNativePlayer {
     // stays mounted underneath and won't re-fire it.
     _announceBrowsing();
     return res?['launched'] == true && res?['sourceLookupFailed'] != true;
+  }
+
+  /// The subtitle this show should open with: the one last picked for it, else
+  /// the global setting ('' for Auto, 'off', or a language code).
+  static String _subtitlePreference() {
+    final show = _showUrl;
+    if (show != null && show.isNotEmpty && sl.isRegistered<TitlePrefsStore>()) {
+      final remembered = sl<TitlePrefsStore>().subtitleChoice(_sourceId, show);
+      if (remembered != null) return remembered;
+    }
+    return sl<PlaybackPrefs>().subtitlePreference;
   }
 
   /// Handles native→Dart calls while the player is on screen.
@@ -569,9 +581,13 @@ class TvNativePlayer {
           }
           final prepared = await _prepareSources(sources);
           if (stale()) return const <Map>[];
+          final labels = numberRepeatedLabels([
+            for (var i = 0; i < prepared.length; i++)
+              serverLabel(prepared[i], i),
+          ]);
           return [
             for (var i = 0; i < prepared.length; i++)
-              {..._srcMap(prepared[i]), 'label': serverLabel(prepared[i], i)},
+              {..._srcMap(prepared[i]), 'label': labels[i]},
           ];
         } catch (_) {
           return const <Map>[];
@@ -779,7 +795,12 @@ class TvNativePlayer {
     final lower = base.toLowerCase();
     final parts = <String>[base];
     final audio = audioTag(src);
-    if (audio != null && !_containsWord(lower, audio.toLowerCase())) {
+    // A name that already says Sub, Dub or Raw ("AniStream [YUKI] [DUB]") is
+    // the provider's own word; adding a different kind would contradict it.
+    final nameSaysKind = RegExp(r'\b(sub|dub|raw)\b').hasMatch(lower);
+    if (audio != null &&
+        !nameSaysKind &&
+        !_containsWord(lower, audio.toLowerCase())) {
       parts.add(audio);
     }
     final q = src.quality?.trim() ?? '';
@@ -789,6 +810,29 @@ class TvNativePlayer {
       parts.add(q);
     }
     return parts.join(' · ');
+  }
+
+  /// Adds " 2", " 3"… to labels that repeat, so mirrors with the same name
+  /// and quality can be told apart in the Server picker. The first keeps its
+  /// plain label.
+  @visibleForTesting
+  static List<String> numberRepeatedLabels(List<String> labels) {
+    final counts = <String, int>{};
+    for (final l in labels) {
+      counts[l] = (counts[l] ?? 0) + 1;
+    }
+    final seen = <String, int>{};
+    final out = <String>[];
+    for (final l in labels) {
+      if (counts[l]! < 2) {
+        out.add(l);
+        continue;
+      }
+      final n = (seen[l] ?? 0) + 1;
+      seen[l] = n;
+      out.add(n == 1 ? l : '$l $n');
+    }
+    return out;
   }
 
   /// "Sub", "Dub" or "Raw" for [src], with its audio language in brackets

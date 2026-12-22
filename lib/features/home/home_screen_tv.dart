@@ -46,6 +46,7 @@ import '../../core/theme/app_text.dart';
 import '../../l10n/l10n.dart';
 import '../../l10n/ui_strings.dart';
 import '../../core/tv/tv_art.dart';
+import '../../core/tv/tv_fade_in_art.dart';
 import '../../core/tv/tv_focusable.dart';
 import '../../core/tv/tv_shell_tab_scope.dart';
 import '../../core/ui/list_status_sheet.dart';
@@ -641,8 +642,12 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
   /// catalogue's first answer: the source match that [MetadataRepository]
   /// runs after it is abandoned, so focusing a poster never scrapes a source.
   /// Source rows show what the row item already carries.
-  Future<TvBackdropMeta?> _backdropMeta(MediaItem m) =>
-      _metaCache.putIfAbsent('${m.sourceId}:${m.id}', () {
+  ///
+  /// A failed or timed-out lookup is forgotten, so the next visit tries again
+  /// instead of leaving the synopsis empty until the app restarts.
+  Future<TvBackdropMeta?> _backdropMeta(MediaItem m) {
+    final key = '${m.sourceId}:${m.id}';
+    return _metaCache.putIfAbsent(key, () {
         if (!ZmodeIds.isZ(m.url) || !sl.isRegistered<MetadataRepository>()) {
           return Future.value(TvBackdropMeta(genres: m.genres));
         }
@@ -668,11 +673,14 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
                 if (!done.isCompleted) done.complete(null);
               }),
         );
-        return done.future.timeout(
-          const Duration(seconds: 10),
-          onTimeout: () => null,
-        );
-      });
+        return done.future
+            .timeout(const Duration(seconds: 10), onTimeout: () => null)
+            .then((meta) {
+              if (meta == null) _metaCache.remove(key);
+              return meta;
+            });
+    });
+  }
 
   /// Open the full-grid "See All" view of a browse row.
   /// to the TV variant when [AppMode.isTv]; a paginable row (Aniyomi

@@ -177,10 +177,6 @@ class _TvBackdropStageState extends State<TvBackdropStage> {
         final wide = item == null
             ? null
             : _bannerUrl ?? item.banner ?? item.landscapePoster;
-        // Only the portrait cover is left: show it as soft, dimmed mood
-        // rather than a small picture blown up to fill the screen.
-        final coverOnly = item != null && (wide == null || wide.isEmpty);
-        final art = coverOnly ? item.cover : wide;
         final mq = MediaQuery.of(context);
         // Decode by HEIGHT, never upscaling: decoding a wide banner to the
         // box's width left it a few dozen pixels tall before it was
@@ -206,14 +202,14 @@ class _TvBackdropStageState extends State<TvBackdropStage> {
               height: h * 0.72 + TvBackdropStage.bleed,
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 450),
-                child: art == null || art.isEmpty
+                child: item == null
                     ? const SizedBox.expand(key: ValueKey('tv-backdrop-none'))
                     : _TvBackdropArt(
-                        key: ValueKey('tv-backdrop-$art'),
-                        url: art,
-                        headers: item!.coverHeaders,
+                        key: ValueKey('tv-backdrop-${item.url}'),
+                        wide: wide,
+                        cover: item.cover,
+                        headers: item.coverHeaders,
                         decodeHeight: memH,
-                        soft: coverOnly,
                         width: w * 0.75 + TvBackdropStage.bleed,
                         height: h * 0.72 + TvBackdropStage.bleed,
                       ),
@@ -546,51 +542,49 @@ class _TvScoreChip extends StatelessWidget {
 /// stretching it to the screen reads as a blur.
 const int _kSoftArtHeight = 28;
 
-/// The backdrop picture. Decoded at the box's height (never upscaled) so
-/// wide art keeps its detail; a portrait cover standing in for missing
-/// backdrop art is blurred and dimmed so it reads as mood, not as a small
-/// image blown up.
+/// The backdrop picture for one title. The wide art is decoded at the box's
+/// height (never upscaled) so it keeps its detail. The portrait cover stands
+/// in, blurred and dimmed, until that art has loaded or when there is none.
 class _TvBackdropArt extends StatelessWidget {
   const _TvBackdropArt({
     super.key,
-    required this.url,
+    required this.wide,
+    required this.cover,
     required this.headers,
     required this.decodeHeight,
-    required this.soft,
     required this.width,
     required this.height,
   });
 
-  final String url;
+  final String? wide;
+  final String? cover;
   final Map<String, String>? headers;
   final int decodeHeight;
-  final bool soft;
   final double width;
   final double height;
 
+  /// [url] asked from TMDB at [pixelWidth], not the 4K original, and decoded
+  /// [decodeTo] pixels tall. Null when there is no url.
+  ImageProvider? _image(String? url, double pixelWidth, int decodeTo) =>
+      url == null || url.isEmpty
+      ? null
+      : ResizeImage(
+          nativeCoverProvider(tvArtUrl(url, pixelWidth), headers),
+          height: decodeTo,
+        );
+
   @override
-  Widget build(BuildContext context) {
-    // The soft cover is decoded tiny and stretched, which blurs it for free.
-    // A blur filter here was redone by the GPU on every frame the screen
-    // changed, and weak TV chips could not keep up.
-    // Asked from TMDB at the size the screen needs, not the 4K original.
-    final sized = tvArtUrl(
-      url,
-      soft ? 100 : width * MediaQuery.devicePixelRatioOf(context),
-    );
-    return Image(
-      image: ResizeImage(
-        nativeCoverProvider(sized, headers),
-        height: soft ? _kSoftArtHeight : decodeHeight,
-      ),
-      fit: BoxFit.cover,
-      alignment: Alignment.topCenter,
-      width: width,
-      height: height,
-      filterQuality: FilterQuality.medium,
-      // Dimmed in the draw itself rather than through an Opacity layer.
-      opacity: soft ? const AlwaysStoppedAnimation(0.55) : null,
-      errorBuilder: (_, _, _) => const SizedBox.expand(),
-    );
-  }
+  Widget build(BuildContext context) => TvFadeInArt(
+    art: _image(
+      wide,
+      width * MediaQuery.devicePixelRatioOf(context),
+      decodeHeight,
+    ),
+    // Decoded tiny and stretched, which blurs it for free. A blur filter here
+    // was redone by the GPU on every frame the screen changed, and weak TV
+    // chips could not keep up.
+    cover: _image(cover, 100, _kSoftArtHeight),
+    width: width,
+    height: height,
+  );
 }

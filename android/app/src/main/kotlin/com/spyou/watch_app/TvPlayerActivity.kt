@@ -108,6 +108,7 @@ class TvPlayerActivity : Activity() {
         const val EXTRA_SUB_BG_OPACITY = "subtitleBgOpacity"
         const val EXTRA_SUB_FONT = "subtitleFontPath"
         const val EXTRA_SUB_HAS_KEY = "subtitleApiKeySet"
+        const val EXTRA_SUB_PREFERENCE = "subtitlePreference"
         const val EXTRA_EP_LABELS = "episodeLabels"
         const val EXTRA_EP_THUMBS = "episodeThumbs"  // up-next card pictures ("" = none)
         const val EXTRA_EP_COUNT = "episodeCount"
@@ -288,11 +289,13 @@ class TvPlayerActivity : Activity() {
                 if (index < 0) {
                     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                         .clearOverridesOfType(type).setTrackTypeDisabled(type, type == C.TRACK_TYPE_TEXT).build()
+                    if (type == C.TRACK_TYPE_TEXT) rememberSubtitle(null)
                 } else {
                     val group = p.currentTracks.groups.getOrNull(index) ?: error("Track list changed")
                     val track = command.getInt("track")
                     require(group.type == type && track in 0 until group.length && group.isTrackSupported(track))
                     applyOverride(type, group, track)
+                    if (type == C.TRACK_TYPE_TEXT) rememberSubtitle(group.getTrackFormat(track))
                 }
             }
             else -> error("Unknown playback command")
@@ -416,6 +419,13 @@ class TvPlayerActivity : Activity() {
     private var currentDrmKey: String? = null
     private val currentSubs = mutableListOf<MediaItem.SubtitleConfiguration>()
     private var subtitleApiKeySet = false
+
+    /** Subtitle language to show, "off", or empty for the player's default. */
+    private var subtitleWanted = ""
+
+    /** Name of the exact track picked in this session, tried before the language. */
+    private var subtitleWantedLabel: String? = null
+    private var subtitleWantedApplied = false
     private var seekButtonsEnabled = true
     private var seekButtonDurationMs = 10_000L
     private val failedMirrors = mutableSetOf<String>()
@@ -647,6 +657,7 @@ class TvPlayerActivity : Activity() {
         subFontPath = intent.getStringExtra(EXTRA_SUB_FONT)
         subFontFamily = intent.getStringExtra(EXTRA_SUB_FONT_FAMILY) ?: ""
         subtitleApiKeySet = intent.getBooleanExtra(EXTRA_SUB_HAS_KEY, false)
+        subtitleWanted = intent.getStringExtra(EXTRA_SUB_PREFERENCE).orEmpty()
 
         setContentView(R.layout.tv_player)
         bindViews()
@@ -794,6 +805,8 @@ class TvPlayerActivity : Activity() {
             }
             // PlayerView also writes cues; we register after it so this wins and
             // can force vertical position (embedded cue lines ignore bottom pad).
+            override fun onTracksChanged(tracks: Tracks) = applySubtitleWanted(tracks)
+
             override fun onCues(cueGroup: CueGroup) {
                 if (player !== exo) return
                 playerView.subtitleView?.setCues(repositionCues(cueGroup.cues))
@@ -920,6 +933,7 @@ class TvPlayerActivity : Activity() {
         val p = player ?: return
         userPaused = false
         clearTextUiOverride() // new stream → trust Exo again
+        subtitleWantedApplied = false
         currentUrl = url
         currentHeaders = headers
         currentMime = mime
@@ -2220,6 +2234,42 @@ class TvPlayerActivity : Activity() {
         textUiLabel = null
     }
 
+    /**
+     * Turns on the subtitle the viewer wants once the stream's tracks are known.
+     * Runs once per stream, so it never fights a pick made while watching.
+     */
+    private fun applySubtitleWanted(tracks: Tracks) {
+        val p = player ?: return
+        if (subtitleWantedApplied || tracks.isEmpty) return
+        if (subtitleWanted == TvSubtitleChoice.OFF) {
+            subtitleWantedApplied = true
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            return
+        }
+        val choices = textTrackChoices(tracks.groups)
+        val index = TvSubtitleChoice.pick(
+            choices.map { (g, i) -> g.getTrackFormat(i) }, subtitleWanted, subtitleWantedLabel,
+        ) ?: return
+        subtitleWantedApplied = true
+        applyOverride(C.TRACK_TYPE_TEXT, choices[index].first, choices[index].second)
+    }
+
+    /**
+     * Keeps the viewer's pick for the next episode or server, and tells the app so
+     * the show opens with it next time. Null [f] means subtitles were turned off.
+     */
+    private fun rememberSubtitle(f: androidx.media3.common.Format?) {
+        subtitleWantedApplied = true
+        subtitleWantedLabel = f?.label
+        val language = f?.language?.takeIf { it.isNotBlank() && it != "und" }
+        subtitleWanted = if (f == null) TvSubtitleChoice.OFF else language.orEmpty()
+        val choice = if (f == null) TvSubtitleChoice.OFF else language ?: f.label
+        if (choice.isNullOrBlank()) return
+        MainActivity.tvBridge?.invokeMethod("rememberSubtitle", mapOf("choice" to choice))
+    }
+
     private fun buildAvSubs() {
         menuTitle("Subtitles/CC")
         val p = player ?: return
@@ -2240,6 +2290,7 @@ class TvPlayerActivity : Activity() {
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            rememberSubtitle(null)
             rebuildAvMenuDeferred()
         }
         textTracks.forEachIndexed { index, (g, i) ->
@@ -2258,6 +2309,7 @@ class TvPlayerActivity : Activity() {
                 textUiLabel = label
                 lastFocusLabel = label
                 applyOverride(C.TRACK_TYPE_TEXT, group, trackIndex)
+                rememberSubtitle(f)
                 rebuildAvMenuDeferred()
             }
         }
@@ -2632,6 +2684,15 @@ class TvPlayerActivity : Activity() {
             .build()
         currentSubs.add(cfg)
         val url = currentUrl ?: return
+        // Subtitles may be off; a subtitle the viewer just fetched must still show.
+        player?.let { p ->
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+        }
+        rememberSubtitle(
+            androidx.media3.common.Format.Builder().setLanguage(cfg.language).setLabel(cfg.label).build(),
+        )
         val pos = player?.currentPosition ?: 0L
         loadStream(url, currentHeaders, currentSubs.toList(), currentMime, pos,
             currentDrmKid, currentDrmKey)
